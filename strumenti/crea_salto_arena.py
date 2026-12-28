@@ -6,12 +6,22 @@ uso: python crea_salto_arena.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA US
   ORIGINALI       m12_00_00_00.emevd.dcx preso dagli archivi del gioco
   ARENA_PROVA     cartella "arena" della prova di kyrei71 (Colosseo e boss)
   USCITA          cartella da caricare con me3
-Interruttori (nessun evento di Daybreak li usa): 7560 lo tiene la mod sul PC di chi ha premuto Avvia nell'arena;
-7525 lo accende il suo gioco e vale per tutto il gruppo. Senza 7525 il giorno 3 resta quello normale.
+Interruttori (nessun evento di Daybreak ne' il gioco li usa):
+  7560-7567 e 7576-7583  li scrive la mod, solo sul PC di chi ha premuto Avvia nell'arena: 7560 si parte con l'arena,
+                         7561 si va al Colosseo, 7562-7564 la difficolta', 7565 il boss lo sceglie un compagno,
+                         7576-7583 il numero del boss.
+  7525, 7526             arena e Colosseo per tutto il gruppo: li accende chi decide il boss, copiandoli dai suoi.
+  7568-7575, 7584-7586   numero del boss e difficolta' per tutto il gruppo, copiati allo stesso modo.
+  7527                   solo su questo PC: arrivati davanti al boss, la mod puo' dare livello e armi.
+Senza 7525 il giorno 3 resta quello normale; senza 7526 si combatte nell'arena del giorno 3.
 """
 import ctypes as C, os, struct, sys, zlib
 
 MENU, ARENA, SALTO, FINE, DENTRO = 7560, 7525, 7523, 7510, 9052
+MENU_COLOSSEO, COLOSSEO, ARRIVATI = 7561, 7526, 7527
+SEGUE = 7565
+# quello che ha scelto chi decide: bit sul suo PC e bit uguale per tutto il gruppo
+COPIE = [(7576 + k, 7568 + k) for k in range(8)] + [(7562 + k, 7584 + k) for k in range(3)] + [(MENU_COLOSSEO, COLOSSEO)]
 
 
 def apri(p, oodle):
@@ -111,7 +121,17 @@ def accendi(n):
 
 
 SPEDIZIONE = [i(3, 41, (1, 2, 0, 0)), i(0, 0, (0, 1, 1, 0))]
-A_TERRA = [flag(9011, 1), flag(9012, 0)]  # 1111 di common: 9012 si spegne quando finisce l'arrivo in volo
+# Uno solo decide il boss. Prima chi ospita (o chi e' da solo); gli altri solo se in 4 secondi non l'ha fatto nessuno.
+# Chi lascia scegliere a un compagno aspetta 8 secondi, anche se ospita: poi vale il suo, che e' uno a caso.
+DECIDE = [i(1003, 1, (1, 0, 0, 0), SEGUE), i(1001, 0, 8.0),
+          i(3, 6, (255, 0, 0, 0)), i(3, 6, (255, 4, 0, 0)), i(1, 0, (255, 0, 0, 0), 4.0), i(0, 0, (0, 1, 255, 0))]
+# schermo nero subito, coi comandi fermi, e ritorno alla vista: come nella stanza prima del boss
+NERO, NERO_VIA = i(2004, 77, 1.0, 0.0, 1, -1.0), i(2004, 77, 0.0, 1.0, 0, -1.0)
+BASTA = i(1000, 4, (0, 0, 0, 0))
+
+
+def se_spento_salta(n, righe):
+    return i(1003, 1, (righe, 0, 0, 0), n)
 
 
 def qui(n, acceso):
@@ -120,48 +140,54 @@ def qui(n, acceso):
 
 
 SOLO_QUI = i(2000, 2, (0, 0, 0, 0))
+# il salto del gioco per il giorno 3, e l'attesa che nessuno sia piu' in volo com'e' scritta in 1111
+VAI = [accendi(DENTRO), i(2003, 93, 12, 12002310)]
+A_TERRA = [i(4, 5, (4, 0, 0, 0), 20000, e, 0, 1.0) for e in (99210, 102610)] + [i(0, 0, (0, 1, 4, 0))]
 COMUNI = {
-    # chi ha premuto Avvia nell'arena lo dice a tutto il gruppo
-    1290: [fine_se(SALTO, 1), fine_se(FINE, 1), flag(7500, 1), flag(MENU, 1), accendi(ARENA)],
+    # chi ha premuto Avvia nell'arena lo dice a tutto il gruppo, col suo boss e la sua difficolta'. ARENA per ultimo
+    1290: [fine_se(SALTO, 1), fine_se(FINE, 1), flag(7500, 1), flag(MENU, 1), *DECIDE, fine_se(ARENA, 1),
+           *[x for da, a in COPIE for x in (se_spento_salta(da, 1), accendi(a))], accendi(ARENA)],
     # poi ognuno salta per conto suo, col passaggio del gioco per il giorno 3. SALTO resta su questo PC: chi non ha la
     # mod non deve finire al giorno 3. In gruppo il resto lo fa l'evento 1200; da soli non parte, quindi si fa qui.
-    1291: [SOLO_QUI, fine_se(SALTO, 1), fine_se(FINE, 1), flag(ARENA, 1), flag(7500, 1), *SPEDIZIONE, *A_TERRA, i(1001, 0, 1.0),
-           fine_se(SALTO, 1), qui(SALTO, 1), i(3, 6, (2, 4, 0, 0)), i(1000, 1, (2, 0, 2, 0)), accendi(DENTRO), i(2003, 93, 12, 12002310)],
+    # L'arrivo in volo non si aspetta: per 1111 risulta gia' finito (9011 acceso, 9012 spento). Arrivati, gli eventi
+    # ricominciano e questo finisce subito; se dopo 15 secondi si e' ancora qui il gioco non ha ascoltato: si riprova a terra.
+    1291: [SOLO_QUI, fine_se(SALTO, 1), fine_se(FINE, 1), flag(ARENA, 1), flag(7500, 1), *SPEDIZIONE, i(1001, 0, 1.0),
+           fine_se(SALTO, 1), qui(9011, 1), qui(9012, 0), qui(SALTO, 1), i(3, 6, (2, 4, 0, 0)), i(1000, 1, (2, 0, 2, 0)), *VAI,
+           i(1001, 0, 15.0), fine_se(ARRIVATI, 1), fine_se(FINE, 1), *A_TERRA, i(1001, 0, 1.0), *VAI],
+    # il volo d'aquila lo fa partire il gioco, non gli eventi: fino al salto lo copre lo schermo nero, che non resta mai per sempre
+    1293: [SOLO_QUI, se_spento_salta(SALTO, 4), fine_se(ARENA, 0), i(1001, 0, 1.0), NERO_VIA, BASTA,
+           flag(7500, 1), flag(ARENA, 1), NERO, i(1001, 0, 30.0), NERO_VIA],
 }
-# in 1111, appena parte la spedizione: con l'arena il volo d'aquila si salta e risulta gia' finito
-SENZA_VOLO = [i(1003, 1, (1, 1, 0, 0), MENU), i(1003, 1, (3, 0, 0, 0), ARENA), qui(9011, 1), qui(9012, 0), i(1000, 4, (0, 0, 0, 0))]
 
 
 def crea(gioco, daybreak, originali, prova, uscita):
     oo = os.path.join(gioco, 'oo2core_9_win64.dll')
     leggi = lambda p: Eventi(apri(p, oo))
     com, base = leggi(os.path.join(daybreak, 'mod/event/common.emevd.dcx')), leggi(os.path.join(prova, 'event/common.emevd.dcx'))
+    m12, colosseo = leggi(os.path.join(originali, 'm12_00_00_00.emevd.dcx')), leggi(os.path.join(prova, 'event/m12_00_00_00.emevd.dcx'))
     # le istruzioni nuove devono essere scritte come quelle gia' viste funzionare
-    usate = {(b, x, len(v)) for r, L, P in base.E.values() for b, x, v, _ in L}
+    usate = {(b, x, len(v)) for d in (base, m12) for r, L, P in d.E.values() for b, x, v, _ in L}
+    assert all(any((b, x, v) == y[:3] for r, L, P in m12.E.values() for y in L) for b, x, v, _ in (NERO, NERO_VIA))
+    assert [y[:3] for y in com.E[1111][1][-4:-1]] == [y[:3] for y in A_TERRA]
     for k, L in COMUNI.items():
         assert k not in com.E
         for b, x, v, _ in L:
             assert (b, x, len(v)) in usate, (k, b, x, len(v))
         com.E[k] = [0, L, []]
         com.E[0][1].append(i(2000, 0, 0, k, 0))
-    r, L, P = com.E[1111]
-    k = [n for n, x in enumerate(L) if x == flag(7500, 1)]
-    volo = [n for n, x in enumerate(L) if x[:2] == (2003, 100)]
-    assert len(k) == 1 and volo and k[0] < min(volo) and not P and L[0] == SOLO_QUI
-    assert all((b, x, len(v)) in usate for b, x, v, _ in SENZA_VOLO)
-    L[k[0] + 1:k[0] + 1] = SENZA_VOLO
-    m12, colosseo = leggi(os.path.join(originali, 'm12_00_00_00.emevd.dcx')), leggi(os.path.join(prova, 'event/m12_00_00_00.emevd.dcx'))
     r, L, P = colosseo.E[12002001]
-    assert not P and not m12.E[12002001][2] and not m12.E[12002099][2]
-    m12.E[12002005] = [r, [fine_se(ARENA, 0)] + L, []]
-    m12.E[12002001][1].insert(0, fine_se(ARENA, 1))
+    assert not P and not m12.E[12002001][2] and not m12.E[12002099][2] and not {12002005, 12002006, 12002007} & set(m12.E)
+    m12.E[12002005] = [r, [fine_se(COLOSSEO, 0)] + L, []]
+    m12.E[12002001][1].insert(0, fine_se(COLOSSEO, 1))
     # chi rientra a combattimento gia' iniziato
     r, L, _ = m12.E[12002099]
     porte = [n for n, x in enumerate(L) if x[:2] == (2003, 93)]
     assert len(porte) == 4
-    m12.E[12002006] = [r, [fine_se(ARENA, 0)] + [i(2003, 93, (13, 20, 0, 0), 13202200) if n in porte else x for n, x in enumerate(L)], []]
-    L.insert(0, fine_se(ARENA, 1))
-    for k in (12002005, 12002006):
+    m12.E[12002006] = [r, [fine_se(COLOSSEO, 0)] + [i(2003, 93, (13, 20, 0, 0), 13202200) if n in porte else x for n, x in enumerate(L)], []]
+    L.insert(0, fine_se(COLOSSEO, 1))
+    # la stanza prima del boss e' pronta: tocca alla mod
+    m12.E[12002007] = [0, [SOLO_QUI, fine_se(ARENA, 0), i(1001, 0, 1.0), qui(ARRIVATI, 1)], []]
+    for k in (12002005, 12002006, 12002007):
         m12.E[0][1].append(i(2000, 0, 0, k, 0))
     fuori = {'event/common.emevd.dcx': chiudi(com.scrivi(), oo), 'event/m12_00_00_00.emevd.dcx': chiudi(m12.scrivi(), oo)}
     for f in ('event/m13_20_00_00.emevd.dcx', 'map/mapstudio/m13_20_00_00.msb.dcx'):

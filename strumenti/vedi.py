@@ -1,11 +1,14 @@
 """Disegna la finestra dei colori fuori dal gioco, con le posizioni vere della mod.
 uso: vedi.py pezzi.json quadro.txt cartella_immagini uscita.html [sfondo.png]
 pezzi.json lo scrive crea_gfx.py, quadro_*.txt la prova "anteprima" della mod; le immagini MENU_*.png vengono dai fogli del gioco.
-ICONE=cartella con le icone di effetti (s20206.png) e reliquie (r19132.png)."""
+ICONE=cartella con le immagini del gioco, col nome intero (MENU_ItemIcon_19132.png) o corto: effetti s20206.png, reliquie r19132.png."""
 import html, json, math, os, re, sys
 pezzi = json.load(open(sys.argv[1], encoding='utf-8'))
 quadro = dict((r.split('\t')[0], r.rstrip('\n').split('\t')[1:]) for r in open(sys.argv[2], encoding='utf-8'))
 img = sys.argv[3]; O = []; n = 0
+def icona(nome):
+    d = os.environ.get('ICONE', 'icone'); f = f'{d}/{nome}.png'
+    return f if os.path.exists(f) else f'{d}/{"r" if "Item" in nome else "s"}{int(nome[-5:]) if nome[-5:].isdigit() else 0}.png'
 senza = {p['nome'] for p in pezzi} ^ set(quadro)
 assert not senza, f'nomi diversi fra schermata e mod: {senza}'
 for p in pezzi:
@@ -21,7 +24,7 @@ for p in pezzi:
         nome, w, h = p['img']; O.append(f'<img src="{img}/{nome}.png" style="left:{x}px;top:{y}px;width:{w / 2 * sx}px;height:{h / 2 * sy}px;opacity:{.31 if p["nome"][0] == "Q" or p["nome"][0] == "L" and p["nome"][1:].isdigit() else .43 if p["nome"] in ("Div", "Corsa") or p["nome"][0] == "V" and p["nome"][1:].isdigit() and nome == "MENU_Cmn_scrollBar_00" else 1}">')
     elif t == 'testo':
         s = testo if testo != '\x01' else p['t']
-        O.append(f'<div style="left:{x}px;top:{y}px;width:{p["w"] - 4}px;padding:0 2px;text-align:{p["al"]};font:{p["px"] * .92}px/1.3 Garamond,Georgia;color:#{bytes(p.get("colore", (196, 201, 206))).hex()};white-space:nowrap;transform:scale({sx},{sy});transform-origin:0 0">{re.sub(r"<img src='img://(.*?)' width='(.*?)' height='(.*?)' vspace='0'>", lambda m: f'<img src="{os.environ.get("ICONE", "icone")}/{"r" if "Item" in m[1] else "s"}{int(m[1][-5:])}.png" style="width:{m[2]}px;height:{m[3]}px;left:2px;top:2px">', s) if '<' in s or '&' in s else html.escape(s)}</div>')
+        O.append(f'<div style="left:{x}px;top:{y}px;width:{p["w"] - 4}px;padding:0 2px;text-align:{p["al"]};font:{p["px"] * .92}px/1.3 Garamond,Georgia;color:#{bytes(p.get("colore", (196, 201, 206))).hex()};white-space:nowrap;transform:scale({sx},{sy});transform-origin:0 0">{re.sub(r"<img src='img://(.*?)' width='(.*?)' height='(.*?)' vspace='0'>", lambda m: f'<img src="{icona(m[1])}" style="width:{m[2]}px;height:{m[3]}px;left:2px;top:2px">', s) if '<' in s or '&' in s else html.escape(s)}</div>')
     else:
         k = [int(col[i:i + 2], 16) / 255 for i in (1, 3, 5)] if col else (1, 1, 1)
         c = lambda q: f'rgba({",".join(str(round(a * b)) for a, b in zip(q, k))},{q[3] / 255:.3f})'

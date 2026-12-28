@@ -88,6 +88,8 @@ pub fn largo(t: &str, px: f32) -> f32 {
 pub const VERDE: &str = "#7ce38b";
 pub const ROSSO: &str = "#ff7466";
 pub const ORO: &str = "#ecca72";
+/// Lo stesso dei pezzi grigi, per le righe di piu' colori.
+pub const GRIGIO: &str = "#868990";
 /// I testi del gioco sono html: questi segni vanno scritti cosi', altrimenti spariscono.
 fn pulito(t: &str) -> String {
     t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -108,6 +110,10 @@ pub fn taglia(t: &str, px: f32, w: f32) -> String {
         }
     }
     format!("{}...", r.trim_end())
+}
+/// La prima grandezza con cui `t` sta in `w`, o l'ultima.
+pub fn misura(t: &str, w: f32, grandezze: &[f32]) -> f32 {
+    grandezze.iter().copied().find(|px| largo(t, *px) <= w).unwrap_or(grandezze[grandezze.len() - 1])
 }
 /// A capo fra le parole, al massimo `n` righe.
 pub fn a_capo(t: &str, px: f32, w: f32, n: usize) -> Vec<String> {
@@ -211,11 +217,22 @@ impl<A: Copy + PartialEq> Tela<A> {
         let k = px / 20.0;
         self.q.scala(&n, x - 2.0 * k, y - 13.0 * k, k, k).testo = Some(format!("<font color='{colore}'>{}</font>", pulito(&taglia(t, px, w))));
     }
+    /// Una riga di parole coi loro colori; un colore vuoto e' quello normale. Non viene tagliata.
+    pub fn mista(&mut self, x: f32, y: f32, px: f32, v: &[(&str, String)]) {
+        let n = self.nome(P::Testo);
+        let k = px / 20.0;
+        let t = v.iter().map(|(c, t)| if c.is_empty() { pulito(t) } else { format!("<font color='{c}'>{}</font>", pulito(t)) }).collect();
+        self.q.scala(&n, x - 2.0 * k, y - 13.0 * k, k, k).testo = Some(t);
+    }
     /// Icona del gioco, larga e alta `lato`; `nome` come MENU_ItemIcon_19132.
     pub fn icona(&mut self, x: f32, y: f32, lato: f32, nome: &str) {
+        self.immagine([x, y, lato, lato], nome);
+    }
+    /// Immagine del gioco, anche non quadrata.
+    pub fn immagine(&mut self, [x, y, w, h]: Riquadro, nome: &str) {
         let n = self.nome(P::Icona);
-        let k = lato / 40.0;
-        self.q.scala(&n, x - 2.0 * k, y - 2.0 * k, k, k).testo = Some(format!("<img src='img://{nome}' width='40' height='40' vspace='0'>"));
+        let (kx, ky) = (w / 40.0, h / 40.0);
+        self.q.scala(&n, x - 2.0 * kx, y - 2.0 * ky, kx, ky).testo = Some(format!("<img src='img://{nome}' width='40' height='40' vspace='0'>"));
     }
     /// Rombo colorato col centro in (x, y).
     pub fn rombo(&mut self, x: f32, y: f32, lato: f32, colore: &str) {

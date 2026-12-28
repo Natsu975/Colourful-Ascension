@@ -7,6 +7,8 @@ pub const OGGETTI: usize = 0x160; // EquipParamGoods
 pub const PEZZI: usize = 0xd0; // EquipParamProtector
 pub const ASPETTI: usize = 0x748; // CharaInitParam
 pub const FANTASMI: usize = 0xee0; // PhantomParam
+pub const ARMI_PRONTE: usize = 0x2cf8; // EquipParamCustomWeapon
+pub const PROFONDITA: usize = 0x4528; // ChaosMatchingCorrectParam
 
 fn u16_(d: &[u8], o: usize) -> usize {
     u16::from_le_bytes(d[o..o + 2].try_into().unwrap()) as usize
@@ -101,6 +103,38 @@ pub fn righe(quale: usize, cerca: &HashSet<i32>, lunga: usize) -> HashMap<i32, V
         let v: Vec<u8> = blocco(a + o, lunga.div_ceil(8)).iter().flat_map(|x| x.to_le_bytes()).collect();
         (v.len() >= lunga).then_some((i, v))
     }).collect()
+}
+/// I primi `lunga` byte di tutte le righe.
+pub fn tutte(quale: usize, lunga: usize) -> Vec<(i32, Vec<u8>)> {
+    let Some(d) = copia_di(quale) else { return vec![] };
+    (0..u16_(&d, 10)).filter_map(|i| {
+        let a = u64_(&d, 0x48 + 24 * i);
+        Some((id(&d, i), d.get(a..a + lunga)?.to_vec()))
+    }).collect()
+}
+/// Da dove si leggono tabelle e testi: il gioco, o una loro copia nelle prove.
+pub trait Tavole {
+    fn righe(&self, quale: usize, cerca: &HashSet<i32>, lunga: usize) -> HashMap<i32, Vec<u8>>;
+    fn tutte(&self, quale: usize, lunga: usize) -> Vec<(i32, Vec<u8>)>;
+    /// Testo nella lingua del gioco; vuoto se non c'e'.
+    fn testo(&self, categoria: u32, numero: u32) -> String;
+}
+pub struct Gioco;
+impl Tavole for Gioco {
+    fn righe(&self, quale: usize, cerca: &HashSet<i32>, lunga: usize) -> HashMap<i32, Vec<u8>> {
+        righe(quale, cerca, lunga)
+    }
+    fn tutte(&self, quale: usize, lunga: usize) -> Vec<(i32, Vec<u8>)> {
+        tutte(quale, lunga)
+    }
+    fn testo(&self, categoria: u32, numero: u32) -> String {
+        const CERCA: usize = 0xe5bfd0; // prima i testi dell'espansione, poi quelli di base
+        let tutti = leggi(rva(0x3c246a8));
+        if tutti == 0 || controlla(CERCA, &[0x48, 0x89, 0x5c, 0x24]).is_err() {
+            return String::new();
+        }
+        testo_a(unsafe { f::<unsafe extern "system" fn(usize, u32, u32) -> usize>(CERCA)(tutti, categoria, numero) }, 2000)
+    }
 }
 pub fn copia_di(quale: usize) -> Option<Vec<u8>> {
     let p = posto(quale);

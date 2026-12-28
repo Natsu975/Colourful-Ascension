@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, arena_numeri::{Numeri, Schede, SCALE, STATI, TIPI}, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, scrivi};
+use crate::{arena_dati::*, arena_numeri::{Numeri, Schede, SCALE, STATI, TIPI}, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, poteri::{Serie, RARITA}, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -12,9 +12,61 @@ const NOMI_MENU: [&str; 3] = ["Boss", "Difficoltà", "Armi"];
 
 /// Quanto ci mettono i numeri dell'arma a passare dai vecchi ai nuovi.
 const CONTA: f32 = 0.45;
-/// Altezza della scheda con icona e statistiche.
-const SCHEDA: f32 = 140.0;
+/// Altezza della scheda con immagine, numeri e abilita'.
+const SCHEDA: f32 = 170.0;
+/// Cosa succede a quello che non si sceglie.
+const CASO: &str = "A caso, come in partita";
+/// Come gli sfondi delle armi nel gioco: grigio, blu, viola e oro.
+const COLORI_RARITA: [&str; 4] = ["#b4b6b8", "#74aee8", "#b98cf0", ORO];
+fn icona_elemento(e: &str) -> &'static str {
+    match e {
+        "magia" => "MENU_PropertyIcon_40146",
+        "fuoco" => "MENU_PropertyIcon_40148",
+        "fulmine" => "MENU_PropertyIcon_40150",
+        "sacro" => "MENU_PropertyIcon_40145",
+        "veleno" => "MENU_PropertyIcon_31230",
+        "sangue" => "MENU_PropertyIcon_31232",
+        "gelo" => "MENU_PropertyIcon_31233",
+        _ => "MENU_PropertyIcon_34101",
+    }
+}
+/// L'arma sul suo sfondo dentro `r`, con l'elemento nell'angolo; `lato` e' la grandezza dell'arma.
+fn ritratto(z: &mut Tela, r: Riquadro, lato: f32, rarita: usize, icona: &str, elemento: Option<&str>) {
+    let [x, y, w, h] = r;
+    sfondo(z, r, rarita);
+    if !icona.is_empty() {
+        z.icona(x + (w - lato) / 2.0, y + (h - lato) / 2.0, lato, icona);
+    }
+    if let Some(e) = elemento {
+        let l = if w > 80.0 { 30.0 } else { 20.0 };
+        z.icona(x + w - l * 0.85, y + h - l * 0.85, l, icona_elemento(e));
+    }
+}
+/// Sfondo della rarita' dentro `r`; il suo fumo esce in alto a destra, come nel gioco.
+fn sfondo(z: &mut Tela, [x, y, w, h]: Riquadro, rarita: usize) {
+    // l'immagine e' 392x356: la parte piena va da (0, 78) a (245, 355)
+    let (kx, ky) = (w / 245.0, h / 277.0);
+    z.immagine([x, y - 78.0 * ky, 392.0 * kx, 356.0 * ky], &format!("MENU_In_RaritySlot_{rarita:02}"));
+}
+/// Un numero della scheda, da [adesso, alla fine, confronto]: verde se migliora, rosso se peggiora.
+fn numero([ora, fine, base]: [f32; 3]) -> (&'static str, String) {
+    let colore = if (fine - base).abs() < 0.5 { "" } else if fine > base { VERDE } else { ROSSO };
+    (colore, format!("{ora:.0}"))
+}
 
+/// In che mano finisce l'arma di un posto: prima le tre della destra.
+fn mano(posto: usize) -> String {
+    format!("{} {}", if posto < 3 { "Destra" } else { "Sinistra" }, posto % 3 + 1)
+}
+
+/// Cosa si sceglie nella parte destra del menu delle armi.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Lato {
+    Arma,
+    /// Abilita' e incantesimi.
+    Poteri,
+    Effetti,
+}
 /// Tutto quello che si puo' premere. E' anche il posto del riquadro di tastiera e controller.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Az {
@@ -29,11 +81,12 @@ pub enum Az {
     Posto(usize),
     TutteCasuali,
     Svuota,
-    VistaArma,
-    VistaEffetti,
+    Lato(Lato),
     /// Tipo di arma o categoria di effetti: prima, elenco, dopo.
     Giro(i32),
     Elemento(usize),
+    /// 0 l'abilita', 1 e 2 gli incantesimi.
+    PostoPotere(usize),
     PostoEffetto(usize),
     Conferma,
 }
@@ -41,8 +94,11 @@ pub enum Az {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cosa {
     Boss(Option<u32>),
+    /// Boss e difficolta' li sceglie un altro del gruppo.
+    Compagno,
     Arma(Posto),
     Tipo(usize),
+    Potere(Option<u32>),
     Effetto(Option<u32>),
 }
 struct Riga {
@@ -61,7 +117,8 @@ pub struct Stato {
     tipo: usize,
     tipi: bool,
     posto: usize,
-    effetti: bool,
+    lato: Lato,
+    posto_potere: usize,
     posto_effetto: usize,
     cat_effetti: usize,
     testo: String,
@@ -73,8 +130,6 @@ pub struct Stato {
     uscita: bool,
     /// Premuto Avvia, e la scelta e' salvata: la finestra si chiude e si parte.
     avvia: bool,
-    /// Gia' detto che con altri giocatori la mod serve a tutti.
-    avvisato: bool,
     ps: bool,
     /// Larghezze dei tre menu prima dell'ultimo cambio e a che punto e' il passaggio.
     da: [f32; 3],
@@ -98,7 +153,8 @@ impl Stato {
             tipo: 0,
             tipi: false,
             posto: 0,
-            effetti: false,
+            lato: Lato::Arma,
+            posto_potere: 0,
             posto_effetto: 0,
             cat_effetti: 0,
             testo: String::new(),
@@ -109,7 +165,6 @@ impl Stato {
             avviso: String::new(),
             uscita: false,
             avvia: false,
-            avvisato: false,
             ps: false,
             da: [0.0; 3],
             t: 1.0,
@@ -122,12 +177,66 @@ impl Stato {
         r.da = r.larghezze_finali();
         r
     }
-    // ---- statistiche ----
-    fn numeri(&self) -> Numeri {
-        match self.s.armi[self.posto] {
-            Posto::Arma(a) => self.tabella.con(a, &self.s.effetti[self.posto]).unwrap_or_default(),
-            _ => Numeri::default(),
+    /// Con le tabelle del gioco si sa anche quali abilita' e incantesimi puo' avere ogni arma.
+    fn con_tabella(mut self, t: Schede) -> Self {
+        self.tabella = t;
+        self.sistema();
+        self.salvata.poteri = self.s.poteri.clone();
+        self
+    }
+    /// Toglie dalla scelta quello che non si puo' avere.
+    fn sistema(&mut self) {
+        self.s.sistema(&self.c);
+        if self.tabella.armi.is_empty() {
+            return;
         }
+        for (p, v) in self.s.armi.iter().zip(&mut self.s.poteri) {
+            self.tabella.poteri.sistema(if let Posto::Arma(a) = p { Some(*a) } else { None }, v);
+        }
+    }
+    // ---- scheda dell'arma ----
+    /// La riga dell'elenco sotto il puntatore.
+    fn sotto(&self) -> Option<Cosa> {
+        if let Some(Az::Riga(i)) = self.fuoco { self.righe().get(i).map(|r| r.cosa) } else { None }
+    }
+    /// L'arma mostrata nella scheda: quella sotto il puntatore, altrimenti quella del posto.
+    fn in_scheda(&self) -> Posto {
+        let mia = self.s.armi[self.posto];
+        if self.menu != Some(2) || self.s.modo != SCELTE || self.lato != Lato::Arma {
+            return mia;
+        }
+        if let Some(Az::Elemento(k)) = self.fuoco {
+            return self.versione(k).map_or(mia, Posto::Arma);
+        }
+        match self.sotto() {
+            Some(Cosa::Arma(p)) if !self.la_stessa(p) => p,
+            _ => mia,
+        }
+    }
+    /// E' l'arma del posto, magari con un altro elemento?
+    fn la_stessa(&self, p: Posto) -> bool {
+        match p {
+            Posto::Arma(i) => self.arma().is_some_and(|a| a.id == i || a.varianti.iter().any(|v| v.0 == i)),
+            p => p == self.s.armi[self.posto],
+        }
+    }
+    /// Quelli scelti e, nel posto aperto, quello sotto il puntatore.
+    fn effetti_in_scheda(&self) -> [Option<u32>; 3] {
+        let mut e = self.s.effetti[self.posto];
+        if let Some(Cosa::Effetto(x)) = self.sotto() {
+            if x.is_none_or(|x| !contrasta(&self.c, &e, self.posto_effetto, x)) {
+                e[self.posto_effetto] = x;
+            }
+        }
+        e
+    }
+    fn numeri_di(&self, p: Posto) -> Numeri {
+        let Posto::Arma(a) = p else { return Numeri::default() };
+        let effetti = if self.la_stessa(p) { self.effetti_in_scheda() } else { [None; 3] };
+        self.tabella.con(a, &effetti).unwrap_or_default()
+    }
+    fn numeri(&self) -> Numeri {
+        self.numeri_di(self.in_scheda())
     }
     fn numeri_ora(&self) -> Numeri {
         self.conta.0.verso(&self.conta.1, morbido(self.conta.2))
@@ -138,6 +247,10 @@ impl Stato {
     // ---- regole ----
     fn solo_ospite(&self) -> bool {
         self.motore.as_ref().is_some_and(|m| m.ospite == Some(false))
+    }
+    /// Chi decide la difficolta', se non e' chi guarda.
+    fn altri(&self) -> Option<&'static str> {
+        if self.solo_ospite() { Some("Decide chi ospita") } else { Some("Decide il compagno").filter(|_| self.s.segue) }
     }
     fn qualcuno(&self) -> bool {
         self.c.boss.iter().any(|b| b.pronto && b.difficolta.contains(&self.s.difficolta))
@@ -153,6 +266,10 @@ impl Stato {
             _ => "",
         }
     }
+    /// Perche' non si puo' partire: oltre al boss servono le armi, che ognuno sceglie sul suo PC.
+    fn fermo_qui(&self) -> &'static str {
+        Some(self.perche()).filter(|p| !p.is_empty()).unwrap_or(self.s.manca())
+    }
     fn cambiata(&self) -> bool {
         self.s != self.salvata
     }
@@ -162,22 +279,48 @@ impl Stato {
             _ => None,
         }
     }
-    /// Nome dell'arma e, sotto, tipo ed elemento.
+    /// Numero della versione dell'arma: 0 quella normale, poi gli elementi.
+    fn versione(&self, k: usize) -> Option<u32> {
+        let a = self.arma()?;
+        if k == 0 { Some(a.id) } else { a.varianti.get(k - 1).map(|v| v.0) }
+    }
+    /// Nome dell'arma, elemento compreso, e sotto il suo tipo.
     fn descrivi(&self, p: Posto) -> (String, String) {
         match p {
             Posto::Vuoto => ("Vuoto".into(), "Nessuna arma".into()),
             Posto::Caso => ("Casuale".into(), "Un'arma a caso".into()),
-            Posto::Arma(i) => self.c.arma(i).map_or(("?".into(), String::new()), |a| {
-                let e = a.varianti.iter().find(|v| v.0 == i).map_or(String::new(), |v| format!(", {}", v.1));
-                (a.nome.clone(), format!("{}{e}", self.c.tipi[a.tipo]))
-            }),
+            Posto::Arma(i) => self.c.arma(i).map_or(("?".into(), String::new()), |a| (a.nome_di(i).into(), self.c.tipi[a.tipo].clone())),
         }
     }
-    fn nome_effetto(&self, e: Option<u32>) -> String {
-        match e {
-            None => "Originale dell'arma".into(),
-            Some(0) => "Nessun effetto".into(),
-            Some(e) => self.c.effetto(e).map_or("?".into(), |e| e.nome.clone()),
+    /// Elemento di un'arma, se non e' quella normale.
+    fn elemento(&self, p: Posto) -> Option<&str> {
+        let Posto::Arma(i) = p else { return None };
+        self.c.arma(i)?.varianti.iter().find(|v| v.0 == i).map(|v| v.1.as_str())
+    }
+    /// Cosa c'e' di serie in un posto per gli effetti.
+    fn di_serie(&self, k: usize) -> Serie {
+        if let Posto::Arma(a) = self.s.armi[self.posto] { self.tabella.poteri.di(a).effetti[k] } else { Serie::Niente }
+    }
+    fn nome_effetto(&self, k: usize, e: Option<u32>) -> String {
+        let nome = |e: u32| self.c.effetto(e).map(|e| e.nome.clone());
+        match (e, self.di_serie(k)) {
+            (None, Serie::Caso) => CASO.into(),
+            (None, Serie::Uno(e)) => nome(e).unwrap_or("Quello dell'arma".into()),
+            (None | Some(0), _) => "Nessun effetto".into(),
+            (Some(e), _) => nome(e).unwrap_or("?".into()),
+        }
+    }
+    /// Posti per abilita' e incantesimi dell'arma scelta.
+    fn posti_poteri(&self) -> Vec<usize> {
+        if let Posto::Arma(a) = self.s.armi[self.posto] { self.tabella.poteri.posti(a) } else { vec![] }
+    }
+    /// Immagine, nome e se e' solo un'indicazione, per un'abilita' (posto 0) o un incantesimo.
+    fn potere(&self, arma: u32, posto: usize, scelto: Option<u32>) -> (String, String, bool) {
+        let p = &self.tabella.poteri;
+        let serie = if posto == 0 { p.di(arma).abilita } else { Serie::Caso };
+        match scelto.or(if let Serie::Uno(x) = serie { Some(x) } else { None }).and_then(|x| p.cerca(posto, x)) {
+            Some(x) => (x.immagine(), x.nome.clone(), false),
+            None => (String::new(), format!("{} a caso, fra {}", if posto == 0 { "Abilità" } else { "Incantesimo" }, p.quali(arma, posto).len()), true),
         }
     }
     fn cerca(&self) -> bool {
@@ -205,22 +348,46 @@ impl Stato {
                         true
                     }).map(|(b, n)| di(b, n)).collect();
                 }
-                let mut v = vec![riga("Casuale".into(), self.s.boss.is_none(), !self.qualcuno() || self.solo_ospite(), Cosa::Boss(None))];
+                let mut v = vec![
+                    riga("Casuale".into(), self.s.boss.is_none() && !self.s.segue, !self.qualcuno() || self.solo_ospite(), Cosa::Boss(None)),
+                    riga("Lo sceglie un compagno".into(), self.s.segue, self.solo_ospite(), Cosa::Compagno),
+                ];
                 v.extend(self.c.della(self.categoria).into_iter().map(|(b, n)| di(b, n)));
                 v
             }
             Some(2) if self.s.modo != SCELTE => vec![],
             Some(2) if self.tipi => self.c.tipi.iter().enumerate().map(|(i, t)| riga(format!("{t} ({})", self.c.armi.iter().filter(|a| a.tipo == i).count()), i == self.tipo, false, Cosa::Tipo(i))).collect(),
-            Some(2) if self.effetti => {
+            Some(2) if self.lato == Lato::Poteri => {
+                let Posto::Arma(arma) = self.s.armi[self.posto] else { return vec![] };
+                let (p, k, ora) = (&self.tabella.poteri, self.posto_potere, self.s.poteri[self.posto]);
+                let quali = p.quali(arma, k);
+                if quali.is_empty() || !p.posti(arma).contains(&k) {
+                    return vec![];
+                }
+                // lo stesso incantesimo due volte non serve
+                let altro = if k == 0 { None } else { ora[3 - k] };
+                let voci = quali.iter().filter_map(|x| Some((*x, p.cerca(k, *x)?)));
+                let di = |(x, v): (u32, &crate::poteri::Potere)| riga(v.nome.clone(), ora[k] == Some(x), altro == Some(x), Cosa::Potere(Some(x)));
+                if self.cerca() {
+                    return voci.filter(|(_, v)| self.trovato(&format!("{} {}", v.nome, v.info))).map(di).collect();
+                }
+                std::iter::once(riga(CASO.into(), ora[k].is_none(), false, Cosa::Potere(None))).chain(voci.map(di)).collect()
+            }
+            Some(2) if self.lato == Lato::Effetti => {
                 let Some(a) = self.arma().filter(|a| a.effetti > 0) else { return vec![] };
                 let ora = &self.s.effetti[self.posto];
-                let qui = ora[self.posto_effetto];
-                let di = |e: &Effetto| riga(e.nome.clone(), qui == Some(e.id), contrasta(&self.c, ora, self.posto_effetto, e.id), Cosa::Effetto(Some(e.id)));
+                let k = self.posto_effetto;
+                let qui = ora[k];
+                let di = |e: &Effetto| riga(e.nome.clone(), qui == Some(e.id), contrasta(&self.c, ora, k, e.id), Cosa::Effetto(Some(e.id)));
                 let ammessi = self.c.effetti.iter().filter(|e| a.gruppo.contains(&e.id));
                 if self.cerca() {
                     return ammessi.filter(|e| self.trovato(&format!("{} {}", e.nome, e.info))).map(di).collect();
                 }
-                let mut v = vec![riga("Originale dell'arma".into(), qui.is_none(), false, Cosa::Effetto(None)), riga("Nessun effetto".into(), qui == Some(0), false, Cosa::Effetto(Some(0)))];
+                let senza = self.di_serie(k) == Serie::Niente;
+                let mut v = vec![riga(self.nome_effetto(k, None), qui.is_none() || senza && qui == Some(0), false, Cosa::Effetto(None))];
+                if !senza {
+                    v.push(riga("Nessun effetto".into(), qui == Some(0), false, Cosa::Effetto(Some(0))));
+                }
                 v.extend(ammessi.filter(|e| e.categoria == self.cat_effetti).map(di));
                 v
             }
@@ -287,10 +454,22 @@ impl Stato {
             self.tipo = t;
         }
         self.posto_effetto = self.posto_effetto.min(self.arma().map_or(1, |a| a.effetti.max(1)) - 1);
-        if self.effetti {
+        let posti = self.posti_poteri();
+        if !posti.contains(&self.posto_potere) {
+            self.posto_potere = posti.first().copied().unwrap_or(0);
+        }
+        if self.lato == Lato::Effetti {
             self.all_effetto();
         } else {
             self.alla_scelta();
+        }
+    }
+    /// Dal nome del lato alla prima cosa da scegliere, se c'e'.
+    fn al_lato(&mut self) {
+        match self.lato {
+            Lato::Poteri if !self.posti_poteri().is_empty() => self.vai(Az::PostoPotere(self.posto_potere)),
+            Lato::Effetti if self.arma().is_some_and(|a| a.effetti > 0) => self.vai(Az::PostoEffetto(self.posto_effetto)),
+            _ => {}
         }
     }
     fn all_effetto(&mut self) {
@@ -303,7 +482,7 @@ impl Stato {
     fn prossimo(&mut self) {
         if self.posto + 1 < self.s.armi.len() {
             self.posto += 1;
-            self.effetti = false;
+            self.lato = Lato::Arma;
             self.al_posto();
             self.vai(Az::Posto(self.posto));
         } else {
@@ -312,14 +491,17 @@ impl Stato {
     }
     fn gira(&mut self, v: i32) {
         self.pulisci();
-        if self.effetti {
-            let ci_sono = self.categorie_effetti();
-            if let Some(k) = ci_sono.iter().position(|k| *k == self.cat_effetti) {
-                self.cat_effetti = ci_sono[(k as i32 + v).rem_euclid(ci_sono.len() as i32) as usize];
+        let gira = |v_: &[usize], ora: usize| v_.iter().position(|k| *k == ora).map_or(ora, |k| v_[(k as i32 + v).rem_euclid(v_.len() as i32) as usize]);
+        match self.lato {
+            Lato::Effetti => self.cat_effetti = gira(&self.categorie_effetti(), self.cat_effetti),
+            Lato::Poteri => {
+                self.posto_potere = gira(&self.posti_poteri(), self.posto_potere);
+                self.alla_scelta();
             }
-        } else {
-            self.tipi = false;
-            self.tipo = (self.tipo as i32 + v).rem_euclid(self.c.tipi.len() as i32) as usize;
+            Lato::Arma => {
+                self.tipi = false;
+                self.tipo = (self.tipo as i32 + v).rem_euclid(self.c.tipi.len() as i32) as usize;
+            }
         }
         if matches!(self.fuoco, Some(Az::Riga(_))) {
             self.vai(Az::Riga(0));
@@ -344,12 +526,19 @@ impl Stato {
                     _ => {}
                 }
                 let prima = self.s.difficolta;
-                self.s.boss = id;
+                (self.s.boss, self.s.segue) = (id, false);
                 self.s.sistema(&self.c);
                 if self.s.difficolta != prima {
                     let nome = |k: usize| self.c.difficolta[k].1.clone();
                     self.dice(format!("Questo boss non ha \"{}\": messa \"{}\"", nome(prima), nome(self.s.difficolta)));
                 }
+                if self.coi_tasti() {
+                    self.allarga(Some(1));
+                }
+            }
+            Cosa::Compagno if self.solo_ospite() => self.dice("Boss e difficoltà li decide chi ospita"),
+            Cosa::Compagno => {
+                (self.s.boss, self.s.segue) = (None, true);
                 if self.coi_tasti() {
                     self.allarga(Some(1));
                 }
@@ -364,19 +553,31 @@ impl Stato {
                 let prima = self.arma().map(|a| a.id);
                 if prima.is_none() || Posto::Arma(prima.unwrap()) != p {
                     self.s.armi[self.posto] = p;
-                    if std::mem::replace(&mut self.s.effetti[self.posto], [None; 3]) != [None; 3] {
-                        self.dice("Arma cambiata: effetti tornati originali");
+                    let (e, q) = (std::mem::take(&mut self.s.effetti[self.posto]), std::mem::take(&mut self.s.poteri[self.posto]));
+                    if (e, q) != ([None; 3], [None; 3]) {
+                        self.dice("Arma cambiata: abilità ed effetti sono di nuovo quelli di serie");
                     }
                     if self.cerca() {
                         self.al_posto();
                     }
                 }
                 match self.arma().map(|a| a.varianti.is_empty()) {
-                    Some(true) => self.vai(Az::VistaEffetti),
+                    Some(true) => self.vai(Az::Lato(self.dopo_arma())),
                     Some(false) => self.vai(Az::Elemento(0)),
                     None if self.coi_tasti() => self.prossimo(),
                     None => {}
                 }
+            }
+            Cosa::Potere(x) => {
+                let (k, ora) = (self.posto_potere, &mut self.s.poteri[self.posto]);
+                if k > 0 && x.is_some() && ora[3 - k] == x {
+                    return self.dice("Questo incantesimo c'è già nell'altro posto");
+                }
+                ora[k] = x;
+                if self.cerca() {
+                    self.al_posto();
+                }
+                self.vai(Az::PostoPotere(k));
             }
             Cosa::Effetto(e) => {
                 if e.is_some_and(|e| contrasta(&self.c, &self.s.effetti[self.posto], self.posto_effetto, e)) {
@@ -389,6 +590,11 @@ impl Stato {
                 self.vai(Az::PostoEffetto(self.posto_effetto));
             }
         }
+    }
+    /// Dove si va dopo l'arma: all'abilita' se si puo' scegliere, altrimenti agli effetti.
+    fn dopo_arma(&self) -> Lato {
+        let Posto::Arma(a) = self.s.armi[self.posto] else { return Lato::Arma };
+        if self.posti_poteri().iter().any(|k| !self.tabella.poteri.quali(a, *k).is_empty()) { Lato::Poteri } else { Lato::Effetti }
     }
     /// Un clic, o A sul riquadro. Restituisce la scelta da salvare.
     fn usa(&mut self, a: Az) -> Option<Scelta> {
@@ -408,6 +614,10 @@ impl Stato {
                 }
             }
             Az::Diff(_) if self.solo_ospite() => self.dice("Boss e difficoltà li decide chi ospita"),
+            Az::Diff(_) if self.s.segue => {
+                self.dice("La difficoltà la decide il compagno che sceglie il boss");
+                self.vai(Az::Livello(self.s.livello));
+            }
             Az::Diff(k) => {
                 self.s.difficolta = k;
                 self.vai(Az::Livello(self.s.livello));
@@ -420,7 +630,7 @@ impl Stato {
             }
             Az::Modo(m) => {
                 let larghe = self.larghezze();
-                self.s.modo = m;
+                (self.s.modo, self.s.confermate) = (m, true);
                 if larghe != self.larghezze_finali() {
                     (self.da, self.t) = (larghe, 0.0);
                 }
@@ -430,10 +640,15 @@ impl Stato {
             Az::Posto(i) => {
                 self.posto = i;
                 self.al_posto();
-                if self.effetti && self.arma().is_some_and(|a| a.effetti > 0) {
-                    self.vai(Az::PostoEffetto(self.posto_effetto));
+                let ci_sono = match self.lato {
+                    Lato::Arma => false,
+                    Lato::Poteri => !self.posti_poteri().is_empty(),
+                    Lato::Effetti => self.arma().is_some_and(|a| a.effetti > 0),
+                };
+                if ci_sono {
+                    self.al_lato();
                 } else if self.coi_tasti() {
-                    self.effetti = false;
+                    self.lato = Lato::Arma;
                     self.al_posto();
                     let r = self.alla_scelta();
                     self.vai(Az::Riga(r));
@@ -443,20 +658,15 @@ impl Stato {
                 let p = if a == Az::Svuota { Posto::Vuoto } else { Posto::Caso };
                 self.s.armi.fill(p);
                 self.s.effetti.fill([None; 3]);
+                self.s.poteri.fill([None; 3]);
                 self.al_posto();
             }
-            Az::VistaArma => {
-                self.effetti = false;
+            Az::Lato(l) => {
+                self.lato = l;
                 self.al_posto();
+                self.al_lato();
             }
-            Az::VistaEffetti => {
-                self.effetti = true;
-                self.al_posto();
-                if self.arma().is_some_and(|a| a.effetti > 0) {
-                    self.vai(Az::PostoEffetto(self.posto_effetto));
-                }
-            }
-            Az::Giro(0) if !self.effetti => {
+            Az::Giro(0) if self.lato == Lato::Arma => {
                 self.tipi = !self.tipi;
                 self.pulisci();
                 if self.tipi {
@@ -466,10 +676,22 @@ impl Stato {
             }
             Az::Giro(v) => self.gira(if v < 0 { -1 } else { 1 }),
             Az::Elemento(k) => {
-                if let Some(a) = self.arma() {
-                    let id = if k == 0 { a.id } else { a.varianti[k - 1].0 };
+                if let Some(id) = self.versione(k) {
                     self.s.armi[self.posto] = Posto::Arma(id);
-                    self.vai(Az::VistaEffetti);
+                    let prima = self.s.poteri[self.posto];
+                    self.sistema();
+                    if prima != self.s.poteri[self.posto] {
+                        self.dice("Con questo elemento l'abilità di prima non c'è: è di nuovo a caso");
+                    }
+                    self.vai(Az::Lato(self.dopo_arma()));
+                }
+            }
+            Az::PostoPotere(k) => {
+                self.posto_potere = k;
+                self.pulisci();
+                let r = self.alla_scelta();
+                if !self.righe().is_empty() {
+                    self.vai(Az::Riga(r));
                 }
             }
             Az::PostoEffetto(k) => {
@@ -482,13 +704,20 @@ impl Stato {
                 let p = self.perche();
                 if !p.is_empty() {
                     self.dice(p);
+                } else if a == Az::Conferma && !self.s.manca().is_empty() {
+                    self.allarga(Some(2));
+                    self.dice(self.s.manca());
                 } else if a == Az::Conferma && !crate::motore::pronto() {
                     self.dice("Il salto al Colosseo non è installato: riavvia l'installatore");
-                } else if a == Az::Conferma && !crate::spedizioni::da_solo() && !std::mem::replace(&mut self.avvisato, true) {
-                    self.dice("Con altri giocatori serve la stessa mod a tutti: usa una password. Avvia di nuovo per partire");
                 } else {
+                    self.sistema();
+                    if a == Az::Conferma {
+                        if let Err(e) = crate::motore::prepara(&self.s, &self.c) {
+                            self.dice(e);
+                            return None;
+                        }
+                    }
                     self.avvia = a == Az::Conferma;
-                    self.s.sistema(&self.c);
                     return Some(self.s.clone());
                 }
             }
@@ -531,10 +760,10 @@ impl Stato {
             self.tipi = false;
             self.scorri = 0;
             self.vai(Az::Giro(0));
-        } else if self.effetti && self.coi_tasti() && matches!(f, Some(Az::Riga(_) | Az::Giro(_) | Az::Cerca)) {
-            self.vai(Az::PostoEffetto(self.posto_effetto));
-        } else if self.coi_tasti() && self.menu == Some(2) && matches!(f, Some(Az::PostoEffetto(_) | Az::Riga(_) | Az::Giro(_) | Az::Cerca | Az::Elemento(_) | Az::VistaArma | Az::VistaEffetti)) {
-            self.effetti = false;
+        } else if self.lato != Lato::Arma && self.coi_tasti() && self.menu == Some(2) && matches!(f, Some(Az::Riga(_) | Az::Giro(_) | Az::Cerca)) {
+            self.al_lato();
+        } else if self.coi_tasti() && self.menu == Some(2) && matches!(f, Some(Az::PostoPotere(_) | Az::PostoEffetto(_) | Az::Riga(_) | Az::Giro(_) | Az::Cerca | Az::Elemento(_) | Az::Lato(_))) {
+            self.lato = Lato::Arma;
             self.al_posto();
             self.vai(Az::Posto(self.posto));
         } else if let Some(m) = self.menu {
@@ -618,11 +847,18 @@ impl Stato {
         };
         match m {
             1 => {
-                grande(z, &mut y, if self.solo_ospite() { "Decide chi ospita" } else { &self.c.difficolta[self.s.difficolta].1 });
+                grande(z, &mut y, self.altri().unwrap_or(&self.c.difficolta[self.s.difficolta].1));
                 z.scritta(x, y + 14.0, w, 17.0, true, &format!("Tu al livello {}", self.s.livello));
                 y += 23.0;
             }
             0 if self.solo_ospite() => grande(z, &mut y, "Decide chi ospita"),
+            0 if self.s.segue => {
+                grande(z, &mut y, "Lo sceglie un compagno");
+                for r in a_capo("Se non lo fa nessuno, uno a caso", 17.0, w, 2) {
+                    z.scritta(x, y + 14.0, w, 17.0, true, &r);
+                    y += 23.0;
+                }
+            }
             0 => {
                 grande(z, &mut y, &self.c.nome_boss(self.s.boss));
                 let sotto = self.s.boss.and_then(|b| self.c.boss(b)).map_or("Diverso a ogni partenza".into(), |b| b.categorie.iter().map(|k| self.c.categorie[*k].as_str()).collect::<Vec<_>>().join(", "));
@@ -631,10 +867,18 @@ impl Stato {
                     y += 23.0;
                 }
             }
+            _ if !self.s.confermate => {
+                grande(z, &mut y, "Da scegliere");
+                z.scritta(x, y + 14.0, w, 17.0, true, "Servono per partire");
+            }
             _ if self.s.modo == SCELTE => {
-                for (i, p) in self.s.armi.iter().enumerate() {
-                    z.scritta(x, y + 15.0, w, 18.0, *p == Posto::Vuoto, &format!("{}. {}", i + 1, self.descrivi(*p).0));
-                    y += 32.0;
+                for p in &self.s.armi {
+                    let (nome, icona) = (self.descrivi(*p).0, self.icona_di(*p));
+                    if !icona.is_empty() {
+                        z.icona(x - 2.0, y - 2.0, 34.0, &icona);
+                    }
+                    z.scritta(x + 40.0, y + 15.0, w - 40.0, misura(&nome, w - 40.0, &[18.0, 15.5]), icona.is_empty(), &nome);
+                    y += 38.0;
                 }
             }
             _ => {
@@ -649,7 +893,15 @@ impl Stato {
         z.barra_cerca(r, self.scrive, &self.testo, cosa, Az::Cerca);
     }
     fn elenco(&self, z: &mut Tela, x: f32, y: f32, w: f32, fondo: f32) -> Elenco {
-        let righe: Vec<_> = self.righe().into_iter().map(|r| Voce { icona: if let Cosa::Arma(p) = r.cosa { self.icona_di(p) } else { String::new() }, testo: r.testo, nota: ("", ORO), destra: 0.0, scelta: r.scelta, spenta: r.spenta }).collect();
+        let righe: Vec<_> = self.righe().into_iter().map(|r| {
+            let (icona, nota) = match r.cosa {
+                Cosa::Arma(p) => (self.icona_di(p), if let Posto::Arma(a) = p { let k = self.tabella.poteri.di(a).rarita; (RARITA[k], COLORI_RARITA[k]) } else { ("", ORO) }),
+                Cosa::Potere(Some(x)) => (self.tabella.poteri.cerca(self.posto_potere, x).map_or(String::new(), |p| p.immagine()), ("", ORO)),
+                Cosa::Effetto(Some(e)) => (self.tabella.icona_effetto(e), ("", ORO)),
+                _ => (String::new(), ("", ORO)),
+            };
+            Voce { icona, testo: r.testo, nota, destra: 0.0, scelta: r.scelta, spenta: r.spenta }
+        }).collect();
         z.elenco([x, y, w, fondo - y], &righe, self.scorri, Az::Riga)
     }
     fn largo_boss(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Option<Elenco> {
@@ -664,7 +916,8 @@ impl Stato {
         z.titolo(dx, y, dw, "Scelto");
         let mut y2 = self.breve(z, 0, dx, y + 48.0, dw) + 10.0;
         if let Some(b) = self.s.boss.and_then(|b| self.c.boss(b)) {
-            for (si, t) in [(b.daybreak, "Aggiunto da Daybreak"), (!b.pronto, "Non ancora pronto")] {
+            let suo = matches!(crate::boss::cerca(b.id), Some(crate::boss::Voce { dove: crate::boss::Dove::SuaArena(_), .. }));
+            for (si, t) in [(b.pronto && suo, "Nella sua arena"), (b.pronto && !suo, "Al Colosseo"), (b.daybreak, "Aggiunto da Daybreak"), (!b.pronto, "Non ancora pronto")] {
                 if si {
                     z.scritta(dx, y2 + 14.0, dw, 17.0, false, t);
                     y2 += 26.0;
@@ -676,171 +929,267 @@ impl Stato {
         }
         Some(e)
     }
-    /// Icona, attacco diviso per tipo, attributi e stati dell'arma scelta. Verde o rosso: l'hanno cambiato gli effetti.
+    /// Immagine sulla sua rarita', numeri e abilita' dell'arma. Verde o rosso: l'hanno cambiata gli effetti oppure, per
+    /// un'arma ancora da scegliere, e' meglio o peggio di quella che c'e'.
     fn scheda(&self, z: &mut Tela, [x, y, w]: [f32; 3]) {
-        let posto = self.s.armi[self.posto];
-        let quadro = [x, y, 124.0, 124.0];
-        z.cornice(P::Casella, quadro);
-        let icona = self.icona_di(posto);
-        if !icona.is_empty() {
-            // un'arma nuova si allarga come le finestre
-            let nuova = self.conta.0.icona != self.conta.1.icona;
-            let lato = if nuova { misto(84.0, 116.0, morbido(self.conta.2)) } else { 116.0 };
-            z.icona(x + 62.0 - lato / 2.0, y + 62.0 - lato / 2.0, lato, &icona);
-        }
-        let (x, w) = (x + 140.0, w - 140.0);
-        let Posto::Arma(id) = posto else {
-            return z.scritta(x, y + 62.0, w, 17.0, true, if posto == Posto::Caso { "Le statistiche dipendono dall'arma che esce" } else { "Scegli un'arma per vedere le statistiche" });
+        let (p, mia) = (self.in_scheda(), self.s.armi[self.posto]);
+        let quadro = [x, y + 20.0, 122.0, 138.0];
+        let (tx, tw) = (x + 144.0, w - 144.0);
+        let (nome, tipo) = self.descrivi(p);
+        let Posto::Arma(id) = p else {
+            z.cornice(P::Casella, quadro);
+            z.scritta(tx, y + 34.0, tw, 22.0, false, &nome);
+            let t = if p == Posto::Caso { "Le statistiche dipendono dall'arma che esce" } else { "Scegli un'arma dall'elenco per vedere com'è" };
+            return z.scritta(tx, y + 62.0, tw, 17.0, true, t);
         };
-        let Some(base) = self.tabella.con(id, &[]) else { return };
+        let di = self.tabella.poteri.di(id);
+        // un'arma nuova si allarga come le finestre
+        let nuova = self.conta.0.icona != self.conta.1.icona;
+        let lato = if nuova { misto(92.0, 124.0, morbido(self.conta.2)) } else { 124.0 };
+        ritratto(z, quadro, lato, di.rarita, &self.icona_di(p), self.elemento(p));
         let (ora, fine) = (self.numeri_ora(), self.numeri());
-        let l = w / 6.0;
-        let voce = |z: &mut Tela, k: usize, l: f32, y: f32, nome: &str, [ora, fine, base]: [f32; 3]| {
-            let vx = x + l * k as f32;
-            z.scritta(vx, y, l - 4.0, 13.5, true, nome);
-            let t = format!("{:.0}", ora);
-            if (fine - base).abs() < 0.5 {
-                z.scritta(vx, y + 20.0, l - 4.0, 19.0, fine < 0.5, &t);
-            } else {
-                z.colorata(vx, y + 20.0, l - 4.0, 19.0, if fine > base { VERDE } else { ROSSO }, &t);
-            }
-        };
-        let barra = |z: &mut Tela, k: usize, v: f32| {
-            let vx = x + l * k as f32;
-            z.linea(P::Tenue, vx, y + 80.0, l - 12.0);
-            if v >= 1.0 {
-                z.linea(P::Linea, vx, y + 80.0, (l - 12.0) * (v / 250.0).clamp(0.08, 1.0));
-            }
-        };
-        voce(z, 0, l, y + 46.0, "Attacco", [ora.totale(), fine.totale(), base.totale()]);
-        barra(z, 0, ora.totale());
+        let base = if self.la_stessa(p) || !matches!(mia, Posto::Arma(_)) { self.tabella.con(id, &[]).unwrap_or_default() } else { self.numeri_di(mia) };
+        let di_tre = |f: &dyn Fn(&Numeri) -> f32| numero([f(&ora), f(&fine), f(&base)]);
+        // di uno scudo conta quanto para, delle altre armi quanto fanno male
+        let scudo = tipo.starts_with("Scudi");
+        let lt = tw - 98.0;
+        z.scritta(tx, y + 15.0, lt, misura(&nome, lt, &[22.0, 19.0, 16.5]), false, &nome);
+        z.mista(tx, y + 41.0, 15.5, &[("", format!("{tipo}, ")), (COLORI_RARITA[di.rarita], RARITA[di.rarita].to_lowercase())]);
+        z.scritta(tx + tw - 84.0, y + 10.0, 84.0, 14.0, true, if scudo { "Stabilità" } else { "Attacco" });
+        z.mista(tx + tw - 84.0, y + 36.0, 28.0, &[if scudo { di_tre(&|n| n.stabilita) } else { di_tre(&|n| n.totale()) }]);
+        let l = tw / 5.0;
         for k in 0..5 {
-            voce(z, k + 1, l, y + 46.0, TIPI[k], [ora.attacco[k], fine.attacco[k], base.attacco[k]]);
-            barra(z, k + 1, ora.attacco[k]);
+            let vx = tx + l * k as f32;
+            let quanto = |n: &Numeri| if scudo { n.guardia[k] } else { n.attacco[k] };
+            let (colore, t) = di_tre(&quanto);
+            let v = quanto(&ora);
+            z.mista(vx, y + 72.0, 14.5, &[(GRIGIO, format!("{} ", TIPI[k])), (if quanto(&fine) < 0.5 && colore.is_empty() { GRIGIO } else { colore }, t + if scudo { "%" } else { "" })]);
+            z.linea(P::Tenue, vx, y + 86.0, l - 12.0);
+            if v >= 1.0 {
+                z.linea(P::Linea, vx, y + 86.0, (l - 12.0) * (v / if scudo { 100.0 } else { 250.0 }).clamp(0.06, 1.0));
+            }
         }
         // sotto solo quello che c'e': attributi che contano e stati che accumula
-        let righe = SCALE.iter().enumerate().map(|(k, n)| (*n, [ora.scala[k], fine.scala[k], base.scala[k]])).chain(STATI.iter().enumerate().map(|(k, n)| (*n, [ora.stati[k], fine.stati[k], base.stati[k]])));
-        let sotto: Vec<_> = righe.filter(|r| r.1[1] >= 0.5).collect();
-        let l = w / sotto.len().max(6) as f32;
-        for (k, (nome, v)) in sotto.into_iter().enumerate() {
-            voce(z, k, l, y + 98.0, nome, v);
+        let mut v: Vec<(&str, String)> = vec![];
+        let mut coppia = |nome: &str, (colore, t): (&'static str, String)| {
+            v.extend([(GRIGIO, format!("{}{nome} ", if v.is_empty() { "" } else { ",  " })), (colore, t)]);
+        };
+        if scudo {
+            coppia("Attacco", di_tre(&|n| n.totale()));
+        }
+        (0..5).filter(|k| fine.scala[*k] >= 0.5).for_each(|k| coppia(SCALE[k], di_tre(&|n| n.scala[k])));
+        (0..6).filter(|k| fine.stati[*k] >= 0.5).for_each(|k| coppia(STATI[k], di_tre(&|n| n.stati[k])));
+        z.mista(tx, y + 109.0, 16.0, &v);
+        // abilita' e incantesimi, scelti o di serie
+        let scelti = if self.la_stessa(p) { self.s.poteri[self.posto] } else { [None; 3] };
+        let mut voci: Vec<_> = self.tabella.poteri.posti(id).into_iter().map(|k| self.potere(id, k, scelti[k])).collect();
+        if di.incantesimi == 2 && scelti[1..] == [None; 2] {
+            voci.pop();
+            voci.last_mut().unwrap().1 = format!("Due incantesimi a caso, fra {}", di.quali_incantesimi.len());
+        }
+        if voci.is_empty() {
+            voci.push((String::new(), "Nessuna abilità".into(), true));
+        }
+        let l = tw / voci.len() as f32;
+        for (k, (icona, nome, grigio)) in voci.into_iter().enumerate() {
+            let vx = tx + l * k as f32;
+            let da = if icona.is_empty() { 0.0 } else { 38.0 };
+            if da > 0.0 {
+                z.icona(vx, y + 126.0, 32.0, &icona);
+            }
+            z.scritta(vx + da, y + 142.0, l - da - 8.0, misura(&nome, l - da - 8.0, &[17.0, 14.5]), grigio, &nome);
+        }
+    }
+    /// Fila col tipo o la categoria: indietro, quale, avanti.
+    fn giro(&self, z: &mut Tela, [x, y, w]: [f32; 3], t: &str, acceso: bool) {
+        z.tastino([x, y, 30.0, 30.0], "<", false, Az::Giro(-1));
+        z.tastino([x + 37.0, y, w - 74.0, 30.0], t, acceso, Az::Giro(0));
+        z.tastino([x + w - 30.0, y, 30.0, 30.0], ">", false, Az::Giro(1));
+    }
+    /// Righe di spiegazione.
+    fn spiega(z: &mut Tela, [x, y, w]: [f32; 3], n: usize, t: &str) {
+        for (k, r) in a_capo(t, 16.0, w, n).iter().enumerate() {
+            z.scritta(x, y + 21.0 * k as f32, w, 16.0, true, r);
+        }
+    }
+    /// I sei posti, con immagine, nome e cosa si e' scelto.
+    fn posti_armi(&self, z: &mut Tela, x: f32, y: f32, w: f32) {
+        for (i, p) in self.s.armi.iter().enumerate() {
+            let r = [x, y + i as f32 * 66.0, w, 62.0];
+            if i == self.posto {
+                z.cornice(P::Cursore, r);
+            }
+            z.linea(P::Tenue, x + 8.0, r[1] + 62.0, w - 16.0);
+            let (nome, tipo) = self.descrivi(*p);
+            let nome = format!("{}. {nome}", i + 1);
+            let mut da = 14.0;
+            if let Posto::Arma(a) = p {
+                da = 72.0;
+                ritratto(z, [x + 13.0, r[1] + 8.0, 42.0, 47.0], 48.0, self.tabella.poteri.di(*a).rarita, &self.icona_di(*p), self.elemento(*p));
+            }
+            let lw = w - da - 12.0;
+            z.scritta(x + da, r[1] + 21.0, lw, misura(&nome, lw, &[20.0, 16.5]), *p == Posto::Vuoto, &nome);
+            let (q, n) = (&self.s.poteri[i], self.s.effetti[i].iter().flatten().count());
+            let mut sotto = format!("{}, {}", mano(i), tipo.to_lowercase());
+            for (si, t) in [(q[0].is_some(), ", abilità scelta"), (q[1].is_some() || q[2].is_some(), ", incantesimi scelti"), (n == 1, ", 1 effetto"), (n > 1, &format!(", {n} effetti"))] {
+                sotto += if si { t } else { "" };
+            }
+            z.scritta(x + da, r[1] + 45.0, lw, 15.0, true, &sotto);
+            z.zone.push((r, Az::Posto(i)));
         }
     }
     fn largo_armi(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Option<Elenco> {
-        let modi: Vec<_> = MODI.iter().enumerate().map(|(i, m)| (m.1.to_string(), i == self.s.modo, Az::Modo(i))).collect();
+        let modi: Vec<_> = MODI.iter().enumerate().map(|(i, m)| (m.1.to_string(), i == self.s.modo && self.s.confermate, Az::Modo(i))).collect();
         let sin = if self.s.modo == SCELTE { (w - 44.0) * 0.46 } else { w };
         z.titolo(x, y, sin, "Le tue armi");
         let y1 = z.fila(x, y + 46.0, sin, &modi) + 2.0;
         if self.s.modo != SCELTE {
-            let t = if self.s.modo == 1 { format!("{} armi a caso, al livello massimo", self.c.posti) } else { "Parti con le armi del personaggio".into() };
+            let t = match self.s.modo {
+                _ if !self.s.confermate => "Con cosa combatti? Scegli, poi si può partire".into(),
+                1 => format!("{} armi a caso, al livello massimo", self.c.posti),
+                _ => "Parti con le armi del personaggio".into(),
+            };
             z.scritta(x, y1 + 24.0, sin, 18.0, true, &t);
             return None;
         }
-        for (i, p) in self.s.armi.iter().enumerate() {
-            let r = [x, y1 + i as f32 * 66.0, sin, 62.0];
-            if i == self.posto {
-                z.cornice(P::Cursore, r);
+        self.posti_armi(z, x, y1, sin);
+        // la storia dell'arma nella scheda, fra i posti e i bottoni
+        if let Some(a) = if let Posto::Arma(a) = self.in_scheda() { self.c.arma(a) } else { None } {
+            for (k, r) in a_capo(self.tabella.poteri.descrizione(a.id), 15.0, sin - 8.0, 3).iter().enumerate() {
+                z.scritta(x + 4.0, y + 499.0 + 19.0 * k as f32, sin - 8.0, 15.0, true, r);
             }
-            z.linea(P::Tenue, x + 8.0, r[1] + 62.0, sin - 16.0);
-            let (nome, sotto) = self.descrivi(*p);
-            let nome = format!("{}. {nome}", i + 1);
-            let icona = self.icona_di(*p);
-            let da = if icona.is_empty() { 14.0 } else { 66.0 };
-            if !icona.is_empty() {
-                z.icona(x + 10.0, r[1] + 7.0, 48.0, &icona);
-            }
-            let lw = sin - da - 12.0;
-            z.scritta(x + da, r[1] + 21.0, lw, if largo(&nome, 20.0) > lw { 16.5 } else { 20.0 }, *p == Posto::Vuoto, &nome);
-            let n = self.s.effetti[i].iter().flatten().count();
-            let cambiati = match n {
-                0 => String::new(),
-                1 => ", 1 effetto cambiato".into(),
-                n => format!(", {n} effetti cambiati"),
-            };
-            z.scritta(x + da, r[1] + 45.0, lw, 15.0, true, &format!("{sotto}{cambiati}"));
-            z.zone.push((r, Az::Posto(i)));
         }
         z.fila(x, y + h - 30.0, sin, &[("Tutte casuali".into(), false, Az::TutteCasuali), ("Svuota".into(), false, Az::Svuota)]);
         z.filo(x + sin + 22.0, y, h);
-        // parte destra: l'arma del posto scelto, oppure i suoi effetti
+        // parte destra: la scheda, e sotto quello che si sceglie
         let (dx, dw) = (x + sin + 44.0, w - sin - 44.0);
-        let posto = self.s.armi[self.posto];
-        let nome = format!("{}. {}", self.posto + 1, self.descrivi(posto).0);
-        let (la, le) = (largo("Arma", 17.0) + 26.0, largo("Effetti", 17.0) + 26.0);
-        let lt = dw - la - le - 160.0;
         self.scheda(z, [dx, y, dw]);
-        z.scritta(dx + 140.0, y + 15.0, lt, if largo(&nome, 22.0) > lt { 16.5 } else { 22.0 }, false, &nome);
-        z.tastino([dx + dw - la - le - 7.0, y, la, 30.0], "Arma", !self.effetti, Az::VistaArma);
-        z.tastino([dx + dw - le, y, le, 30.0], "Effetti", self.effetti, Az::VistaEffetti);
-        let mut y2 = y + SCHEDA;
-        let giro = |z: &mut Tela, y: f32, w: f32, t: &str, acceso: bool| {
-            z.tastino([dx, y, 30.0, 30.0], "<", false, Az::Giro(-1));
-            z.tastino([dx + 37.0, y, w - 74.0, 30.0], t, acceso, Az::Giro(0));
-            z.tastino([dx + w - 30.0, y, 30.0, 30.0], ">", false, Az::Giro(1));
-        };
-        if self.effetti {
-            let quanti = self.arma().map_or(0, |a| a.effetti.min(self.c.posti_effetti));
-            if quanti == 0 {
-                let t = match posto {
-                    Posto::Vuoto => "Prima scegli un'arma: gli effetti si mettono su quella.",
-                    Posto::Caso => "Con un'arma casuale gli effetti non si possono scegliere.",
-                    _ => "Quest'arma non può avere effetti.",
-                };
-                for r in a_capo(t, 18.0, dw, 3) {
-                    z.scritta(dx, y2 + 16.0, dw, 18.0, true, &r);
-                    y2 += 26.0;
+        let poteri = if self.posti_poteri().first() == Some(&1) { "Incantesimi" } else { "Abilità" };
+        let l = (dw - 14.0) / 3.0;
+        for (k, (lato, t)) in [(Lato::Arma, "Arma"), (Lato::Poteri, poteri), (Lato::Effetti, "Effetti")].into_iter().enumerate() {
+            z.tastino([dx + (l + 7.0) * k as f32, y + SCHEDA, l, 32.0], t, self.lato == lato, Az::Lato(lato));
+        }
+        let sotto = [dx, y + SCHEDA + 44.0, dw, h - SCHEDA - 44.0];
+        match self.lato {
+            Lato::Arma => Some(self.lato_arma(z, sotto)),
+            Lato::Poteri => self.lato_poteri(z, sotto),
+            Lato::Effetti => self.lato_effetti(z, sotto),
+        }
+    }
+    fn lato_arma(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Elenco {
+        if self.tipi {
+            self.giro(z, [x, y, w], "Scegli il tipo", true);
+            return self.elenco(z, x, y + 44.0, w, y + h);
+        }
+        let meta = (w - 12.0) * 0.56;
+        self.giro(z, [x, y + 2.0, meta], &format!("{} ({})", self.c.tipi[self.tipo], self.c.armi.iter().filter(|a| a.tipo == self.tipo).count()), false);
+        self.barra_cerca(z, [x + meta + 12.0, y, w - meta - 12.0, 34.0], "un'arma");
+        let e = self.elenco(z, x, y + 44.0, w, y + h - 46.0);
+        let sotto = y + h - 36.0;
+        match self.arma().filter(|a| !a.varianti.is_empty()) {
+            Some(a) => {
+                let quale = if let Some(Az::Elemento(k)) = self.fuoco { self.versione(k).map(Posto::Arma) } else { None }.unwrap_or(self.s.armi[self.posto]);
+                let mut nome = String::new();
+                let mut vx = x;
+                for (k, (id, e)) in std::iter::once((a.id, "normale")).chain(a.varianti.iter().map(|v| (v.0, v.1.as_str()))).enumerate() {
+                    let r = [vx, sotto, 36.0, 36.0];
+                    z.cornice(P::Casella, r);
+                    if self.s.armi[self.posto] == Posto::Arma(id) {
+                        z.cornice(P::Cursore, r);
+                    }
+                    z.icona(vx + 5.0, sotto + 5.0, 26.0, icona_elemento(e));
+                    z.zone.push((r, Az::Elemento(k)));
+                    if quale == Posto::Arma(id) {
+                        nome = format!("Elemento: {e}");
+                    }
+                    vx += 43.0;
                 }
+                z.scritta(vx + 10.0, sotto + 18.0, x + w - vx - 10.0, 18.0, false, &nome);
+            }
+            None => z.scritta(x, sotto + 18.0, w, 17.0, true, if self.arma().is_some() { "Quest'arma non ha altri elementi" } else { "Prima scegli un'arma, poi il suo elemento" }),
+        }
+        e
+    }
+    /// Un posto per abilita', incantesimo o effetto.
+    fn posto_di(&self, z: &mut Tela, r: Riquadro, aperto: bool, (icona, nome, grigio): (String, String, bool), a: Az) {
+        z.cornice(P::Casella, r);
+        if aperto {
+            z.cornice(P::Cursore, r);
+        }
+        let da = if icona.is_empty() { 12.0 } else { r[3] + 4.0 };
+        if da > 12.0 {
+            z.icona(r[0] + 6.0, r[1] + 3.0, r[3] - 6.0, &icona);
+        }
+        let l = r[2] - da - 10.0;
+        z.scritta(r[0] + da, r[1] + r[3] / 2.0, l, misura(&nome, l, &[18.0, 15.0]), grigio, &nome);
+        z.zone.push((r, a));
+    }
+    fn lato_poteri(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Option<Elenco> {
+        let posti = self.posti_poteri();
+        let arma = match self.s.armi[self.posto] {
+            Posto::Arma(a) if !posti.is_empty() => a,
+            p => {
+                Self::spiega(z, [x, y + 14.0, w], 3, match p {
+                    Posto::Vuoto => "Prima scegli un'arma: l'abilità si sceglie su quella.",
+                    Posto::Caso => "Con un'arma casuale l'abilità non si può scegliere.",
+                    _ => "Quest'arma non ha abilità.",
+                });
                 return None;
             }
-            for k in 0..quanti {
-                let r = [dx, y2, dw, 34.0];
-                let e = self.s.effetti[self.posto][k];
-                z.cornice(P::Casella, r);
-                if k == self.posto_effetto {
-                    z.cornice(P::Cursore, r);
-                }
-                let t = format!("{}. {}", k + 1, self.nome_effetto(e));
-                z.scritta(dx + 12.0, y2 + 17.0, dw - 22.0, if largo(&t, 18.0) > dw - 22.0 { 15.0 } else { 18.0 }, e.is_none(), &t);
-                z.zone.push((r, Az::PostoEffetto(k)));
-                y2 += 39.0;
-            }
-            let meta = (dw - 12.0) * 0.6;
-            giro(z, y2 + 6.0, meta, self.c.categorie_effetti.get(self.cat_effetti).map_or("", |c| c), false);
-            self.barra_cerca(z, [dx + meta + 12.0, y2 + 4.0, dw - meta - 12.0, 34.0], "un effetto");
-            let e = self.elenco(z, dx, y2 + 48.0, dw, y + h - 54.0);
-            // descrizione della riga evidenziata, altrimenti dell'effetto scelto
-            let righe = self.righe();
-            let sopra = if let Some(Az::Riga(i)) = self.fuoco { righe.get(i).map(|r| r.cosa) } else { None };
-            let quale = if let Some(Cosa::Effetto(e)) = sopra { e } else { self.s.effetti[self.posto][self.posto_effetto] };
-            if let Some(e) = quale.and_then(|e| self.c.effetto(e)) {
+        };
+        let (p, scelti, qui) = (&self.tabella.poteri, self.s.poteri[self.posto], self.posto_potere);
+        let mut y1 = y;
+        for k in posti {
+            self.posto_di(z, [x, y1, w, 38.0], k == qui, self.potere(arma, k, scelti[k]), Az::PostoPotere(k));
+            y1 += 43.0;
+        }
+        // spiegazione della riga sotto il puntatore, altrimenti di quella scelta
+        let sopra = if let Some(Cosa::Potere(x)) = self.sotto() { x } else { scelti[qui] };
+        let di_serie = if let (0, Serie::Uno(x)) = (qui, p.di(arma).abilita) { Some(x) } else { None };
+        let info = sopra.or(di_serie).and_then(|x| p.cerca(qui, x)).map_or("", |x| &x.info);
+        if di_serie.is_some() {
+            z.scritta(x, y1 + 14.0, w, 17.0, false, "Quest'arma ha sempre questa abilità");
+            Self::spiega(z, [x, y1 + 42.0, w], 9, info);
+            return None;
+        }
+        self.barra_cerca(z, [x, y1 + 3.0, w, 34.0], if qui == 0 { "un'abilità" } else { "un incantesimo" });
+        let e = self.elenco(z, x, y1 + 47.0, w, y + h - 72.0);
+        let info = if info.is_empty() { if qui == 0 { "Quando ricevi l'arma, il gioco sceglie una delle abilità che può avere." } else { "Quando ricevi l'arma, il gioco sceglie un incantesimo fra quelli che può avere." } } else { info };
+        Self::spiega(z, [x, y + h - 54.0, w], 3, info);
+        Some(e)
+    }
+    fn lato_effetti(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Option<Elenco> {
+        let quanti = self.arma().map_or(0, |a| a.effetti.min(self.c.posti_effetti));
+        if quanti == 0 {
+            Self::spiega(z, [x, y + 14.0, w], 3, match self.s.armi[self.posto] {
+                Posto::Vuoto => "Prima scegli un'arma: gli effetti si mettono su quella.",
+                Posto::Caso => "Con un'arma casuale gli effetti non si possono scegliere.",
+                _ => "Quest'arma non può avere effetti.",
+            });
+            return None;
+        }
+        let mut y1 = y;
+        for k in 0..quanti {
+            let e = self.s.effetti[self.posto][k];
+            let icona = e.or(if let Serie::Uno(x) = self.di_serie(k) { Some(x) } else { None }).map_or(String::new(), |e| self.tabella.icona_effetto(e));
+            self.posto_di(z, [x, y1, w, 34.0], k == self.posto_effetto, (icona, self.nome_effetto(k, e), e.is_none_or(|e| e == 0)), Az::PostoEffetto(k));
+            y1 += 38.0;
+        }
+        let meta = (w - 12.0) * 0.6;
+        self.giro(z, [x, y1 + 6.0, meta], self.c.categorie_effetti.get(self.cat_effetti).map_or("", |c| c), false);
+        self.barra_cerca(z, [x + meta + 12.0, y1 + 4.0, w - meta - 12.0, 34.0], "un effetto");
+        let e = self.elenco(z, x, y1 + 47.0, w, y + h - 48.0);
+        let k = self.posto_effetto;
+        let quale = if let Some(Cosa::Effetto(e)) = self.sotto() { e } else { self.s.effetti[self.posto][k] };
+        let info = match quale.and_then(|e| self.c.effetto(e)) {
+            Some(e) => {
                 let a_volte = self.tabella.effetti.get(&e.id).map_or(0, |c| c.a_volte);
-                let info = if a_volte != 0 { format!("{} ({a_volte:+}%)", e.info) } else { e.info.clone() };
-                for (k, r) in a_capo(&info, 16.0, dw, 2).iter().enumerate() {
-                    z.scritta(dx, y + h - 34.0 + 22.0 * k as f32, dw, 16.0, true, r);
-                }
+                if a_volte != 0 { format!("{} ({a_volte:+}%)", e.info) } else { e.info.clone() }
             }
-            return Some(e);
-        }
-        giro(z, y2, dw, &if self.tipi { "Scegli il tipo".into() } else { format!("{} ({})", self.c.tipi[self.tipo], self.c.armi.iter().filter(|a| a.tipo == self.tipo).count()) }, self.tipi);
-        y2 += 40.0;
-        if self.tipi {
-            return Some(self.elenco(z, dx, y2, dw, y + h));
-        }
-        self.barra_cerca(z, [dx, y2, dw, 34.0], "un'arma");
-        let e = self.elenco(z, dx, y2 + 44.0, dw, y + h - 108.0);
-        z.scritta(dx, y + h - 90.0, dw, 18.0, false, "Elemento");
-        match self.arma() {
-            Some(a) if !a.varianti.is_empty() => {
-                let mut v = vec![("Normale".to_string(), posto == Posto::Arma(a.id), Az::Elemento(0))];
-                v.extend(a.varianti.iter().enumerate().map(|(k, x)| {
-                    let mut t = x.1.clone();
-                    t[..1].make_ascii_uppercase();
-                    (t, posto == Posto::Arma(x.0), Az::Elemento(k + 1))
-                }));
-                z.fila(dx, y + h - 70.0, dw, &v);
-            }
-            a => z.scritta(dx, y + h - 56.0, dw, 17.0, true, if a.is_some() { "Quest'arma non ha altre versioni" } else { "Prima scegli un'arma" }),
-        }
+            None if quale.is_none() && self.di_serie(k) == Serie::Caso => "Quando ricevi l'arma, il gioco sceglie uno degli effetti che può avere.".into(),
+            None => String::new(),
+        };
+        Self::spiega(z, [x, y + h - 33.0, w], 2, &info);
         Some(e)
     }
     /// I tasti in piu': OK e Indietro li scrive gia' il gioco, nella sua barra li' accanto.
@@ -852,7 +1201,12 @@ impl Stato {
         let mut v = vec![(vec![t.lb, t.rb], "Menu")];
         match self.menu {
             Some(0) => v.push((vec![t.lt, t.rt], "Categoria")),
-            Some(2) if self.s.modo == SCELTE => v.push((vec![t.lt, t.rt], if self.effetti { "Categoria" } else { "Tipo" })),
+            Some(2) if self.s.modo == SCELTE => match self.lato {
+                Lato::Arma => v.push((vec![t.lt, t.rt], "Tipo")),
+                Lato::Poteri if self.posti_poteri().len() > 1 => v.push((vec![t.lt, t.rt], "Posto")),
+                Lato::Poteri => {}
+                Lato::Effetti => v.push((vec![t.lt, t.rt], "Categoria")),
+            },
             _ => {}
         }
         v.push((vec![t.y], "Salva"));
@@ -892,14 +1246,14 @@ impl Stato {
                     match m {
                         0 => elenco = self.largo_boss(&mut z, interno),
                         1 => {
-                            z.titolo(interno[0], interno[1], interno[2], if self.solo_ospite() { "Decide chi ospita" } else { "Quanto è forte" });
+                            z.titolo(interno[0], interno[1], interno[2], self.altri().unwrap_or("Quanto è forte"));
                             for (n, d) in self.difficolta().into_iter().enumerate() {
                                 let r = [interno[0], interno[1] + 48.0 + n as f32 * 54.0, interno[2], 48.0];
-                                if d == self.s.difficolta {
+                                if d == self.s.difficolta && !self.s.segue {
                                     z.cornice(P::Cursore, r);
                                 }
                                 z.linea(P::Tenue, r[0] + 8.0, r[1] + 50.0, r[2] - 16.0);
-                                z.scritta(r[0] + 16.0, r[1] + 24.0, r[2] - 30.0, 20.0, self.solo_ospite(), &self.c.difficolta[d].1);
+                                z.scritta(r[0] + 16.0, r[1] + 24.0, r[2] - 30.0, 20.0, self.altri().is_some(), &self.c.difficolta[d].1);
                                 z.zone.push((r, Az::Diff(d)));
                             }
                             self.livelli(&mut z, interno);
@@ -910,10 +1264,11 @@ impl Stato {
                 mx += l + SPAZIO;
             }
             // in fondo: cosa succede adesso, il motore, i tasti e la conferma
-            let perche = self.perche();
+            let perche = self.fermo_qui();
             let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da salvare", true) } else { ("Scelta salvata", true) };
             z.scritta(x + 24.0, 896.0, 1200.0, 20.0, grigio, t);
-            z.scritta(x + 24.0, 921.0, 540.0, 16.0, true, &Motore::dice(&self.motore));
+            let sotto = if crate::spedizioni::da_solo() || !crate::motore::pronto() { Motore::dice(&self.motore) } else { "In gruppo trovi solo chi parte dall'Arena".into() };
+            z.scritta(x + 24.0, 921.0, 540.0, 16.0, true, &sotto);
             z.guida(&self.guida());
             let r = [x + w - 24.0 - 210.0, 896.0, 210.0, 46.0];
             z.cornice(P::Bottone, r);
@@ -1013,11 +1368,11 @@ pub unsafe fn apri(d: usize) -> bool {
     let scelta = leggi_file("scelta.json").and_then(|t| Scelta::da(&t, &c));
     let motore = leggi_file("stato.json").and_then(|t| Motore::da(&t));
     scrivi(&format!("[arena] {} boss ({} pronti), {} armi, {} effetti, scelta salvata {}, motore {motore:?}", c.boss.len(), c.boss.iter().filter(|b| b.pronto).count(), c.armi.len(), c.effetti.len(), scelta.is_some()));
+    let ora = std::time::Instant::now();
     let tabella = Schede::dal_gioco(&c);
-    scrivi(&format!("[arena] statistiche di {} armi e {} effetti", tabella.armi.len(), tabella.effetti.len()));
-    let mut s = Stato::nuovo(c, scelta, motore);
-    s.tabella = tabella;
-    finestra::apri(&APERTA, d, s, &FOTOGRAMMA);
+    let [armi, abilita, incantesimi, descrizioni] = tabella.poteri.quanti();
+    scrivi(&format!("[arena] schede di {} armi e {} effetti; possibili: {armi} armi, {abilita} abilita', {incantesimi} incantesimi, {descrizioni} descrizioni; {} ms", tabella.armi.len(), tabella.effetti.len(), ora.elapsed().as_millis()));
+    finestra::apri(&APERTA, d, Stato::nuovo(c, scelta, motore).con_tabella(tabella), &FOTOGRAMMA);
     true
 }
 azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usize) -> (), {
@@ -1031,10 +1386,25 @@ mod prove {
     use std::collections::{BTreeSet, HashSet};
 
     fn pronto(motore: Option<Motore>) -> Stato {
-        let mut s = Stato::nuovo(catalogo(true), None, motore);
+        let c = catalogo(true);
+        let tabella = crate::arena_numeri::prove::tabella(&c);
+        let mut s = Stato::nuovo(c, None, motore).con_tabella(tabella);
         (s.nata, s.t) = (1.0, 1.0);
-        s.tabella = crate::arena_numeri::prove::tabella(&s.c);
+        (s.s.confermate, s.salvata.confermate) = (true, true);
         s
+    }
+    const LATI: [Lato; 3] = [Lato::Arma, Lato::Poteri, Lato::Effetti];
+    /// La prima arma di un tipo.
+    fn del_tipo(s: &Stato, tipo: &str) -> u32 {
+        s.c.armi.iter().find(|a| s.c.tipi[a.tipo] == tipo).unwrap().id
+    }
+    fn mette(s: &mut Stato, arma: u32) {
+        (s.s.modo, s.s.armi[0], s.posto) = (SCELTE, Posto::Arma(arma), 0);
+        s.allarga(Some(2));
+    }
+    /// L'elenco con dentro tutte le scelte possibili per il posto aperto.
+    fn poteri_in_elenco(s: &Stato) -> Vec<u32> {
+        s.righe().iter().filter_map(|r| if let Cosa::Potere(x) = r.cosa { x } else { None }).collect()
     }
     fn fermo(s: &mut Stato) {
         s.t = 1.0;
@@ -1120,9 +1490,24 @@ mod prove {
         s.scorri = 0;
         raggiunge(&mut s, "tipi");
         s.tipi = false;
-        s.effetti = true;
-        s.al_posto();
-        raggiunge(&mut s, "effetti");
+        for tipo in ["Pugnali", "Bastoni", "Sigilli", "Scudi grandi", "Archi"] {
+            let a = del_tipo(&s, tipo);
+            mette(&mut s, a);
+            for lato in LATI {
+                s.lato = lato;
+                s.al_posto();
+                raggiunge(&mut s, &format!("{tipo} {lato:?}"));
+            }
+        }
+        // un posto vuoto e uno a caso non hanno niente da scegliere, ma si gira lo stesso
+        for p in [Posto::Vuoto, Posto::Caso] {
+            s.s.armi[0] = p;
+            for lato in LATI {
+                s.lato = lato;
+                s.al_posto();
+                raggiunge(&mut s, &format!("{p:?} {lato:?}"));
+            }
+        }
     }
     #[test]
     fn ogni_voce_ci_sta() {
@@ -1138,11 +1523,11 @@ mod prove {
         s.s.modo = SCELTE;
         for id in s.c.armi.iter().map(|a| a.id).collect::<Vec<_>>() {
             s.s.armi = vec![Posto::Arma(id); 6];
-            for e in [false, true] {
-                s.effetti = e;
+            for lato in LATI {
+                s.lato = lato;
                 s.allarga(Some(2));
                 fermo(&mut s);
-                controlla(&s, "arma");
+                controlla(&s, &format!("arma {id} {lato:?}"));
             }
         }
     }
@@ -1157,6 +1542,8 @@ mod prove {
             assert_eq!(s.fuoco, Some(Az::Capo(0)));
             s.tasti(fuoco::A);
             assert!(!s.fuori() && s.menu == Some(0) && s.fuoco == Some(Az::Riga(0)));
+            // sotto "Casuale" c'e' il compagno, poi i boss
+            s.tasti(fuoco::GIU);
             s.tasti(fuoco::GIU);
             s.tasti(fuoco::A);
             assert!(s.s.boss == Some(s.c.della(0)[0].0.id) && s.menu == Some(1));
@@ -1176,7 +1563,17 @@ mod prove {
             assert_eq!(s.fuoco, Some(Az::Elemento(0)));
             s.tasti(fuoco::DESTRA);
             s.tasti(fuoco::A);
-            assert_eq!(s.fuoco, Some(Az::VistaEffetti));
+            assert_eq!(s.fuoco, Some(Az::Lato(Lato::Poteri)));
+            s.tasti(fuoco::A);
+            assert_eq!(s.fuoco, Some(Az::PostoPotere(0)));
+            s.tasti(fuoco::A);
+            assert_eq!(s.fuoco, Some(Az::Riga(0)));
+            s.tasti(fuoco::GIU);
+            s.tasti(fuoco::A);
+            assert!(s.s.poteri[0][0].is_some() && s.fuoco == Some(Az::PostoPotere(0)));
+            s.tasti(fuoco::SU);
+            assert_eq!(s.fuoco, Some(Az::Lato(Lato::Poteri)));
+            s.tasti(fuoco::DESTRA);
             s.tasti(fuoco::A);
             assert_eq!(s.fuoco, Some(Az::PostoEffetto(0)));
             s.tasti(fuoco::A);
@@ -1191,7 +1588,6 @@ mod prove {
             s.tasti(fuoco::B);
             assert!(s.uscita && s.fuori() && s.avviso.contains("non salvate"));
             s.fuoco = Some(Az::Conferma);
-            assert!(s.tasti(fuoco::A).is_none() && s.avviso.contains("password"), "in gruppo prima avvisa");
             let x = s.tasti(fuoco::A).expect("si salva");
             s.salvato(Ok(()));
             assert!(!s.cambiata() && s.fuori() && s.parte() && !s.parte(), "si parte una volta sola");
@@ -1201,11 +1597,56 @@ mod prove {
             assert_eq!(Scelta::da(&x.testo(&s.c), &s.c).unwrap(), x);
         }
     }
+    /// Boss e difficolta' lasciati a un compagno: la difficolta' non si tocca, il livello si'.
+    #[test]
+    fn sceglie_il_compagno() {
+        let mut s = pronto(None);
+        s.allarga(Some(0));
+        s.usa(Az::Riga(2));
+        assert!(s.s.boss.is_some());
+        s.usa(Az::Riga(1));
+        assert!(s.s.segue && s.s.boss.is_none() && s.righe().iter().filter(|r| r.scelta).count() == 1);
+        for m in [None, Some(0), Some(1)] {
+            s.allarga(m);
+            fermo(&mut s);
+            controlla(&s, "compagno");
+            assert!(s.vista().quadro.0.iter().any(|e| e.testo.as_deref().is_some_and(|t| t.contains("compagno"))), "{m:?}");
+        }
+        s.usa(Az::Diff(3));
+        assert!(s.s.difficolta == 0 && s.avviso.contains("compagno"));
+        s.usa(Az::Livello(6));
+        assert_eq!(s.s.livello, 6);
+        assert!(s.usa(Az::Conferma).is_some_and(|x| x.segue));
+        // scegliendo un boss, anche a caso, si torna a decidere da qui
+        s.allarga(Some(0));
+        s.usa(Az::Riga(0));
+        assert!(!s.s.segue && s.s.boss.is_none());
+    }
+    /// Senza armi scelte Avvia non parte e porta nel menu giusto. Salvare si puo' sempre.
+    #[test]
+    fn senza_armi_non_si_parte() {
+        let mut s = pronto(None);
+        s.s.confermate = false;
+        raggiunge(&mut s, "da scegliere");
+        assert!(s.usa(Az::Salva).is_some() && !s.avvia);
+        assert!(s.usa(Az::Conferma).is_none() && s.menu == Some(2) && !s.avvia && s.avviso.contains("scegli le tue armi"));
+        raggiunge(&mut s, "armi da scegliere");
+        // sei posti vuoti non bastano
+        s.usa(Az::Modo(SCELTE));
+        assert!(s.usa(Az::Conferma).is_none() && s.avviso.contains("almeno un'arma"));
+        s.scegli(Cosa::Arma(Posto::Caso));
+        assert!(s.usa(Az::Conferma).is_some() && s.avvia);
+        // "Di partenza" va bene, se lo si sceglie
+        s.avvia = false;
+        s.usa(Az::Modo(0));
+        assert!(s.usa(Az::Conferma).is_some() && s.avvia);
+        assert_eq!([0, 2, 3, 5].map(mano), ["Destra 1", "Destra 3", "Sinistra 1", "Sinistra 3"]);
+    }
     #[test]
     fn effetti_giusti_per_l_arma() {
         let mut s = pronto(None);
         con_effetti(&mut s);
-        s.usa(Az::VistaEffetti);
+        s.usa(Az::Lato(Lato::Effetti));
         // due della stessa famiglia non stanno insieme
         let a = s.arma().unwrap();
         let (x, y) = a.gruppo.iter().flat_map(|x| a.gruppo.iter().map(move |y| (*x, *y))).find(|(x, y)| x != y && contrasta(&s.c, &[Some(*x)], 9, *y)).unwrap();
@@ -1222,6 +1663,79 @@ mod prove {
         assert_eq!(s.s.effetti[0], [None; 3]);
         assert!(s.righe().is_empty());
     }
+    #[test]
+    fn abilita_e_incantesimi() {
+        let mut s = pronto(None);
+        let a = con_effetti(&mut s);
+        s.usa(Az::Lato(Lato::Poteri));
+        let v = poteri_in_elenco(&s);
+        assert!(v.len() > 1 && s.righe()[0].cosa == Cosa::Potere(None) && s.righe()[0].scelta);
+        s.scegli(Cosa::Potere(Some(v[0])));
+        assert_eq!(s.s.poteri[0], [Some(v[0]), None, None]);
+        // un elemento che non la puo' avere la toglie e lo dice; uno che puo' averla la tiene
+        let versioni: Vec<u32> = (0..).map_while(|k| s.versione(k)).collect();
+        for (k, id) in versioni.iter().enumerate() {
+            s.s.poteri[0][0] = Some(v[0]);
+            s.usa(Az::Elemento(k));
+            let puo = s.tabella.poteri.quali(*id, 0).contains(&v[0]);
+            assert_eq!((s.s.poteri[0][0].is_some(), s.avviso.contains("abilità")), (puo, !puo), "elemento {k}");
+        }
+        assert!(versioni.iter().any(|id| !s.tabella.poteri.quali(*id, 0).contains(&v[0])));
+        // un'altra arma riparte da quelle di serie
+        s.usa(Az::Elemento(0));
+        s.s.poteri[0][0] = Some(v[0]);
+        s.scegli(Cosa::Arma(Posto::Arma(del_tipo(&s, "Bastoni"))));
+        assert!(s.s.poteri[0] == [None; 3] && s.avviso.contains("Arma cambiata"));
+        // due incantesimi, mai lo stesso due volte
+        s.usa(Az::Lato(Lato::Poteri));
+        assert_eq!((s.posti_poteri(), s.posto_potere), (vec![1, 2], 1));
+        let v = poteri_in_elenco(&s);
+        s.scegli(Cosa::Potere(Some(v[3])));
+        s.usa(Az::PostoPotere(2));
+        assert_eq!(poteri_in_elenco(&s), v, "tutti e due i posti prendono da tutti");
+        s.scegli(Cosa::Potere(Some(v[3])));
+        assert!(s.s.poteri[0] == [None, Some(v[3]), None] && s.avviso.contains("già nell'altro"));
+        s.scegli(Cosa::Potere(Some(v[4])));
+        let x = s.usa(Az::Salva).unwrap();
+        assert_eq!(x.poteri[0], [None, Some(v[3]), Some(v[4])]);
+        assert_eq!(Scelta::da(&x.testo(&s.c), &s.c).unwrap(), x);
+        // quello che l'arma non puo' avere non resta nemmeno se era scritto nel file
+        let mut y = x.clone();
+        y.poteri[0] = [Some(a), Some(1), Some(v[4])];
+        let t = std::mem::take(&mut s.tabella);
+        let s = Stato::nuovo(catalogo(true), Some(y), None).con_tabella(t);
+        assert!(s.s.poteri[0] == [None, None, Some(v[4])] && !s.cambiata());
+    }
+    /// Passando su una riga la scheda fa vedere quell'arma, o l'arma con quell'effetto. La scelta non cambia.
+    #[test]
+    fn scheda_sotto_il_puntatore() {
+        let mut s = pronto(None);
+        let a = con_effetti(&mut s);
+        let prima = s.s.clone();
+        let altra = s.righe().iter().position(|r| matches!(r.cosa, Cosa::Arma(Posto::Arma(x)) if x != a)).unwrap();
+        let Cosa::Arma(p) = s.righe()[altra].cosa else { unreachable!() };
+        assert_eq!(s.in_scheda(), Posto::Arma(a));
+        s.fuoco = Some(Az::Riga(altra));
+        assert_eq!((s.in_scheda(), s.numeri()), (p, s.numeri_di(p)));
+        fermo(&mut s);
+        controlla(&s, "arma da scegliere");
+        s.fuoco = Some(Az::Elemento(1));
+        assert_eq!(s.in_scheda(), Posto::Arma(s.versione(1).unwrap()));
+        // con un elemento scelto la riga della stessa arma non fa tornare quella normale
+        s.s.armi[0] = Posto::Arma(s.versione(1).unwrap());
+        let sua = s.righe().iter().position(|r| r.cosa == Cosa::Arma(Posto::Arma(a))).unwrap();
+        s.fuoco = Some(Az::Riga(sua));
+        assert_eq!(s.in_scheda(), s.s.armi[0]);
+        s.s.armi[0] = Posto::Arma(a);
+        s.usa(Az::Lato(Lato::Effetti));
+        let Some(Cosa::Effetto(Some(e))) = s.righe().last().map(|r| r.cosa) else { unreachable!() };
+        s.tabella.effetti.get_mut(&e).unwrap().piu = [50.0, 0.0, 0.0, 0.0, 0.0];
+        let senza = s.numeri().attacco[0];
+        s.fuoco = Some(Az::Riga(s.righe().len() - 1));
+        assert!(s.numeri().attacco[0] > senza);
+        s.fuoco = None;
+        assert_eq!((s.numeri().attacco[0], &s.s), (senza, &prima));
+    }
     /// I numeri partono dai vecchi, si fermano sui nuovi e poi non si ridisegna piu'.
     #[test]
     fn numeri_che_scorrono() {
@@ -1229,7 +1743,7 @@ mod prove {
         let a = con_effetti(&mut s);
         fermo(&mut s);
         let e = s.arma().unwrap().gruppo[0];
-        s.tabella.effetti.insert(e, crate::arena_numeri::Cambio { per: [1.5, 1.0, 1.0, 1.0, 1.0], piu: [0.0; 5], stati: [0.0; 6], a_volte: 0 });
+        s.tabella.effetti.insert(e, crate::arena_numeri::Cambio { per: [1.5, 1.0, 1.0, 1.0, 1.0], piu: [0.0; 5], stati: [0.0; 6], a_volte: 0, icona: 0 });
         s.s.effetti[0][0] = Some(e);
         let (prima, dopo) = (s.tabella.armi[&a].attacco[0], s.numeri().attacco[0]);
         assert!(dopo > prima && s.avanza(0.05));
@@ -1262,7 +1776,7 @@ mod prove {
         let mut s = Stato::nuovo(catalogo(false), None, None);
         (s.nata, s.t) = (1.0, 1.0);
         s.allarga(Some(0));
-        s.usa(Az::Riga(1));
+        s.usa(Az::Riga(2));
         assert!(s.s.boss.is_none() && s.avviso.contains("non è ancora pronto"));
         assert!(s.usa(Az::Salva).is_none() && s.avviso.contains("Nessun boss"));
         let mut s = pronto(Some(Motore { fase: "pronta".into(), messaggio: String::new(), ospite: Some(false) }));
@@ -1291,7 +1805,7 @@ mod prove {
         s.allarga(Some(0));
         fermo(&mut s);
         foto(&s, "boss");
-        s.usa(Az::Riga(6));
+        s.usa(Az::Riga(7));
         s.usa(Az::Diff(4));
         con_effetti(&mut s);
         s.s.armi[1] = Posto::Caso;
@@ -1303,7 +1817,27 @@ mod prove {
         s.fuoco = Some(Az::Posto(0));
         fermo(&mut s);
         foto(&s, "armi");
-        s.usa(Az::VistaEffetti);
+        s.fuoco = Some(Az::Riga(6));
+        fermo(&mut s);
+        foto(&s, "armi_sopra");
+        s.s.armi[0] = Posto::Arma(s.versione(1).unwrap());
+        s.usa(Az::Lato(Lato::Poteri));
+        let v = poteri_in_elenco(&s);
+        s.scegli(Cosa::Potere(Some(v[2])));
+        s.fuoco = Some(Az::Riga(4));
+        fermo(&mut s);
+        foto(&s, "abilita");
+        s.fuoco = Some(Az::Posto(0));
+        s.posto = 5;
+        for (tipo, nome) in [("Bastoni", "incantesimi"), ("Scudi grandi", "scudo")] {
+            s.lato = if nome == "scudo" { Lato::Arma } else { Lato::Poteri };
+            s.s.armi[5] = Posto::Arma(del_tipo(&s, tipo));
+            s.al_posto();
+            fermo(&mut s);
+            foto(&s, nome);
+        }
+        s.posto = 0;
+        s.usa(Az::Lato(Lato::Effetti));
         s.scegli(Cosa::Effetto(Some(8110702))); // fuoco nell'arma
         s.usa(Az::PostoEffetto(1));
         s.fuoco = Some(Az::Riga(3));

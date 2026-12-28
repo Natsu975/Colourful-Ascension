@@ -45,6 +45,26 @@ pub fn blocco(a: usize, n: usize) -> Vec<usize> {
     }
 }
 
+/// Testo del gioco (UTF-16) fino allo zero finale, letto a pezzi; vuoto se l'indirizzo non e' valido.
+pub fn testo_a(p: usize, massimo: usize) -> String {
+    let mut v: Vec<u16> = vec![];
+    while v.len() < massimo {
+        let a = p + 2 * v.len();
+        // non oltre la pagina: quella dopo puo' non esserci
+        let pezzo = blocco(a, ((0x1000 - (a & 0xfff)) / 8).clamp(1, 32));
+        if pezzo.is_empty() {
+            break;
+        }
+        for c in pezzo.iter().flat_map(|x| (0..4).map(move |i| (x >> (16 * i)) as u16)) {
+            if c == 0 {
+                return String::from_utf16_lossy(&v);
+            }
+            v.push(c);
+        }
+    }
+    String::from_utf16_lossy(&v)
+}
+
 /// `std::function` di MSVC: 56 byte per l'oggetto e il puntatore a chi lo implementa.
 #[repr(C, align(16))]
 pub struct Funzione {

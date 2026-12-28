@@ -174,30 +174,77 @@ static PARTE: AtomicUsize = AtomicUsize::new(0);
 pub fn parti_dopo() {
     PARTE.store(SOTTO.load(SeqCst), SeqCst);
 }
-/// Il bottone "Avvia spedizione" del gioco (0x9eebe0), con un solo bersaglio, il primo della lista: poi al Colosseo ci porta il motore.
-/// Le domande, l'attesa dei compagni e l'annullamento restano quelli del gioco.
-unsafe fn parti(d: usize) {
+/// Le spedizioni che si possono scegliere, nell'ordine della lista: il numero e' la riga di NightBossMenuParam.
+fn aperte(d: usize) -> Vec<u32> {
     let (a, z) = (leggi(d + ELENCO + 0x10), leggi(d + ELENCO + 0x18));
-    let numero = |v: usize| *((v + 0x10) as *const u32);
-    let Some(primo) = (a..z).step_by(VOCE).find(|v| !e_nostra(*v) && numero(*v) != PROFONDO).map(numero) else {
+    if a == 0 || z <= a || z - a > 200 * VOCE {
+        return vec![];
+    }
+    (a..z).step_by(VOCE).filter(|v| !e_nostra(*v)).map(|v| leggi(v + 0x10) as u32).filter(|n| *n != PROFONDO).collect()
+}
+pub fn nella_lista(riga: u32) -> bool {
+    let d = SOTTO.load(SeqCst);
+    d != 0 && aperte(d).contains(&riga)
+}
+/// Il bottone "Avvia spedizione" del gioco (0x9eebe0), coi bersagli scelti dal motore. Le domande, l'attesa dei compagni e
+/// l'annullamento restano quelli del gioco.
+unsafe fn parti(d: usize) {
+    let bersagli = crate::motore::bersagli(&aperte(d));
+    if bersagli.is_empty() {
         return scrivi("[arena] lista delle spedizioni vuota: non si parte");
-    };
+    }
     // vettore dei bersagli: inizio, fine, fine dello spazio
     let v = leggi(d + 0xfc8) + 0x50;
     if v < 0x10000 {
         return scrivi("[arena] bersagli della spedizione non trovati");
     }
     *((v + 0x10) as *mut usize) = leggi(v + 8);
-    if leggi(v + 0x18) > leggi(v + 8) {
-        *(leggi(v + 8) as *mut u32) = primo;
-        *((v + 0x10) as *mut usize) += 4;
-    } else {
-        f::<unsafe extern "system" fn(usize, usize, *const u32)>(0x1ddb90)(v, leggi(v + 0x10), &primo);
+    for b in &bersagli {
+        if leggi(v + 0x18) > leggi(v + 0x10) {
+            *(leggi(v + 0x10) as *mut u32) = *b;
+            *((v + 0x10) as *mut usize) += 4;
+        } else {
+            f::<unsafe extern "system" fn(usize, usize, *const u32)>(0x1ddb90)(v, leggi(v + 0x10), b);
+        }
     }
-    scrivi(&format!("[arena] avvio della spedizione, bersaglio {primo}, da soli {}", da_solo()));
+    scrivi(&format!("[arena] avvio della spedizione, bersagli {bersagli:?}, da soli {}", da_solo()));
     NOSTRO.store(true, SeqCst);
     f::<unsafe extern "system" fn(usize)>(0x9eebe0)(d);
     NOSTRO.store(false, SeqCst);
+}
+/// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
+const VERSIONE: u8 = 1;
+/// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
+fn password_arena(p: &[u16]) -> [u16; 9] {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let boss = include_str!("../../strumenti/boss_arena.txt").lines().filter(|r| !r.starts_with('#')).flat_map(|r| r.trim_end().bytes());
+    for b in [VERSIONE].into_iter().chain(boss).chain(p.iter().flat_map(|c| c.to_le_bytes())) {
+        h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    }
+    h ^= h >> 32;
+    std::array::from_fn(|k| if k < 8 { b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[(h >> (5 * k)) as usize & 31] as u16 } else { 0 })
+}
+/// Impostazioni della ricerca nel gioco, a parole da otto byte: 1 testo da usare al posto della password scritta, 3 password
+/// scritta. A 0x48 il segno "usa la password", a 0x49 quanti si e' (2 = da soli).
+const IMPOSTAZIONI: usize = 0x70 / 8;
+const USA_PASSWORD: usize = 0x48;
+const QUANTI: usize = 0x49;
+/// Il gioco sta per cercare i compagni. Partendo dall'arena si usa una password sua: si incontra solo chi parte anche lui
+/// dall'arena, quindi con la stessa mod e le armi gia' scelte. Le impostazioni del giocatore non si toccano: si passa una copia.
+unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
+    let vera = f::<unsafe extern "system" fn(usize, usize) -> u8>(0xb67cc0);
+    let byte = |o: usize| *((impostazioni + o) as *const u8);
+    if !crate::motore::dall_arena() || byte(QUANTI) == 2 {
+        return vera(a, impostazioni);
+    }
+    let mut copia = *(impostazioni as *const [usize; IMPOSTAZIONI]);
+    let scritta = if copia[1] != 0 { copia[1] } else { copia[3] } as *const u16;
+    let sua: Vec<u16> = if byte(USA_PASSWORD) == 1 && !scritta.is_null() { (0..16).map(|k| *scritta.add(k)).take_while(|c| *c != 0).collect() } else { vec![] };
+    let parola = password_arena(&sua);
+    copia[1] = parola.as_ptr() as usize;
+    *(copia.as_mut_ptr() as *mut u8).add(USA_PASSWORD) = 1;
+    scrivi(&format!("[arena] si cercano solo compagni dell'arena, password di gruppo {}", if sua.is_empty() { "assente" } else { "presente" }));
+    vera(a, copia.as_ptr() as usize)
 }
 /// L'avvio in corso e' quello del bottone dell'arena.
 static NOSTRO: AtomicBool = AtomicBool::new(false);
@@ -209,7 +256,7 @@ unsafe extern "system" fn avvio(a: usize, b: usize) -> usize {
 /// Impostazioni matchmaking su "un giocatore": il bottone del gioco dice "in solitaria".
 pub fn da_solo() -> bool {
     let d = SOTTO.load(SeqCst);
-    d != 0 && leggi(leggi(d + 0xfc8) + 0x48) >> 8 & 0xff == 2
+    d != 0 && leggi(leggi(d + 0xfc8) + USA_PASSWORD) >> 8 & 0xff == 2
 }
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
@@ -253,11 +300,17 @@ pub fn installa() -> Result<(), String> {
     controlla(0x9e77c0, &[0x4c, 0x8b, 0xc2, 0x48])?;
     controlla(0x9eebe0, &[0x48, 0x89, 0x5c, 0x24, 0x08, 0x55, 0x56, 0x57])?;
     controlla(0x78dea0, &[0x40, 0x53, 0x48, 0x83])?;
+    // chi legge le impostazioni della ricerca: password e segno
+    controlla(0xb67f18, &[0x49, 0x8b, 0x55, 0x08, 0x48, 0x85, 0xd2, 0x75])?;
+    controlla(0xb67f5e, &[0x41, 0x80, 0x7d, 0x48, 0x01])?;
     // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
     scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
     scrivi_memoria(giro, &(aggiorna as *const () as usize).to_le_bytes())?;
     for sito in [0x9ef319, 0x9ea3af, 0x9ea940, 0x9e892e] {
         devia_chiamata(sito, 0x9ff3c0, dettagli as *const () as usize)?;
+    }
+    for sito in [0xb67199, 0xb671e0] {
+        devia_chiamata(sito, 0xb67cc0, ricerca as *const () as usize)?;
     }
     devia_chiamata(0x9eecd8, 0x7e8da0, avvio as *const () as usize)?;
     devia_salto(0x9ead24, 0x9ec550, ok as *const () as usize)?;
@@ -270,6 +323,16 @@ pub fn installa() -> Result<(), String> {
 #[cfg(test)]
 mod prove {
     use super::*;
+    /// Uguale per tutti a parita' di password, mai uguale a quella vera.
+    #[test]
+    fn password_solo_arena() {
+        let p = |t: &str| password_arena(&t.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(p("kite"), p("kite"));
+        let tutte: Vec<_> = ["", "a", "b", "kite", "Kite", "etik", "12345678", "12345679"].map(|t| String::from_utf16(&p(t)[..8]).unwrap()).into();
+        assert_eq!(tutte.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{tutte:?}");
+        assert!(tutte.iter().all(|t| t.len() == 8 && t.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())));
+        assert_eq!(p("")[8], 0);
+    }
     #[test]
     fn voce_nuova() {
         let mut u = [7u8; VOCE];

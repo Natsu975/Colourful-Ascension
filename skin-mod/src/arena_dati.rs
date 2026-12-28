@@ -165,6 +165,7 @@ pub struct Boss {
     pub nome: String,
     pub categorie: Vec<usize>,
     pub difficolta: Vec<usize>,
+    /// Il motore lo sa mettere. Lo dice la sua tabella e non il catalogo, dove sono ancora tutti spenti.
     pub pronto: bool,
     pub daybreak: bool,
 }
@@ -174,10 +175,16 @@ pub struct Arma {
     pub nome: String,
     pub tipo: usize,
     pub livello: u32,
-    /// Numero ed elemento delle altre versioni.
-    pub varianti: Vec<(u32, String)>,
+    /// Numero, elemento e nome delle altre versioni.
+    pub varianti: Vec<(u32, String, String)>,
     pub effetti: usize,
     pub gruppo: Vec<u32>,
+}
+impl Arma {
+    /// Il nome di una sua versione, per esempio "Pugnale incendiario".
+    pub fn nome_di(&self, id: u32) -> &str {
+        self.varianti.iter().find(|v| v.0 == id).map_or(&self.nome, |v| &v.2)
+    }
 }
 #[derive(Debug)]
 pub struct Effetto {
@@ -209,7 +216,8 @@ impl Catalogo {
         let (cat, difficolta) = (coppie("categorie"), coppie("difficolta"));
         let quali = |x: &J, v: &[(String, String)]| x.lista().iter().filter_map(|i| v.iter().position(|c| Some(c.0.as_str()) == i.testo())).collect::<Vec<_>>();
         let boss: Vec<Boss> = j.di("boss").lista().iter().filter_map(|b| {
-            Some(Boss { id: b.di("id").num()?, nome: b.di("nome").str(), categorie: quali(b.di("categorie"), &cat), difficolta: quali(b.di("difficolta"), &difficolta), pronto: b.di("pronto").si() == Some(true), daybreak: b.di("aggiunto_da_daybreak").si() == Some(true) })
+            let id = b.di("id").num()?;
+            Some(Boss { id, nome: b.di("nome").str(), categorie: quali(b.di("categorie"), &cat), difficolta: quali(b.di("difficolta"), &difficolta), pronto: crate::boss::cerca(id).is_some(), daybreak: b.di("aggiunto_da_daybreak").si() == Some(true) })
         }).filter(|b| !b.categorie.is_empty() && !b.difficolta.is_empty()).collect();
         let eff = j.di("effetti");
         let gruppi: Vec<Vec<u32>> = eff.di("gruppi").lista().iter().map(|g| g.lista().iter().filter_map(J::num).collect()).collect();
@@ -220,9 +228,13 @@ impl Catalogo {
                 tipi.push(t);
                 tipi.len() - 1
             });
-            let varianti = a.di("varianti").lista().iter().filter_map(|v| Some((v.di("id").num()?, v.di("elemento").str()))).collect();
+            let nome = a.di("nome").str();
+            let varianti = a.di("varianti").lista().iter().filter_map(|v| {
+                let e = v.di("elemento").str();
+                Some((v.di("id").num()?, e.clone(), v.di("nome").testo().map_or(format!("{nome}, {e}"), String::from)))
+            }).collect();
             let gruppo = a.di("effetti_gruppo").num().and_then(|g| gruppi.get(g as usize)).cloned().unwrap_or_default();
-            Some(Arma { id, nome: a.di("nome").str(), tipo, livello: a.di("livello_massimo").num().unwrap_or(0), varianti, effetti: a.di("effetti_massimo").num().unwrap_or(0) as usize, gruppo })
+            Some(Arma { id, nome, tipo, livello: a.di("livello_massimo").num().unwrap_or(0), varianti, effetti: a.di("effetti_massimo").num().unwrap_or(0) as usize, gruppo })
         }).collect();
         let categorie_effetti: Vec<String> = eff.di("categorie").lista().iter().map(J::str).collect();
         let effetti = eff.di("elenco").lista().iter().filter_map(|e| {
@@ -265,22 +277,29 @@ pub enum Posto {
 }
 pub const MODI: [(&str, &str); 3] = [("nessuna", "Di partenza"), ("casuali", "Casuali"), ("scelte", "Scelte")];
 pub const SCELTE: usize = 2;
+const COMPAGNO: &str = "compagno";
 #[derive(Clone, PartialEq, Debug)]
 pub struct Scelta {
     pub attiva: bool,
-    /// Senza numero e' casuale.
+    /// Senza numero e' casuale, o quello di un compagno.
     pub boss: Option<u32>,
+    /// Boss e difficolta' li sceglie un compagno: qui si scelgono solo armi e livello.
+    pub segue: bool,
     pub difficolta: usize,
     /// Livello del personaggio: ognuno il suo, come le armi.
     pub livello: u32,
     pub modo: usize,
+    /// Le armi le ha scelte il giocatore, fosse anche "Di partenza": senza, non si parte.
+    pub confermate: bool,
     pub armi: Vec<Posto>,
     /// Per ogni arma: niente = originale, 0 = nessun effetto, altrimenti il suo numero.
     pub effetti: Vec<[Option<u32>; 3]>,
+    /// Per ogni arma: abilita' e due incantesimi. Niente = quelli che da' il gioco.
+    pub poteri: Vec<[Option<u32>; 3]>,
 }
 impl Scelta {
     pub fn vuota(c: &Catalogo) -> Self {
-        Scelta { attiva: true, boss: None, difficolta: 0, livello: c.livelli, modo: 0, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti] }
+        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti] }
     }
     pub fn da(t: &str, c: &Catalogo) -> Option<Self> {
         let j = J::leggi(t)?;
@@ -288,9 +307,12 @@ impl Scelta {
         let mut s = Scelta::vuota(c);
         j.di("attiva").si()?;
         s.boss = j.di("boss").num().filter(|b| c.boss(*b).is_some());
+        s.segue = j.di("boss").testo() == Some(COMPAGNO);
         s.difficolta = c.difficolta.iter().position(|d| Some(d.0.as_str()) == j.di("difficolta").testo()).unwrap_or(0);
         s.livello = j.di("livello").num().unwrap_or(c.livelli).clamp(1, c.livelli);
         s.modo = MODI.iter().position(|m| Some(m.0) == a.di("modo").testo()).unwrap_or(0);
+        // nei file di prima non c'e': "Di partenza" poteva essere solo perche' nessuno aveva scelto
+        s.confermate = a.di("confermate").si().unwrap_or(s.modo != 0);
         for (p, x) in s.armi.iter_mut().zip(a.di("elenco").lista()) {
             *p = match x {
                 J::Testo(t) if t == "casuale" => Posto::Caso,
@@ -302,10 +324,17 @@ impl Scelta {
                 *e = y.num();
             }
         }
+        for (p, x) in s.poteri.iter_mut().zip(a.di("abilita").lista()) {
+            p[0] = x.num();
+        }
+        for (p, x) in s.poteri.iter_mut().zip(a.di("incantesimi").lista()) {
+            p[1..].iter_mut().zip(x.lista()).for_each(|(e, y)| *e = y.num());
+        }
         s.sistema(c);
         Some(s)
     }
     /// Toglie quello che il catalogo non permette: difficolta', effetti di troppo, non ammessi o in conflitto.
+    /// Abilita' e incantesimi possibili li sanno solo le tabelle del gioco: li guarda `Poteri::sistema`.
     pub fn sistema(&mut self, c: &Catalogo) {
         if let Some(b) = self.boss.and_then(|b| c.boss(b)) {
             if !b.difficolta.contains(&self.difficolta) {
@@ -321,6 +350,19 @@ impl Scelta {
                     self.effetti[i][k] = None;
                 }
             }
+            if arma.is_none() {
+                self.poteri[i] = [None; 3];
+            }
+        }
+    }
+    /// Cosa manca alle armi per poter partire: niente = si puo'.
+    pub fn manca(&self) -> &'static str {
+        if !self.confermate {
+            "Prima di partire scegli le tue armi"
+        } else if self.modo == SCELTE && self.armi.iter().all(|p| *p == Posto::Vuoto) {
+            "Scegli almeno un'arma, o torna a \"Di partenza\""
+        } else {
+            ""
         }
     }
     pub fn testo(&self, c: &Catalogo) -> String {
@@ -331,9 +373,11 @@ impl Scelta {
         }).collect();
         let numero = |e: &Option<u32>| e.map_or("null".into(), |e| e.to_string());
         let effetti: Vec<String> = self.effetti.iter().map(|v| format!("      [{}]", v[..c.posti_effetti].iter().map(numero).collect::<Vec<_>>().join(", "))).collect();
+        let abilita: Vec<String> = self.poteri.iter().map(|p| numero(&p[0])).collect();
+        let incantesimi: Vec<String> = self.poteri.iter().map(|p| format!("[{}, {}]", numero(&p[1]), numero(&p[2]))).collect();
         format!(
-            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"elenco\": [{}],\n    \"effetti\": [\n{}\n    ]\n  }}\n}}\n",
-            self.attiva, self.boss.map_or("\"casuale\"".into(), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, MODI[self.modo].0, armi.join(", "), effetti.join(",\n"))
+            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
+            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, MODI[self.modo].0, self.confermate, armi.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
     }
 }
 /// Lo stesso effetto, o uno della stessa famiglia, e' gia' in un altro posto?
@@ -387,12 +431,11 @@ pub fn salva(testo: &str) -> Result<(), String> {
 #[cfg(test)]
 pub mod prove {
     use super::*;
-    /// Il catalogo vero di kyrei71, coi boss segnati pronti se serve.
+    /// Il catalogo vero di kyrei71; con `false` si prova cosa succede se il motore non sa mettere nessun boss.
     pub fn catalogo(pronti: bool) -> Catalogo {
         let mut c = Catalogo::da(include_str!("../../arena/catalogo.json")).unwrap();
-        if pronti {
-            c.boss.iter_mut().for_each(|b| b.pronto = true);
-        }
+        assert!(c.boss.iter().all(|b| b.pronto));
+        c.boss.iter_mut().for_each(|b| b.pronto = pronti);
         c
     }
     #[test]
@@ -412,23 +455,38 @@ pub mod prove {
         let c = catalogo(true);
         let tre = c.armi.iter().find(|a| a.effetti == 3 && !a.varianti.is_empty()).unwrap();
         let mut s = Scelta::vuota(&c);
-        (s.attiva, s.boss, s.difficolta, s.livello, s.modo) = (true, Some(c.boss[3].id), 4, 7, SCELTE);
+        assert!(!s.manca().is_empty(), "appena aperta non si parte");
+        (s.attiva, s.boss, s.difficolta, s.livello, s.modo, s.confermate) = (true, Some(c.boss[3].id), 4, 7, SCELTE, true);
+        assert!(s.manca().contains("almeno un'arma"));
         s.armi[0] = Posto::Arma(tre.varianti[0].0);
         s.armi[1] = Posto::Caso;
         s.effetti[0] = [Some(tre.gruppo[0]), None, Some(0)];
+        s.poteri[0] = [Some(4170), None, Some(6420)];
         let t = s.testo(&c);
         assert_eq!(Scelta::da(&t, &c).unwrap(), s);
         assert_eq!(J::leggi(&t).unwrap().di("versione"), &J::Num(2.0));
         assert_eq!(J::leggi(&t).unwrap().di("livello"), &J::Num(7.0));
+        assert_eq!(s.manca(), "");
+        // un file di prima: vale solo se le armi non erano quelle di partenza
+        let vecchio = t.replace("    \"confermate\": true,\n", "");
+        assert!(vecchio != t && Scelta::da(&vecchio, &c).unwrap().confermate && !Scelta::da(&vecchio.replace("scelte", "nessuna"), &c).unwrap().confermate);
+        // abilita' e incantesimi nei file di prima non ci sono: valgono quelli del gioco
+        let senza: Vec<&str> = t.lines().filter(|r| !r.contains("\"abilita\"") && !r.contains("\"incantesimi\"")).collect();
+        let senza = senza.join("\n").replace("    ],\n  }", "    ]\n  }");
+        assert_eq!(Scelta::da(&senza, &c).unwrap().poteri, [[None; 3]; 6]);
         // i file di prima non hanno il livello: vale il massimo; un numero sbagliato torna nei limiti
         for (x, atteso) in [("", 15), ("\"livello\": 0,", 1), ("\"livello\": 99,", 15)] {
             assert_eq!(Scelta::da(&t.replace("\"livello\": 7,", x), &c).unwrap().livello, atteso);
         }
+        (s.boss, s.segue) = (None, true);
+        assert_eq!(Scelta::da(&s.testo(&c), &c).unwrap(), s);
         // effetti su un'arma casuale, in un posto vuoto o di troppo non restano
         s.effetti[1][0] = Some(tre.gruppo[0]);
         s.effetti[2][0] = Some(0);
         s.effetti[0][1] = Some(tre.gruppo[0]);
+        s.poteri[1] = [Some(4170), None, None];
         s.sistema(&c);
+        assert_eq!(s.poteri[..2], [[Some(4170), None, Some(6420)], [None; 3]]);
         assert_eq!(s.effetti[..3], [[Some(tre.gruppo[0]), None, Some(0)], [None; 3], [None; 3]]);
     }
     #[test]

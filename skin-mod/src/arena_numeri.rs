@@ -1,5 +1,5 @@
 //! Icona e statistiche delle armi dell'arena, lette dalle tabelle del gioco (cosi' valgono anche i ritocchi di Daybreak).
-use crate::{arena_dati::*, tabelle};
+use crate::{arena_dati::*, poteri::Poteri, tabelle::{Gioco, Tavole}};
 use std::collections::{HashMap, HashSet};
 
 const ARMI: usize = 0x88; // EquipParamWeapon
@@ -20,6 +20,9 @@ pub struct Numeri {
     pub attacco: [f32; 5],
     pub scala: [f32; 5],
     pub stati: [f32; 6],
+    /// Quanto para di ogni tipo, in percentuale, e quanto regge ai colpi.
+    pub guardia: [f32; 5],
+    pub stabilita: f32,
 }
 impl Numeri {
     pub fn totale(&self) -> f32 {
@@ -30,7 +33,10 @@ impl Numeri {
         fn m<const N: usize>(x: [f32; N], y: [f32; N], k: f32) -> [f32; N] {
             std::array::from_fn(|i| x[i] + (y[i] - x[i]) * k)
         }
-        if k >= 1.0 { *a } else { Numeri { icona: a.icona, attacco: m(self.attacco, a.attacco, k), scala: m(self.scala, a.scala, k), stati: m(self.stati, a.stati, k) } }
+        if k >= 1.0 {
+            return *a;
+        }
+        Numeri { icona: a.icona, attacco: m(self.attacco, a.attacco, k), scala: m(self.scala, a.scala, k), stati: m(self.stati, a.stati, k), guardia: m(self.guardia, a.guardia, k), stabilita: m([self.stabilita], [a.stabilita], k)[0] }
     }
 }
 /// Cosa fa un effetto all'arma su cui sta.
@@ -41,11 +47,13 @@ pub struct Cambio {
     pub stati: [f32; 6],
     /// Percentuale che vale solo in certi casi (colpi caricati, due mani...): non cambia i numeri dell'arma.
     pub a_volte: i32,
+    pub icona: u32,
 }
 #[derive(Default)]
 pub struct Schede {
     pub armi: HashMap<u32, Numeri>,
     pub effetti: HashMap<u32, Cambio>,
+    pub poteri: Poteri,
 }
 fn i(r: &[u8], o: usize) -> i32 {
     r.get(o..o + 4).map_or(0, |x| i32::from_le_bytes(x.try_into().unwrap()))
@@ -69,11 +77,18 @@ fn arma_da(r: &[u8], forza: &[u8], colpi: &[&Vec<u8>]) -> Numeri {
         let v = stati(c);
         (0..6).for_each(|k| s[k] = s[k].max(v[k]));
     }
-    Numeri { icona: corto(r, 0xbe), attacco: std::array::from_fn(|k| (base[k] * per[k]).floor()), scala: std::array::from_fn(|k| (scala[k] * quanto[k]).floor()), stati: s }
+    Numeri {
+        icona: corto(r, 0xbe),
+        attacco: std::array::from_fn(|k| (base[k] * per[k]).floor()),
+        scala: std::array::from_fn(|k| (scala[k] * quanto[k]).floor()),
+        stati: s,
+        guardia: [0x34, 0x38, 0x3c, 0x40, 0x188].map(|o| f(r, o).floor()),
+        stabilita: (corto(r, 0xd8) as f32 * f(forza, 0x4c) + 0.001).floor(),
+    }
 }
 /// `r`: l'effetto sempre acceso; `colpo`: quello che accumula uno stato colpendo.
 fn cambio_da(r: Option<&Vec<u8>>, colpo: Option<&Vec<u8>>) -> Cambio {
-    let mut c = Cambio { per: [1.0; 5], piu: [0.0; 5], stati: colpo.map_or([0.0; 6], |r| stati(r)), a_volte: 0 };
+    let mut c = Cambio { per: [1.0; 5], piu: [0.0; 5], stati: colpo.map_or([0.0; 6], |r| stati(r)), a_volte: 0, icona: 0 };
     let Some(r) = r else { return c };
     let per = [0x38, 0x3c, 0x40, 0x44, 0x1dc].map(|o| f(r, o));
     c.piu = [0x58, 0x5c, 0x60, 0x64, 0x1e4].map(|o| i(r, o) as f32);
@@ -88,14 +103,17 @@ fn cambio_da(r: Option<&Vec<u8>>, colpo: Option<&Vec<u8>>) -> Cambio {
 }
 impl Schede {
     pub fn dal_gioco(c: &Catalogo) -> Schede {
+        Self::da(&Gioco, c)
+    }
+    pub fn da(tavole: &dyn Tavole, c: &Catalogo) -> Schede {
         let numeri: Vec<(i32, u32)> = c.armi.iter().flat_map(|a| std::iter::once(a.id).chain(a.varianti.iter().map(|v| v.0)).map(|x| (x as i32, a.livello))).collect();
-        let armi = tabelle::righe(ARMI, &numeri.iter().map(|x| x.0).collect(), 0x1a0);
-        let forze = tabelle::righe(POTENZIAMENTI, &armi.values().flat_map(|r| (0..10).map(|l| corto(r, 0xda) as i32 + l)).collect(), 0x64);
-        let aggiunte = tabelle::righe(AGGIUNTE, &c.effetti.iter().map(|e| e.id as i32).collect(), 0x10);
+        let armi = tavole.righe(ARMI, &numeri.iter().map(|x| x.0).collect(), 0x244);
+        let forze = tavole.righe(POTENZIAMENTI, &armi.values().flat_map(|r| (0..10).map(|l| corto(r, 0xda) as i32 + l)).collect(), 0x64);
+        let aggiunte = tavole.righe(AGGIUNTE, &c.effetti.iter().map(|e| e.id as i32).collect(), 0x2c);
         let mut servono: HashSet<i32> = armi.values().flat_map(|r| [0x44, 0x48, 0x4c].map(|o| i(r, o))).collect();
         servono.extend(aggiunte.values().flat_map(|r| [i(r, 0), i(r, 0xc)]));
         servono.retain(|x| *x > 0);
-        let sp = tabelle::righe(EFFETTI, &servono, 0x340);
+        let sp = tavole.righe(EFFETTI, &servono, 0x340);
         let mut t = Schede::default();
         for (id, livello) in numeri {
             let Some(r) = armi.get(&id) else { continue };
@@ -106,8 +124,9 @@ impl Schede {
             }
         }
         for (id, r) in &aggiunte {
-            t.effetti.insert(*id as u32, cambio_da(sp.get(&i(r, 0xc)), sp.get(&i(r, 0))));
+            t.effetti.insert(*id as u32, Cambio { icona: corto(r, 0x28), ..cambio_da(sp.get(&i(r, 0xc)), sp.get(&i(r, 0))) });
         }
+        t.poteri = Poteri::da(tavole, c, &armi.iter().map(|(id, r)| (*id as u32, (i(r, 0x198) as u32, r[0x240] as usize))).collect());
         t
     }
     /// L'arma con gli effetti scelti sopra.
@@ -132,28 +151,25 @@ impl Schede {
     pub fn icona(&self, arma: u32) -> String {
         self.armi.get(&arma).filter(|n| n.icona > 0).map_or(String::new(), |n| format!("MENU_ItemIcon_{:05}", n.icona))
     }
+    pub fn icona_effetto(&self, e: u32) -> String {
+        self.effetti.get(&e).filter(|c| c.icona > 0).map_or(String::new(), |c| format!("MENU_StatusIcon_{:05}", c.icona))
+    }
 }
 
 #[cfg(test)]
 pub mod prove {
     use super::*;
-    /// Numeri di prova per tutte le armi. NUMERI = file con quelli veri, per le anteprime.
+    /// Schede di prova per tutte le armi: quelle vere se c'e' la copia delle tabelle, altrimenti inventate.
     pub fn tabella(c: &Catalogo) -> Schede {
-        let mut t = Schede::default();
+        if let Some(t) = crate::poteri::prove::copia() {
+            return Schede::da(&t, c);
+        }
+        let mut t = Schede { poteri: crate::poteri::prove::finti(c), ..Default::default() };
         for id in c.armi.iter().flat_map(|a| std::iter::once(a.id).chain(a.varianti.iter().map(|v| v.0))) {
-            t.armi.insert(id, Numeri { icona: 1000 + id % 97, attacco: [120.0, 0.0, 118.0, 0.0, 0.0], scala: [55.0, 105.0, 0.0, 0.0, 33.0], stati: [0.0, 0.0, 45.0, 0.0, 0.0, 0.0] });
+            t.armi.insert(id, Numeri { icona: 1000 + id % 97, attacco: [120.0, 0.0, 118.0, 0.0, 0.0], scala: [55.0, 105.0, 0.0, 0.0, 33.0], stati: [0.0, 0.0, 45.0, 0.0, 0.0, 0.0], guardia: [100.0, 41.0, 41.0, 21.0, 41.0], stabilita: 80.0 });
         }
         for e in &c.effetti {
-            t.effetti.insert(e.id, Cambio { per: [1.0; 5], piu: [0.0; 5], stati: [0.0; 6], a_volte: 12 });
-        }
-        for r in std::env::var("NUMERI").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().lines() {
-            let v: Vec<f32> = r[2..].split_whitespace().map(|x| x.parse().unwrap()).collect();
-            let id = v[0] as u32;
-            if r.starts_with('A') {
-                t.armi.insert(id, Numeri { icona: v[1] as u32, attacco: v[2..7].try_into().unwrap(), scala: v[7..12].try_into().unwrap(), stati: v[12..18].try_into().unwrap() });
-            } else {
-                t.effetti.insert(id, Cambio { per: v[1..6].try_into().unwrap(), piu: v[6..11].try_into().unwrap(), stati: v[11..17].try_into().unwrap(), a_volte: v[17] as i32 });
-            }
+            t.effetti.insert(e.id, Cambio { per: [1.0; 5], piu: [0.0; 5], stati: [0.0; 6], a_volte: 12, icona: 20006 });
         }
         t
     }
@@ -167,16 +183,20 @@ pub mod prove {
         metti(&mut a, 0xc8, 58u16.to_le_bytes());
         metti(&mut a, 0x18c, 10u16.to_le_bytes());
         metti(&mut a, 0x28, 73f32.to_le_bytes());
+        metti(&mut a, 0x188, 41.5f32.to_le_bytes());
+        metti(&mut a, 0xd8, 42u16.to_le_bytes());
         (0..25).for_each(|k| metti(&mut p, 4 * k, 1f32.to_le_bytes()));
         metti(&mut p, 0, 1.7f32.to_le_bytes());
+        metti(&mut p, 0x4c, 1.904f32.to_le_bytes());
         metti(&mut s, 0xd4, 45i32.to_le_bytes());
         let n = arma_da(&a, &p, &[&s]);
         assert_eq!((n.icona, n.attacco, n.scala[1], n.stati[2]), (1030, [98.0, 0.0, 0.0, 0.0, 10.0], 73.0, 45.0));
+        assert_eq!((n.guardia, n.stabilita), ([0.0, 0.0, 0.0, 0.0, 41.0], 79.0));
         // solo il magico: cambia l'arma. Tutti insieme o con una condizione: no
         let mut e = vec![0u8; 0x340];
         [0x38, 0x3c, 0x40, 0x44, 0x1dc].iter().for_each(|o| metti(&mut e, *o, 1f32.to_le_bytes()));
         metti(&mut e, 0x154, SEMPRE.to_le_bytes());
-        assert_eq!(cambio_da(Some(&e), None), Cambio { per: [1.0; 5], piu: [0.0; 5], stati: [0.0; 6], a_volte: 0 });
+        assert_eq!(cambio_da(Some(&e), None), Cambio { per: [1.0; 5], piu: [0.0; 5], stati: [0.0; 6], a_volte: 0, icona: 0 });
         metti(&mut e, 0x3c, 1.12f32.to_le_bytes());
         assert_eq!((cambio_da(Some(&e), None).per[1], cambio_da(Some(&e), None).a_volte), (1.12, 0));
         metti(&mut e, 0x154, 7i32.to_le_bytes());
@@ -188,7 +208,7 @@ pub mod prove {
         let mut t = Schede::default();
         t.armi.insert(1, Numeri { attacco: [98.0, 0.0, 0.0, 0.0, 0.0], ..Default::default() });
         t.armi.insert(2, Numeri { attacco: [20.0, 0.0, 0.0, 0.0, 0.0], ..Default::default() });
-        let c = |per, piu, sangue| Cambio { per, piu, stati: [0.0, 0.0, sangue, 0.0, 0.0, 0.0], a_volte: 0 };
+        let c = |per, piu, sangue| Cambio { per, piu, stati: [0.0, 0.0, sangue, 0.0, 0.0, 0.0], a_volte: 0, icona: 0 };
         t.effetti.insert(10, c([1.0; 5], [-35.0, 0.0, 35.0, 0.0, 0.0], 0.0));
         t.effetti.insert(11, c([1.0, 1.0, 1.12, 1.0, 1.0], [0.0; 5], 30.0));
         let n = t.con(1, &[Some(11), Some(10), None]).unwrap(); // l'ordine non conta

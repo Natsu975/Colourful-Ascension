@@ -1,2 +1,61 @@
 # Daybreak-Qol
-Colori per skin e interfaccia, pannello reliquie e testi in italiano per Nightreign Daybreak. Si installa con un doppio clic.
+
+Mod per **Elden Ring Nightreign** con **Daybreak 2.1.9 Hotfix-1**. Tutto si usa dentro il gioco.
+
+## Funzioni
+
+### Colori delle skin
+Allo specchio, in **Cambia aspetto**, premi **2**.
+- Ricolora tutta la skin, una categoria (vestiti, armatura, cuoio, pelle, capelli, accessori, armi) o una singola parte
+- Scegli il colore dal quadro, dalla barra della luminosità, dalla tavolozza o scrivendo il codice
+- Varianti pronte con un clic e 8 preset salvabili per ogni skin
+- Elenco dei colori già usati e ritorno all'originale, per una parte o per tutto
+- Anteprima dal vivo sul personaggio; i colori restano anche al riavvio
+
+### Abilità
+- **Giustiziere:** la bestia della ulti segue la palette della skin, zona per zona
+- **Rediviva:** fiamme delle evocazioni e spiriti con i colori della skin o scelti da te, con anteprima *(sperimentale)*
+
+### Colori dell'interfaccia
+- Un colore per tutti i menu, oppure separato per finestre, tasti, icone, mappa e schermata di gioco
+- 32 varianti pronte
+- Scheda **Giocatori**: un colore ciascuno per te e i due compagni
+
+### In multigiocatore
+- Gli amici che hanno la mod vedono i tuoi colori e tu i loro
+
+### Reliquie
+- Pannello con **F6** per modificare gli effetti delle reliquie, con tastiera, mouse o controller
+- Comandi: frecce per muoverti, **F** conferma, **Q** indietro, **F7** salva
+
+### Altro
+- Testi in italiano adattati a Daybreak
+- Installatore da doppio clic
+
+## Installazione
+
+Servono il gioco, me3 e Daybreak già installati.
+
+1. Scarica `Installa.skin.Nightreign.zip` dalla pagina **Releases** ed estrai il file.
+2. Chiudi il gioco e fai doppio clic su `Installa skin Nightreign.exe`.
+3. Avvia il gioco con lo stesso collegamento di prima.
+
+L'installatore trova da solo la cartella di Daybreak. Non tocca i salvataggi e tiene una copia del profilo originale (`.me3.originale`). Il file non è firmato, quindi Windows può mostrare un avviso.
+
+## Per toglierla
+
+Cancella il profilo `.me3` modificato e togli `.originale` dal nome della sua copia. Poi puoi cancellare la cartella `Italiano e reliquie`.
+
+## Limiti noti
+
+- Se due giocatori usano la stessa skin, i colori possono coincidere
+- Alcune parti possono avere un nome poco preciso o restare del colore originale
+- È stata provata solo con Daybreak 2.1.9 Hotfix-1
+
+## Note
+
+Progetto amatoriale non ufficiale, non collegato a FromSoftware, Bandai Namco o agli autori di Daybreak. Il pannello delle reliquie è opera di un amico, incluso con il suo consenso. Usala a tuo rischio e fai prima una copia dei salvataggi.
+
+## Licenza
+
+Il codice della mod e dell'installatore è sotto licenza MIT. Sono esclusi il pannello delle reliquie, che appartiene al suo autore, e i file derivati dal gioco (testi e schermate), i cui diritti sono di FromSoftware.

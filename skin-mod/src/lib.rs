@@ -17,6 +17,7 @@ mod mouse;
 mod nuove;
 mod parti;
 mod preset;
+mod reliquie;
 mod rotella;
 mod scena;
 mod spedizioni;

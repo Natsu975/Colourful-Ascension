@@ -1,6 +1,6 @@
 //! Sottosezione del tasto 2: una finestra del gioco (la sua lista di comandi) con la nostra schermata 01_071_SkinEditor.
 //! A sinistra le parti della skin, accanto il selettore di colore.
-use crate::{azione, colore::*, comando, effetti, fuoco, gioco::*, icone, misure::*, mouse, parti, preset, scena::Pezzo, scrivi, tasti, topo, ui, vesti};
+use crate::{azione, colore::*, comando, effetti, fuoco, gioco::*, icone, indietro, misure::*, mouse, parti, preset, scena::Pezzo, scrivi, tasti, topo, ui, vesti};
 use std::{collections::HashMap, ffi::c_void, sync::Mutex, time::Instant};
 
 #[repr(C, align(16))]
@@ -27,6 +27,13 @@ enum Zona {
     Codice,
     /// Il tasto sopra la finestra che apre e chiude il selettore di colore.
     Selettore,
+}
+/// Col controller si va un passo alla volta: A entra, B torna indietro.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Passo {
+    Categorie,
+    Parti,
+    Colori,
 }
 struct Stato {
     skin: String,
@@ -67,6 +74,7 @@ struct Stato {
     zona: Zona,
     /// Si sta usando il controller: `sotto` e `zona` sono dove sta il riquadro, non il puntatore.
     pad: bool,
+    passo: Passo,
     tasti: fuoco::Tasti,
     ps: bool,
 }
@@ -101,6 +109,7 @@ static STATO: Mutex<Stato> = Mutex::new(Stato {
     t: 0.0,
     zona: Zona::Niente,
     pad: false,
+    passo: Passo::Categorie,
     tasti: fuoco::Tasti::nuovi(),
     ps: false,
 });
@@ -212,11 +221,22 @@ impl Stato {
         });
         quali.iter().zip(a.into_iter().zip(b)).map(|((i, n), (a, b))| (*i, *n, fra([a, b], self.t))).collect()
     }
+    /// Tastino della categoria aperta, contando dal primo.
+    fn categoria(&self) -> usize {
+        self.tastini().iter().position(|x| self.parti[x.0].gruppo == self.dentro).unwrap_or(0)
+    }
     /// Sezioni della categoria aperta, ognuna seguita dai suoi dettagli.
+    /// Col controller la prima e' la categoria intera, se di sezioni ne ha piu' di una.
     fn voci(&self) -> Vec<usize> {
         let gruppo = |p: &parti::Parte| p.padre.map_or(p.gruppo, |i| self.parti[i].gruppo);
         let solo = self.parti.len() > 1 && self.parti[0].gruppo == 'T';
-        (solo as usize..self.parti.len()).filter(|i| self.parti[*i].apre.is_none() && (self.dentro == 'T' || gruppo(&self.parti[*i]) == self.dentro)).collect()
+        let mut v: Vec<usize> = (solo as usize..self.parti.len()).filter(|i| self.parti[*i].apre.is_none() && (self.dentro == 'T' || gruppo(&self.parti[*i]) == self.dentro)).collect();
+        if self.pad && v.len() > 1 {
+            if let Some(x) = self.tastini().get(self.categoria()) {
+                v.insert(0, x.0);
+            }
+        }
+        v
     }
     /// Altezza da cui parte la lista.
     fn cima(&self) -> f32 {
@@ -257,6 +277,11 @@ impl Stato {
     fn nome(&self, i: usize) -> String {
         let p = &self.parti[i];
         p.padre.map_or(p.etichetta.clone(), |q| format!("{}: {}", self.parti[q].etichetta, p.etichetta.to_lowercase()))
+    }
+    /// Nella lista la categoria intera si riconosce dalle sue sezioni.
+    fn nome_riga(&self, i: usize) -> String {
+        let n = self.nome(i);
+        if self.parti[i].apre.is_some() { format!("Tutto: {}", n.to_lowercase()) } else { n }
     }
     /// Sceglie la voce n contando prima i tastini e poi la lista.
     fn premi(&mut self, n: usize) {
@@ -464,13 +489,13 @@ impl Stato {
         let t = self.tastini();
         self.voci().iter().position(|i| *i == self.attiva).map(|k| k + t.len()).or(t.iter().position(|x| x.0 == self.attiva)).unwrap_or(0)
     }
-    /// Dove puo' andare il riquadro del controller: voci in vista, poi caselle e pulsanti.
+    /// Dove puo' andare il riquadro del controller nel passo in cui si e'; nella lista si scorre e basta.
     fn mete(&self) -> Vec<(Option<usize>, Zona, Riquadro)> {
-        let (t, tasti) = (self.t, self.tastini());
-        let mut v: Vec<_> = tasti.iter().enumerate().map(|(i, x)| (Some(i), Zona::Niente, x.2)).collect();
-        let quante = self.voci().len().saturating_sub(self.scorri).min(self.posti());
-        v.extend((0..quante).map(|k| (Some(tasti.len() + self.scorri + k), Zona::Niente, self.riga(k))));
-        v.extend([(Zona::Selettore, TASTO), (Zona::Originale, ORIGINALE), (Zona::Tutto, TUTTO)].map(|(z, r)| (None, z, fra(r, t))));
+        let t = self.t;
+        if self.passo == Passo::Categorie {
+            return self.tastini().iter().enumerate().map(|(i, x)| (Some(i), Zona::Niente, x.2)).collect();
+        }
+        let mut v: Vec<_> = [(Zona::Selettore, TASTO), (Zona::Originale, ORIGINALE), (Zona::Tutto, TUTTO)].map(|(z, r)| (None, z, fra(r, t))).into();
         let usati = parti::usati(&self.skin).len().min(16);
         let griglie: [([[i32; 7]; 2], usize, fn(usize) -> Zona); 4] = [(PRESET, preset::QUANTI, Zona::Preset), (VARIANTI, PRONTI_N, Zona::Variante), (USATI, usati, Zona::Usato), (CASELLE, 16, Zona::Casella)];
         for (g, n, z) in griglie {
@@ -478,20 +503,42 @@ impl Stato {
         }
         v
     }
-    /// Porta il riquadro sulla parte che si sta colorando, facendola vedere se la lista e' scorsa altrove.
-    fn torna_alla_lista(&mut self) {
-        let (n, t, posti) = (self.voce_attiva(), self.tastini().len(), self.posti());
-        if n >= t {
-            self.scorri = self.scorri.clamp((n - t + 1).saturating_sub(posti), n - t);
+    /// Porta il riquadro all'inizio di un passo: la categoria aperta, la parte che si sta colorando o la prima casella.
+    fn vai(&mut self, p: Passo) {
+        self.passo = p;
+        self.zona = Zona::Niente;
+        match p {
+            Passo::Categorie => {
+                let n = self.categoria();
+                self.premi(n);
+                self.sotto = Some(n);
+            }
+            Passo::Parti => {
+                let k = self.voci().iter().position(|i| *i == self.attiva).unwrap_or(0);
+                let n = self.tastini().len() + k;
+                self.premi(n);
+                self.sotto = Some(n);
+            }
+            Passo::Colori => (self.sotto, self.zona) = (None, Zona::Casella(0)),
         }
-        (self.sotto, self.zona) = (Some(n), Zona::Niente);
+    }
+    /// A sulle categorie e sulla lista. Una categoria con una sezione sola non ha niente da scegliere.
+    fn avanti(&mut self) {
+        let parti = self.passo == Passo::Categorie && self.voci().len() > 1;
+        self.vai(if parti { Passo::Parti } else { Passo::Colori });
+    }
+    fn indietro(&mut self) {
+        match self.passo {
+            Passo::Categorie => {} // il gioco chiude la finestra
+            Passo::Colori if self.voci().len() > 1 => self.vai(Passo::Parti),
+            _ => self.vai(Passo::Categorie),
+        }
     }
     fn muovi(&mut self, verso: u32) {
-        let t = self.tastini().len();
-        let quante = self.voci().len();
-        let riga = self.sotto.and_then(|n| n.checked_sub(t));
-        // nella lista la parte segue il riquadro, come con le frecce della tastiera
-        if let Some(k) = riga {
+        if self.passo == Passo::Parti {
+            // la parte segue il riquadro, come con le frecce della tastiera
+            let (t, quante) = (self.tastini().len(), self.voci().len());
+            let k = self.sotto.map_or(0, |n| n.saturating_sub(t));
             let nuova = match verso {
                 fuoco::GIU => Some(k + 1).filter(|k| *k < quante),
                 fuoco::SU => k.checked_sub(1),
@@ -500,33 +547,16 @@ impl Stato {
             if let Some(k) = nuova {
                 self.premi(t + k);
                 self.sotto = Some(t + k);
-                return;
             }
-            if verso == fuoco::SU {
-                self.sotto = self.tastini().iter().position(|x| self.parti[x.0].gruppo == self.dentro).or(self.sotto);
-                return;
-            }
+            return;
         }
         let mete = self.mete();
-        let Some(qui) = mete.iter().position(|m| m.0 == self.sotto && m.1 == self.zona) else { return self.torna_alla_lista() };
-        // dalla lista di lato o in basso si esce: le altre righe non contano
-        let vale = |i: usize| i != qui && !(riga.is_some() && mete[i].0.is_some());
-        let quali: Vec<_> = (0..mete.len()).filter(|i| vale(*i)).collect();
+        let Some(qui) = mete.iter().position(|m| m.0 == self.sotto && m.1 == self.zona) else { return self.vai(self.passo) };
+        let quali: Vec<_> = (0..mete.len()).filter(|i| *i != qui).collect();
         let Some(j) = fuoco::vicino(mete[qui].2, verso, quali.iter().map(|i| mete[*i].2)) else { return };
-        let (voce, z, _) = mete[quali[j]];
-        match voce {
-            // dai colori si torna alla parte che si stava colorando
-            Some(_) if self.sotto.is_none() => self.torna_alla_lista(),
-            Some(n) if n >= t => {
-                // dai tastini alla lista
-                if self.voce_attiva() >= t {
-                    self.torna_alla_lista();
-                } else {
-                    self.premi(n);
-                    self.sotto = Some(n);
-                }
-            }
-            _ => (self.sotto, self.zona) = (voce, z),
+        (self.sotto, self.zona) = (mete[quali[j]].0, mete[quali[j]].1);
+        if let Some(n) = self.sotto {
+            self.premi(n); // sotto si vede gia' cosa c'e' nella categoria
         }
     }
     fn accendi_controller(&mut self) {
@@ -534,7 +564,7 @@ impl Stato {
         self.ps = icone::playstation();
         self.codice = None;
         self.presa = Zona::Niente;
-        self.torna_alla_lista();
+        self.vai(Passo::Categorie);
         self.avviso.clear();
         self.ridisegna = true;
         scrivi("[menu] comandi: controller");
@@ -560,24 +590,20 @@ impl Stato {
                 }
             }
         }
-        if m.tasti & (fuoco::LB | fuoco::RB) != 0 {
-            let t = self.tastini();
-            if let Some(k) = t.iter().position(|x| self.parti[x.0].gruppo == self.dentro) {
-                let n = (k + if m.tasti & fuoco::RB != 0 { 1 } else { t.len() - 1 }) % t.len();
-                self.premi(n);
-                if self.sotto.is_some() {
-                    self.sotto = Some(n);
-                }
-            }
+        // LB fa lo stesso: serve se al gioco non si puo' nascondere B
+        if m.tasti & (fuoco::B | fuoco::LB) != 0 {
+            return self.indietro();
         }
         if m.tasti & fuoco::A != 0 {
-            let t = self.tastini().len();
-            match self.sotto {
-                Some(n) if n < t => self.premi(n),
-                // la parte e' gia' scelta: si passa ai suoi colori
-                Some(_) => (self.sotto, self.zona) = (None, Zona::Casella(0)),
-                None => self.usa(self.zona),
+            if self.passo == Passo::Colori {
+                self.usa(self.zona);
+            } else {
+                self.avanti();
             }
+            return;
+        }
+        if self.passo != Passo::Colori {
+            return;
         }
         if m.tasti & fuoco::X != 0 {
             self.salva_qui(self.zona);
@@ -603,6 +629,7 @@ impl Stato {
     fn lascia_controller(&mut self) {
         if std::mem::replace(&mut self.pad, false) {
             (self.sotto, self.zona, self.ridisegna) = (None, Zona::Niente, true);
+            self.scorri = self.scorri.min(self.voci().len().saturating_sub(self.posti()));
             self.avviso.clear();
             scrivi("[menu] comandi: tastiera e mouse");
         }
@@ -612,13 +639,14 @@ impl Stato {
         if !self.pad {
             return "Clic sinistro: usa   Clic destro: salva".into();
         }
-        let [a, x, y, lb, rb, lt, rt] = if self.ps { ["Croce", "Quadrato", "Triangolo", "L1", "R1", "L2", "R2"] } else { ["A", "X", "Y", "LB", "RB", "LT", "RT"] };
-        match self.zona {
-            Zona::Casella(_) => format!("{a}: usa   {x}: salva qui il colore"),
-            Zona::Preset(_) => format!("{a}: usa   {x}: salva qui i colori"),
-            Zona::Selettore if self.aperto => format!("Levetta destra: tinta   {lt} {rt}: luce"),
-            Zona::Niente => format!("{lb} {rb}: categoria   {y}: selettore"),
-            _ => format!("{a}: usa   {y}: selettore"),
+        let [a, b, x, y, lb, lt, rt] = if self.ps { ["Croce", "Cerchio", "Quadrato", "Triangolo", "L1", "L2", "R2"] } else { ["A", "B", "X", "Y", "LB", "LT", "RT"] };
+        let b = if indietro::pronto() { b } else { lb };
+        match (self.passo, self.zona) {
+            (Passo::Categorie, _) => format!("{a}: apri la categoria"),
+            (Passo::Parti, _) => format!("{a}: scegli il colore   {b}: indietro"),
+            (_, Zona::Casella(_) | Zona::Preset(_)) => format!("{a}: usa   {x}: salva qui   {b}: indietro"),
+            (_, Zona::Selettore) if self.aperto => format!("Levetta destra: tinta   {lt} {rt}: luce"),
+            _ => format!("{a}: usa   {y}: selettore   {b}: indietro"),
         }
     }
     /// Clic destro, o X del controller: salva nella casella.
@@ -762,7 +790,7 @@ impl Stato {
             let [x, y, w, h] = self.riga(k);
             let x = if i.is_some() { x } else { FUORI };
             q.scala(&format!("Q{k}"), x + 8.0, y + h - 3.0, (w - 16.0) / LINEA[0], 1.0);
-            q.scritta(&format!("R{k}"), x + 18.0, y + (h - 32.0) / 2.0, i.map_or(String::new(), |i| self.nome(i)));
+            q.scritta(&format!("R{k}"), x + 18.0, y + (h - 32.0) / 2.0, i.map_or(String::new(), |i| self.nome_riga(i)));
         }
         let in_vista = |k: usize| k.checked_sub(self.scorri).filter(|k| *k < posti).map(|k| self.riga(k));
         let scelta = voci.iter().position(|i| *i == self.attiva);
@@ -782,7 +810,7 @@ impl Stato {
         q.metti("Scorri", sbarra, cima + (alta - 44.0) * self.scorri as f32 / voci.len().saturating_sub(posti).max(1) as f32).colore = Some(blu([0xb4, 0xc4, 0xf0]));
         // fiamme e spiriti come si vedranno in partita, sotto le voci della Rediviva
         let evoca = self.dentro == 'B' && self.parti.iter().any(|p| p.membri.len() == 1 && p.membri[0] == effetti::FIAMME);
-        let y = self.riga(effetti::CHIAVI.len())[1] + 8.0;
+        let y = self.riga(effetti::CHIAVI.len() + voci.first().is_some_and(|i| self.parti[*i].apre.is_some()) as usize)[1] + 8.0;
         let suoi = if evoca { parti::di(&self.skin) } else { Default::default() };
         let centro = |i: usize| if evoca { lx + lw * if i < 3 { 0.3 } else { 0.7 } } else { FUORI };
         for (i, (chiave, c, forza)) in effetti::ANTEPRIMA.into_iter().enumerate() {
@@ -1030,9 +1058,11 @@ fn controller(s: &mut Stato) {
     let dt = std::mem::replace(prima, Instant::now()).elapsed().as_secs_f32().min(0.1);
     let fatta = comando::STRADA.load(std::sync::atomic::Ordering::SeqCst);
     let mosso = fatta.wrapping_sub(std::mem::replace(strada, fatta)) > 4;
-    let l = c.leve(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }).unwrap_or_else(|| comando::Leve { tasti: tasti::da_steam(), ..Default::default() });
+    let ora = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let l = c.leve(ora).unwrap_or_else(|| comando::Leve { tasti: tasti::da_steam(), ..Default::default() });
     let m = s.tasti.giro(&l, dt);
     s.controller(m, dt);
+    indietro::giro(s.pad && s.passo != Passo::Categorie, l.tasti, ora);
     if s.pad && m.niente() && (mosso || comando::tasto_premuto()) {
         s.lascia_controller();
     }
@@ -1261,59 +1291,97 @@ mod prove {
         (s.dentro, s.scorri, s.sotto, s.zona, s.pad) = ('T', 0, None, Zona::Niente, false);
         let palette_prima = palette();
         let premi = |s: &mut Stato, t: u32| s.controller(Mossa { tasti: t, ..Default::default() }, 0.02);
+        let qui = |s: &Stato| (s.passo, s.sotto, s.zona, s.attiva, s.scorri);
         for aperto in [false, true] {
             (s.aperto, s.mosso) = (aperto, None);
             s.anima(1.0);
-            s.apri_parte(0);
-            (s.sotto, s.zona, s.scorri, s.pad) = (Some(0), Zona::Niente, 0, true);
-            // tutto quello che si raggiunge con la sola croce
-            let (mut viste, mut coda) = (vec![], vec![(s.sotto, s.zona, s.attiva, s.scorri)]);
-            while let Some(x) = coda.pop() {
-                if viste.contains(&x) {
-                    continue;
+            s.pad = true;
+            // in ogni passo la croce arriva dappertutto e non ne esce mai
+            for passo in [Passo::Categorie, Passo::Parti, Passo::Colori] {
+                s.dentro = 'T';
+                s.apri_parte(0);
+                s.vai(passo);
+                let (mut viste, mut coda) = (vec![], vec![qui(&s)]);
+                while let Some(x) = coda.pop() {
+                    if viste.contains(&x) {
+                        continue;
+                    }
+                    viste.push(x);
+                    for v in [SU, GIU, SINISTRA, DESTRA] {
+                        (s.passo, s.sotto, s.zona, s.attiva, s.scorri) = x;
+                        s.dentro = if passo == Passo::Categorie { s.parti[x.3].gruppo } else { 'T' };
+                        premi(&mut s, v);
+                        assert_eq!(s.passo, passo);
+                        assert_eq!(passo == Passo::Colori, s.sotto.is_none(), "{passo:?} {:?}", s.sotto);
+                        coda.push(qui(&s));
+                    }
                 }
-                viste.push(x);
-                for v in [SU, GIU, SINISTRA, DESTRA] {
-                    (s.sotto, s.zona, s.scorri) = (x.0, x.1, x.3);
-                    s.attiva = x.2;
-                    premi(&mut s, v);
-                    assert!(s.mete().iter().any(|m| (m.0, m.1) == (s.sotto, s.zona)), "fuori: {:?} {:?}", s.sotto, s.zona);
-                    coda.push((s.sotto, s.zona, s.attiva, s.scorri));
+                let voce = |n: usize| viste.iter().any(|x| x.1 == Some(n));
+                match passo {
+                    Passo::Categorie => assert!((0..4).all(voce) && !voce(4)),
+                    Passo::Parti => assert!((4..25).all(voce) && !(0..4).any(voce) && !voce(25)),
+                    Passo::Colori => {
+                        for z in (0..32).map(Zona::Variante).chain((0..preset::QUANTI).map(Zona::Preset)).chain((0..16).map(Zona::Casella)).chain([Zona::Selettore, Zona::Originale, Zona::Tutto]) {
+                            assert!(viste.iter().any(|x| x.2 == z), "{aperto} {z:?}");
+                        }
+                    }
                 }
-            }
-            let c = |z: Zona| viste.iter().any(|x| x.0.is_none() && x.1 == z);
-            let quante = s.tastini().len() + s.voci().len();
-            assert_eq!(quante, 24);
-            for n in 0..quante {
-                assert!(viste.iter().any(|x| x.0 == Some(n)), "{aperto} voce {n}");
-            }
-            for z in (0..32).map(Zona::Variante).chain((0..preset::QUANTI).map(Zona::Preset)).chain((0..16).map(Zona::Casella)).chain([Zona::Selettore, Zona::Originale, Zona::Tutto]) {
-                assert!(c(z), "{aperto} {z:?}");
             }
         }
-        // si parte dal mouse: il primo tasto accende il riquadro sulla parte aperta e la sposta
-        (s.aperto, s.mosso, s.pad) = (false, None, false);
+        // si parte dal mouse: il primo tasto accende il riquadro sulle categorie e lo sposta
+        (s.aperto, s.mosso, s.pad, s.dentro) = (false, None, false, 'T');
         s.anima(1.0);
         s.apri_parte(0);
-        premi(&mut s, RB);
-        assert!(s.pad && s.dentro == 'V' && s.sotto == Some(1));
-        premi(&mut s, GIU);
-        assert_eq!((s.sotto, s.nome(s.attiva)), (Some(4), "k0".into()));
-        premi(&mut s, GIU);
-        assert_eq!(s.nome(s.attiva), "k3");
-        // A: dalla parte ai colori, poi usa la casella; tornando a sinistra si ritrova la stessa parte
+        assert_eq!(s.voci().len(), 20);
+        premi(&mut s, DESTRA);
+        assert!(s.pad && s.passo == Passo::Categorie && s.dentro == 'V' && s.sotto == Some(1));
+        // la prima categoria e' gia' "tutta la skin" e resta scritta cosi'
+        assert_eq!(s.nome_riga(0), "Tutta la skin");
+        // X, Y e levetta non fanno niente finche' non si e' ai colori
+        premi(&mut s, X | Y);
+        assert!(s.passo == Passo::Categorie && s.mosso.is_none());
+        // A: la lista, con la categoria intera per prima
         premi(&mut s, A);
-        assert_eq!((s.sotto, s.zona), (None, Zona::Casella(0)));
+        assert_eq!((s.passo, s.sotto, s.nome(s.attiva)), (Passo::Parti, Some(4), "Vestiti".into()));
+        assert!(s.quadro().0.iter().any(|e| e.nome == "R0" && e.testo.as_deref() == Some("Tutto: vestiti")));
+        premi(&mut s, GIU);
+        premi(&mut s, GIU);
+        assert_eq!((s.sotto, s.nome(s.attiva)), (Some(6), "k3".into()));
+        premi(&mut s, SINISTRA);
+        assert_eq!(s.sotto, Some(6));
+        // A: i colori; B torna alla stessa parte, poi alla categoria
+        premi(&mut s, A);
+        assert_eq!((s.passo, s.sotto, s.zona), (Passo::Colori, None, Zona::Casella(0)));
         premi(&mut s, DESTRA);
         premi(&mut s, A);
         assert_eq!((parti::scelta("prova controller", &parte("k3")), s.ora), (Some(palette()[1]), Some(palette()[1])));
-        premi(&mut s, SINISTRA);
-        premi(&mut s, SINISTRA);
-        assert_eq!((s.sotto, s.nome(s.attiva)), (Some(5), "k3".into()));
+        premi(&mut s, B);
+        assert_eq!((s.passo, s.sotto, s.nome(s.attiva)), (Passo::Parti, Some(6), "k3".into()));
+        premi(&mut s, LB);
+        assert_eq!((s.passo, s.sotto, s.dentro, s.nome(s.attiva)), (Passo::Categorie, Some(1), 'V', "Vestiti".into()));
+        premi(&mut s, B);
+        assert_eq!(s.passo, Passo::Categorie);
+        // categoria con una sezione sola: si va dritti ai colori e si torna alla categoria
+        let intere = std::mem::replace(&mut s.parti, vec![]);
+        s.parti = parti::con_gruppi("Tutta la skin", &[('V', "Vestiti"), ('H', "Capelli")], vec![parti::Parte { gruppo: 'V', ..parte("a") }, parti::Parte { gruppo: 'V', ..parte("b") }, parti::Parte { gruppo: 'H', ..parte("c") }]);
+        if let Some(n) = s.tastini().iter().position(|x| s.parti[x.0].gruppo == 'H') {
+            s.premi(n);
+            s.vai(Passo::Categorie);
+            premi(&mut s, A);
+            assert_eq!(s.passo, Passo::Colori);
+            premi(&mut s, B);
+            assert_eq!((s.passo, s.sotto), (Passo::Categorie, Some(n)));
+        }
+        s.parti = intere;
+        s.dentro = 'V';
+        s.vai(Passo::Categorie);
+        premi(&mut s, A);
+        premi(&mut s, GIU);
+        premi(&mut s, GIU);
         // X salva il colore nella casella
         premi(&mut s, A);
         premi(&mut s, X);
-        assert_eq!(palette()[0], palette_prima[1]);
+        assert_eq!((s.nome(s.attiva), palette()[0]), ("k3".into(), palette_prima[1]));
         cambia(0, palette_prima[0]);
         // levetta destra: prima apre il selettore, poi muove la tinta; mentre si apre non conta niente
         let leva = Mossa { colore: [1.0, 0.0], luce: 1.0, ..Default::default() };
@@ -1331,8 +1399,8 @@ mod prove {
         assert!(s.guida().starts_with("A: usa"));
         // la guida sta nella sua riga (310 punti, carattere alto 14) anche coi nomi lunghi dei tasti
         let dove = s.zona;
-        for z in [Zona::Niente, Zona::Selettore, Zona::Casella(0), Zona::Preset(0), Zona::Usato(0)] {
-            (s.ps, s.zona) = (true, z);
+        for (p, z) in [(Passo::Categorie, Zona::Niente), (Passo::Parti, Zona::Niente)].into_iter().chain([Zona::Selettore, Zona::Casella(0), Zona::Preset(0), Zona::Usato(0)].map(|z| (Passo::Colori, z))) {
+            (s.ps, s.passo, s.zona) = (true, p, z);
             let largo: f32 = s.guida().chars().map(|c| if c.is_uppercase() { 0.62 } else if " il:".contains(c) { 0.26 } else { 0.49 }).sum();
             assert!(largo * 14.0 < 306.0, "{} {}", s.guida(), largo * 14.0);
         }
@@ -1392,6 +1460,7 @@ mod prove {
             }
             (s.t, s.aperto, s.scorri) = (t, t > 0.0, 0);
             s.sotto = Some(s.tastini().len() + 1);
+            s.passo = Passo::Colori;
             s.zona = if t < 0.5 { Zona::Selettore } else { Zona::Usato(1) };
             s.pad = nome == "controller";
             if s.pad {

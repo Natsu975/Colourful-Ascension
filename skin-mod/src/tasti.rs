@@ -47,6 +47,8 @@ const TIENI_R3: u32 = 2999;
 /// Con F6 il pannello si apre subito: si finge R3 per un attimo e intanto si accorcia l'attesa.
 const SUBITO: u32 = 50;
 const DURATA: u64 = 600;
+/// Dal menu delle reliquie si aspetta che venga lasciato il tasto premuto: il pannello vuole R3 da solo.
+const DURATA_MENU: u64 = 2500;
 
 const POSTO: usize = 0x15dd840 + 3 * 0x18; // controller, +8 tasti, +0x10 ora dell'ultima lettura
 const APERTO: [usize; 2] = [0x15dcee0, 0x15dcedf];
@@ -62,11 +64,12 @@ struct Stato {
 }
 impl Stato {
     fn maschera(&mut self, aperto: bool, ora: u64, giu: impl Fn(i32) -> bool) -> u32 {
-        let f6 = giu(F6) || CHIEDI.swap(false, SeqCst);
+        let menu = CHIEDI.swap(false, SeqCst);
+        let f6 = giu(F6) || menu;
         if aperto {
             self.fino = 0;
         } else if f6 && !self.f6 {
-            self.fino = ora + DURATA;
+            self.fino = ora + if menu { DURATA_MENU } else { DURATA };
         }
         self.f6 = f6;
         if aperto {
@@ -292,6 +295,12 @@ mod prove {
         assert_eq!(s.maschera(true, 1700, f6), 0);
         assert_eq!(s.maschera(false, 1800, f6), 0); // F6 ancora premuto dopo la chiusura: non riapre
         assert_eq!(s.maschera(true, 1900, |t| t == 0x26 || t == 0x51), 0x201);
+        // dal menu: vale di piu', per chi tiene premuto RT, e si ferma appena il pannello e' aperto
+        s.maschera(false, 2000, |_| false);
+        CHIEDI.store(true, SeqCst);
+        assert_eq!(s.maschera(false, 3000, |_| false), R3);
+        assert_eq!(s.maschera(false, 5400, |_| false), R3);
+        assert_eq!((s.maschera(true, 5410, |_| false), s.maschera(false, 5420, |_| false)), (0, 0));
     }
     #[test]
     fn blocca_la_tastiera_vera() {

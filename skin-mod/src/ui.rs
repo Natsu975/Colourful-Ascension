@@ -423,7 +423,7 @@ unsafe extern "system" fn riti_base(d: usize, dt: f32, x: usize) -> usize {
 }
 unsafe fn voce_riti(d: usize) {
     if !ha_voce(d, &crate::RELIQUIE_PREMUTO) {
-        // il tasto mostrato, F6 o R3, lo sceglie `icone`
+        // il tasto mostrato, F6 o RT, lo sceglie `icone`
         crate::aggiungi_tasto(d, "Modifica reliquie", crate::icone::CODICE_RELIQUIE, &crate::RELIQUIE_PREMUTO);
         scrivi(&format!("[reliquie] voce aggiunta al menu {:#x}", leggi(d).wrapping_sub(rva(0))));
     }

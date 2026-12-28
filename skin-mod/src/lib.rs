@@ -8,6 +8,7 @@ mod effetti;
 mod fuoco;
 mod gioco;
 mod icone;
+mod indietro;
 mod lista;
 mod misure;
 mod mouse;
@@ -198,6 +199,7 @@ pub extern "C" fn skin_init() -> bool {
             scrivi(&match installa() {
                 Ok(()) => {
                     tasti::avvia();
+                    indietro::avvia();
                     if let Err(x) = icone::installa() {
                         scrivi(&format!("[reliquie] tasti del gioco nel menu non attivi: {x}"));
                     }

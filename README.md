@@ -46,6 +46,10 @@ L'installatore trova da solo la cartella di Daybreak. Non tocca i salvataggi e t
 
 Cancella il profilo `.me3` modificato e togli `.originale` dal nome della sua copia. Poi puoi cancellare la cartella `Italiano e reliquie`.
 
+## Codice sorgente
+
+Il codice è in questo archivio: [COMPILARE.md](COMPILARE.md) spiega come compilarlo.
+
 ## Limiti noti
 
 - Se due giocatori usano la stessa skin, i colori possono coincidere

@@ -1,0 +1,858 @@
+//! Parti della skin mostrata e colore scelto per ognuna.
+use crate::{capelli, colore::{da_hex, hex, Rgb}, gioco::*, preset, scrivi, tinta, zone};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Condvar, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+#[derive(Clone)]
+pub struct Parte {
+    pub etichetta: String,
+    /// Texture, texture#zona, oppure @capelli e simili. Piu' di uno se la voce e' un gruppo.
+    pub membri: Vec<String>,
+    pub gruppo: char,
+    /// Se la voce e' un gruppo, le parti che ci stanno dentro.
+    pub apre: Option<char>,
+    /// Se e' un dettaglio, la parte a cui appartiene.
+    pub padre: Option<usize>,
+    /// Dettagli della parte: colore e chiavi.
+    pub dettagli: Vec<(&'static str, Vec<String>)>,
+}
+impl Parte {
+    pub fn nuova(etichetta: &str, nome: &str) -> Self {
+        Parte { etichetta: etichetta.into(), membri: vec![nome.into()], gruppo: 'A', apre: None, padre: None, dettagli: vec![] }
+    }
+}
+
+fn classe(p: usize) -> usize {
+    leggi(p).wrapping_sub(rva(0))
+}
+pub fn testo(p: usize) -> String {
+    let mut v: Vec<u16> = vec![];
+    for i in 0..24 {
+        for c in leggi(p + i * 8).to_le_bytes().chunks(2) {
+            let c = u16::from_le_bytes([c[0], c[1]]);
+            if c == 0 {
+                return String::from_utf16_lossy(&v);
+            }
+            v.push(c);
+        }
+    }
+    String::new()
+}
+/// Nome leggibile ricavato da quello della texture, per esempio BD_M_5120_legend[cape]_a.
+fn etichetta(nome: &str) -> String {
+    let n = nome.to_lowercase();
+    let zona = n.split_once('[').and_then(|x| x.1.split_once(']')).map(|x| x.0.trim_matches('_').to_string());
+    let z = zona.clone().unwrap_or_else(|| n.trim_end_matches("_a").rsplit('_').next().unwrap_or("").to_string());
+    for (chiave, voce) in [
+        ("hd", "Testa"), ("parts", "Dettagli"), ("other", "Dettagli"), ("cloth", "Vestiti"), ("robe", "Veste"), ("farbric", "Stoffa"), ("fabric", "Stoffa"), ("cape", "Mantello"), ("mantle", "Mantello"), ("head", "Testa"), ("cloak", "Mantello"), ("manteau", "Mantello"), ("hat", "Cappello"), ("hood", "Cappuccio"), ("helm", "Elmo"), ("mask", "Maschera"),
+        ("face", "Volto"), ("hair", "Capelli"), ("beard", "Barba"), ("eyelash", "Ciglia"), ("eye", "Occhi"), ("upper", "Busto"), ("lower", "Gambe"), ("leg", "Gambe"),
+        ("arm", "Braccia"), ("hand", "Mani"), ("glove", "Guanti"), ("boot", "Stivali"), ("shoe", "Scarpe"), ("fur", "Pelliccia"), ("leather", "Cuoio"), ("bone", "Ossa"),
+        ("dress", "Veste"), ("skirt", "Gonna"), ("pattern", "Decorazioni"), ("quiver", "Faretra"), ("arrow", "Frecce"), ("metal", "Metallo"), ("feather", "Piume"), ("body", "Corpo"),
+    ] {
+        if z.contains(chiave) {
+            return voce.into();
+        }
+    }
+    match zona {
+        Some(z) => z[..1].to_uppercase() + &z[1..],
+        None if n.starts_with("wp_") => "Arma".into(),
+        None => "Armatura".into(),
+    }
+}
+/// Nomi salvati che non si usano piu': i materiali comuni a tutti i personaggi (AAT100_Fabric_01_a) e le zone di elenchi vecchi.
+pub fn comune(nome: &str) -> bool {
+    nome.to_lowercase().starts_with("aat") || zone::sparita(nome)
+}
+/// Texture di colore di un modello.
+pub struct Trama {
+    /// Sempre quello del modello normale, cosi' i colori valgono per entrambi.
+    pub nome: String,
+    pub gx: usize,
+    /// Del modello semplificato, che il gioco usa per gli altri giocatori: li' il nome finisce con _a_l.
+    pub semplice: bool,
+}
+fn senza_l(nome: &str) -> Option<(String, bool)> {
+    let b = nome.to_lowercase();
+    if b.ends_with("_a_l") {
+        Some((nome[..nome.len() - 2].to_string(), true))
+    } else {
+        b.ends_with("_a").then(|| (nome.to_string(), false))
+    }
+}
+/// La bestia in cui si trasforma il Giustiziere: una sola per tutte le sue skin.
+pub const BESTIA: [&str; 3] = ["c0010_a", "c0010_fur_a", "c0010_shoulder_horn_a"];
+/// Skin del Giustiziere: BD_M_5070, 5170, 5270...
+pub fn giustiziere<'a>(mut nomi: impl Iterator<Item = &'a str>) -> bool {
+    nomi.any(|n| n.get(..9).is_some_and(|x| x.to_lowercase().starts_with("bd_m_5") && x.ends_with("70")))
+}
+/// Colori scelti per ogni gruppo della skin e quante parti li usano.
+fn per_gruppo(c: &BTreeMap<String, Rgb>) -> Vec<(char, Rgb, usize)> {
+    // quante volte ogni gruppo usa ogni colore; a parita' vince il primo
+    let mut conta: Vec<(char, Rgb, usize)> = vec![];
+    for (k, x) in c.iter().filter(|x| !x.0.contains('~') && !x.0.starts_with("c0010")) {
+        let texture = k.split('#').next().unwrap();
+        let gruppi: Vec<char> = match zone::di(texture) {
+            _ if k == "@capelli" => vec!['H'],
+            Some(t) => (0..t.zone.len()).filter(|i| !k.contains('#') || chiave_zona(texture, t, *i) == *k).map(|i| t.zone[i].gruppo).collect(),
+            None => vec![],
+        };
+        for g in gruppi {
+            match conta.iter_mut().find(|y| y.0 == g && y.1 == *x) {
+                Some(y) => y.2 += 1,
+                None => conta.push((g, *x, 1)),
+            }
+        }
+    }
+    conta
+}
+/// Il piu' usato di un gruppo; a parita' vince il primo.
+fn piu_usato(conta: &[(char, Rgb, usize)], g: char) -> Option<Rgb> {
+    conta.iter().filter(|x| x.0 == g).rev().max_by_key(|x| x.2).map(|x| x.1)
+}
+/// Colore di fiamme e spiriti della Rediviva: quello scelto apposta, altrimenti dalla palette della skin.
+/// Una luce scura non si vede: si tiene la tinta e si ravviva.
+pub fn colore_effetto(chiave: &str, c: &BTreeMap<String, Rgb>) -> Option<Rgb> {
+    c.get(chiave).copied().or_else(|| {
+        let conta = per_gruppo(c);
+        let ordine = if chiave == crate::effetti::SPIRITI { ['A', 'V', 'M'] } else { ['V', 'A', 'M'] };
+        let (h, s, v) = crate::colore::in_hsv(ordine.into_iter().find_map(|g| piu_usato(&conta, g))?);
+        Some(crate::colore::da_hsv(h, if s > 0.12 { (s * 1.15).clamp(0.45, 0.9) } else { s }, v.max(0.9)))
+    })
+}
+/// Da quali gruppi della skin prende il colore ogni zona della bestia, in ordine di preferenza.
+fn gruppi_bestia(zona: &str) -> &'static [char] {
+    match zona {
+        "Pelliccia della bestia" => &['V', 'M', 'C'],
+        "Zampe e coda" | "Base delle corna" => &['C', 'V', 'M'],
+        "Maschera della bestia" | "Corna" => &['M', 'W', 'A'],
+        "Cresta" => &['A', 'M', 'V'],
+        "Criniera" => &['H', 'V', 'M'],
+        _ => &[], // la bocca resta naturale
+    }
+}
+/// Colori della bestia: quelli scelti apposta, altrimenti la palette della skin, zona per zona.
+/// Si ricavano da quelli della skin, cosi' anche gli amici la vedono uguale.
+pub fn tinte_bestia(nome: &str, c: &BTreeMap<String, Rgb>) -> Tinte {
+    let nome = nome.to_lowercase();
+    let Some(t) = zone::di(&nome) else { return vec![] };
+    let conta = per_gruppo(c);
+    let di_gruppo = |g: &char| piu_usato(&conta, *g);
+    let tutta = c.get(&nome).copied();
+    let v: Tinte = (0..t.zone.len())
+        .flat_map(|i| {
+            let k = chiave_zona(&nome, t, i);
+            let suo = c.get(&k).copied().or(tutta).or_else(|| gruppi_bestia(t.zone[i].nome).iter().find_map(di_gruppo));
+            [suo, None, None]
+        })
+        .collect();
+    if v.iter().all(|x| x.is_none()) { vec![] } else { v }
+}
+fn di_personaggio(nome: &str) -> bool {
+    let b = nome.to_lowercase();
+    ["bd_", "wp_", "hd_", "fc_"].iter().any(|x| b.starts_with(x))
+}
+/// Archivio delle texture caricate dal gioco (TexRepositoryImp). Gli altri personaggi mostrano la texture leggera _a_l,
+/// che sta solo qui: nel loro modello c'e' il nome della normale, non caricata.
+pub fn archivio() -> Vec<Trama> {
+    let mut v = vec![];
+    scorri_archivio(|nome, gx| {
+        if di_personaggio(nome) || nome.to_lowercase().starts_with("c0010_") {
+            if let Some((nome, semplice)) = senza_l(nome) {
+                v.push(Trama { nome, gx, semplice });
+            }
+        }
+    });
+    v
+}
+/// Nome e texture di ogni voce dell'archivio.
+pub fn scorri_archivio(mut fai: impl FnMut(&str, usize)) {
+    let a = leggi(rva(0x3c1c428));
+    if classe(a) != 0x2c95478 {
+        return;
+    }
+    let (n, caselle) = (leggi(a + 0x90) >> 32, leggi(a + 0x98));
+    if n == 0 || n > 0x10000 {
+        return;
+    }
+    for mut voce in blocco(caselle, n) {
+        for _ in 0..64 {
+            if voce == 0 {
+                break;
+            }
+            let c = blocco(voce, 16);
+            if c.len() < 16 || c[0] != rva(0x2c95730) {
+                break;
+            }
+            // nome corto: scritto dentro la voce
+            let nome = testo(if c[6] > 7 { c[3] } else { voce + 0x18 });
+            fai(&nome, c[15]);
+            voce = c[10];
+        }
+    }
+}
+/// Dati di ogni pezzo del modello (CSFD4FlverModelData).
+pub fn dati_dei_pezzi(m: usize) -> Vec<usize> {
+    let pezzi: Vec<usize> = match m {
+        0 => vec![],
+        _ if classe(m) == 0x2c70540 => blocco(m + 0x28, 31).into_iter().filter(|p| *p != 0).collect(),
+        _ => vec![m],
+    };
+    pezzi.into_iter().map(|p| leggi(p + 0x10)).filter(|e| classe(*e) == 0x2c932b8).map(|e| leggi(e + 0x70)).filter(|d| *d != 0).collect()
+}
+/// Tutte le texture di colore del modello, anche quelle non ancora caricate.
+pub fn texture(m: usize) -> Vec<Trama> {
+    let mut v = vec![];
+    for dati in dati_dei_pezzi(m) {
+        let (da, a) = (leggi(dati + 0x418), leggi(dati + 0x420));
+        if da == 0 || a <= da || a - da > 0x1000 {
+            continue;
+        }
+        for voce in blocco(da, (a - da) / 8) {
+            let Some((nome, semplice)) = senza_l(&testo(leggi(voce + 0x20))) else { continue };
+            if di_personaggio(&nome) {
+                v.push(Trama { nome, gx: leggi(voce + 0x50), semplice });
+            }
+        }
+    }
+    v
+}
+/// Nome con cui si salva il colore di una zona: quello della texture se e' tutta una zona, un numero distingue le omonime.
+/// Per i dettagli si aggiunge ~1 o ~2.
+fn chiave_zona(nome: &str, t: &zone::Trama, i: usize) -> String {
+    if t.zone.len() == 1 {
+        return nome.into();
+    }
+    let z = &t.zone[i];
+    let prima = t.zone[..i].iter().filter(|x| x.nome == z.nome).count();
+    if prima == 0 { format!("{nome}#{}", z.nome) } else { format!("{nome}#{}{}", z.nome, prima + 1) }
+}
+fn gruppo_di(etichetta: &str, nome: &str) -> char {
+    if nome.to_lowercase().starts_with("wp_") {
+        return 'W';
+    }
+    match etichetta {
+        "Volto" | "Corpo" | "Pelle" | "Occhi" => 'P',
+        "Capelli" | "Barba" | "Ciglia" => 'H',
+        "Mantello" | "Cappello" | "Cappuccio" | "Veste" | "Gonna" | "Vestiti" | "Stoffa" | "Pelliccia" | "Decorazioni" => 'V',
+        "Cuoio" | "Guanti" | "Stivali" | "Scarpe" => 'C',
+        "Dettagli" | "Maschera" | "Ossa" | "Piume" => 'A',
+        _ => 'M',
+    }
+}
+const GRUPPI: [(char, &str); 8] = [('V', "Vestiti"), ('M', "Armatura"), ('C', "Cuoio"), ('P', "Pelle"), ('H', "Capelli"), ('A', "Accessori"), ('W', "Armi"), ('B', "Abilità")];
+/// Voci della finestra: prima i gruppi, poi ogni zona del modello.
+pub fn elenca_modello(m: usize) -> Vec<Parte> {
+    let tutte = texture(m);
+    if !tutte.iter().any(|t| tinta::risorsa(t.gx).is_some()) {
+        return vec![]; // sta ancora caricando
+    }
+    let mut nomi: Vec<&str> = vec![];
+    for t in &tutte {
+        // quelle note si elencano anche se arrivano tardi
+        if !nomi.contains(&t.nome.as_str()) && (zone::di(&t.nome).is_some() || tinta::risorsa(t.gx).is_some()) {
+            nomi.push(&t.nome);
+        }
+    }
+    if giustiziere(nomi.iter().copied()) {
+        nomi.extend(BESTIA);
+    }
+    let capelli: Vec<&str> = capelli::trova(m).into_iter().map(|x| x.chiave).collect();
+    voci(&nomi, &capelli)
+}
+fn voci(nomi: &[&str], capelli: &[&str]) -> Vec<Parte> {
+    // nome, gruppo, di che e' fatta, chiavi: la stessa cosa su due texture e' una voce sola
+    type Voce = (String, char, &'static str, Vec<String>, Vec<(&'static str, Vec<String>)>);
+    let mut v: Vec<Voce> = vec![];
+    let mut metti = |e: &str, g: char, f: &'static str, k: String, d: &[Rgb]| {
+        let i = v.iter().position(|x| g != 'W' && x.0 == e && x.1 == g && x.2 == f).unwrap_or_else(|| {
+            v.push((e.into(), g, f, vec![], vec![]));
+            v.len() - 1
+        });
+        for (j, c) in d.iter().enumerate() {
+            let (nome, k) = (zone::nome_colore(*c), format!("{k}~{}", j + 1));
+            match v[i].4.iter_mut().find(|x| x.0 == nome) {
+                Some(x) => x.1.push(k),
+                None => v[i].4.push((nome, vec![k])),
+            }
+        }
+        v[i].3.push(k);
+    };
+    for n in nomi {
+        match zone::di(n) {
+            Some(t) => {
+                for (i, z) in t.zone.iter().enumerate() {
+                    metti(z.nome, z.gruppo, z.fatta, chiave_zona(n, t, i), &z.dettagli);
+                }
+            }
+            None => {
+                let e = etichetta(n);
+                metti(&e, gruppo_di(&e, n), "", n.to_string(), &[]);
+            }
+        }
+    }
+    for (k, e) in capelli::CHIAVI {
+        if capelli.contains(&k) {
+            metti(e, 'H', "", k.into(), &[]);
+        }
+    }
+    if crate::effetti::rediviva(nomi.iter().copied()) {
+        for (k, e) in crate::effetti::CHIAVI {
+            metti(e, 'B', "", k.into(), &[]);
+        }
+    }
+    // nomi ripetuti: prima si dice di che e' fatto, poi un numero
+    let doppi = |v: &[Voce]| -> Vec<bool> { v.iter().map(|p| v.iter().filter(|q| q.0 == p.0).count() > 1).collect() };
+    for (i, d) in doppi(&v).into_iter().enumerate() {
+        if d && !v[i].2.is_empty() {
+            v[i].0 = format!("{} {}", v[i].0, v[i].2);
+        }
+    }
+    let (nomi, d) = (v.iter().map(|p| p.0.clone()).collect::<Vec<_>>(), doppi(&v));
+    for i in (0..v.len()).filter(|i| d[*i]) {
+        v[i].0 = format!("{} {}", nomi[i], nomi[..=i].iter().filter(|x| **x == nomi[i]).count());
+    }
+    let foglie: Vec<Parte> = v.into_iter().map(|p| Parte { etichetta: p.0, gruppo: p.1, membri: p.3, apre: None, padre: None, dettagli: p.4 }).collect();
+    con_gruppi("Tutta la skin", &GRUPPI, foglie)
+}
+/// Mette davanti la voce che vale per tutto e quella di ogni gruppo.
+pub fn con_gruppi(tutto: &str, gruppi: &[(char, &str)], foglie: Vec<Parte>) -> Vec<Parte> {
+    let mut r = vec![Parte { etichetta: tutto.into(), membri: foglie.iter().flat_map(|p| p.membri.clone()).collect(), gruppo: 'T', ..Parte::nuova(tutto, "") }];
+    for (g, e) in gruppi {
+        let sue: Vec<&Parte> = foglie.iter().filter(|p| p.gruppo == *g).collect();
+        if !sue.is_empty() {
+            r.push(Parte { etichetta: e.to_string(), membri: sue.iter().flat_map(|p| p.membri.clone()).collect(), gruppo: *g, apre: Some(*g), ..Parte::nuova(e, "") });
+        }
+        for p in sue {
+            let padre = r.len();
+            r.push(p.clone());
+            for (c, k) in &p.dettagli {
+                r.push(Parte { etichetta: format!("Dettagli {c}"), membri: k.clone(), gruppo: 'd', padre: Some(padre), ..Parte::nuova("", "") });
+            }
+        }
+    }
+    r
+}
+pub fn firma_nomi<'a>(v: impl Iterator<Item = &'a str>) -> String {
+    let mut n: Vec<&str> = v.filter(|n| !n.to_lowercase().starts_with("wp_") && !n.to_lowercase().starts_with("aat")).collect();
+    n.sort();
+    n.dedup();
+    n.join("|")
+}
+/// Riconosce la skin da tutti i nomi delle sue texture, anche non caricate: cosi' non cambia mentre il gioco carica.
+/// I colori salvati quando contavano solo le caricate si ritrovano per somiglianza, una volta.
+pub fn chiave(m: usize) -> String {
+    let k = firma_nomi(texture(m).iter().map(|x| x.nome.as_str()));
+    static VISTE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    if !k.is_empty() && !SCELTE.lock().unwrap().is_empty() && VISTE.lock().unwrap().insert(k.clone()) {
+        let mut s = SCELTE.lock().unwrap();
+        let vecchie: BTreeSet<String> = s.keys().map(|x| x.0.clone()).chain(preset::skin()).collect();
+        if let Some(v) = (!vecchie.contains(&k)).then(|| somigliante(&k, &vecchie)).flatten() {
+            let copie: Vec<_> = s.iter().filter(|x| x.0 .0 == v).map(|x| ((k.clone(), x.0 .1.clone()), *x.1)).collect();
+            s.extend(copie);
+            drop(s);
+            preset::copia(&v, &k);
+            DA_SALVARE.store(true, SeqCst);
+            scrivi(&format!("[colori] ritrovati quelli salvati per {k}"));
+        }
+    }
+    k
+}
+fn somigliante(k: &str, vecchie: &BTreeSet<String>) -> Option<String> {
+    let nomi: BTreeSet<&str> = k.split('|').collect();
+    let mut v: Vec<(usize, &String)> = vecchie.iter().filter(|x| x.split('|').all(|n| nomi.contains(n))).map(|x| (x.split('|').count(), x)).filter(|x| x.0 * 2 >= nomi.len()).collect();
+    v.sort();
+    v.pop().map(|x| x.1.clone())
+}
+
+/// (skin, texture) -> colore scelto; se manca, la texture resta originale.
+static SCELTE: Mutex<BTreeMap<(String, String), Rgb>> = Mutex::new(BTreeMap::new());
+/// Colore di ogni zona di una texture; vuoto = originale.
+pub type Tinte = Vec<Option<Rgb>>;
+/// risorsa -> colori gia' applicati o in arrivo.
+static APPLICATE: Mutex<Option<HashMap<usize, Tinte>>> = Mutex::new(None);
+/// risorsa -> da quando si vede.
+static VISTE: Mutex<Option<HashMap<usize, Instant>>> = Mutex::new(None);
+/// Una texture appena comparsa puo' non essere ancora arrivata sulla scheda video: copiarla subito darebbe un originale rovinato.
+const ATTESA: Duration = Duration::from_millis(150);
+
+/// Lavori per la scheda video: per ogni texture conta solo l'ultimo.
+static CODA: (Mutex<BTreeMap<usize, Lavoro>>, Condvar) = (Mutex::new(BTreeMap::new()), Condvar::new());
+pub enum Lavoro {
+    Originale,
+    /// Nome della texture e colore di ogni zona.
+    Skin(String, Tinte),
+    /// Solo le tinte blu, tranne che nelle zone indicate; poi i colori dei due compagni e il proprio, e dove stanno.
+    Interfaccia(Option<Rgb>, tinta::Zone, [Option<Rgb>; 3], tinta::Zone),
+}
+pub fn in_coda(gx: usize, l: Lavoro) {
+    CODA.0.lock().unwrap().insert(gx, l);
+    CODA.1.notify_one();
+}
+
+/// Colori di una texture, tre per zona: il pezzo e i suoi due dettagli. Il colore di tutta la texture vale solo per i pezzi.
+pub fn tinte(nome: &str, colore: impl Fn(&str) -> Option<Rgb>) -> Tinte {
+    let tutta = colore(nome);
+    let v: Tinte = match zone::di(nome) {
+        Some(t) => (0..t.zone.len()).map(|i| chiave_zona(nome, t, i)).flat_map(|k| [colore(&k).or(tutta), colore(&format!("{k}~1")), colore(&format!("{k}~2"))]).collect(),
+        None => vec![tutta],
+    };
+    if v.iter().all(|x| x.is_none()) { vec![] } else { v }
+}
+/// Se tutte le zone di una texture hanno lo stesso colore basta una riga sola: la capiscono anche le versioni vecchie della mod.
+pub fn compatta(c: BTreeMap<String, Rgb>) -> BTreeMap<String, Rgb> {
+    let mut r = c.clone();
+    for nome in c.keys().filter(|k| !k.contains('~')).filter_map(|k| k.split_once('#')).map(|x| x.0).collect::<BTreeSet<_>>() {
+        let t: Tinte = tinte(nome, |k| c.get(k).copied()).into_iter().step_by(3).collect();
+        if let Some(Some(x)) = t.first().filter(|a| t.iter().all(|b| b == *a)) {
+            r.retain(|k, _| k.contains('~') || k.split_once('#').is_none_or(|k| k.0 != nome));
+            r.insert(nome.into(), *x);
+        }
+    }
+    r
+}
+fn di_membro(s: &Scelte, skin: &str, nome: &str) -> Option<Rgb> {
+    let cerca = |n: &str| s.get(&(skin.to_string(), n.to_string())).copied();
+    cerca(nome).or_else(|| cerca(nome.split_once('#').filter(|_| !nome.contains('~'))?.0))
+}
+/// Colore di una voce; un gruppo ne ha uno solo se tutti i suoi pezzi sono uguali.
+pub fn scelta(skin: &str, p: &Parte) -> Option<Rgb> {
+    let s = SCELTE.lock().unwrap();
+    let primo = di_membro(&s, skin, p.membri.first()?);
+    primo.filter(|_| p.membri.iter().all(|m| di_membro(&s, skin, m) == primo))
+}
+/// Un nome solo, cosi' com'e'.
+pub fn scegli(skin: &str, nome: &str, c: Option<Rgb>) {
+    let (mut s, k) = (SCELTE.lock().unwrap(), (skin.to_string(), nome.to_string()));
+    match c {
+        Some(c) => s.insert(k, c),
+        None => s.remove(&k),
+    };
+    DA_SALVARE.store(true, SeqCst);
+}
+/// Tutti i pezzi della voce; None = originale.
+pub fn scegli_parte(skin: &str, p: &Parte, c: Option<Rgb>) {
+    for nome in &p.membri {
+        if let Some((texture, _)) = nome.split_once('#').filter(|_| !nome.contains('~')) {
+            // la texture aveva un colore unico: passa alle singole zone, poi se ne cambia una
+            let unico = SCELTE.lock().unwrap().remove(&(skin.to_string(), texture.to_string()));
+            if let (Some(u), Some(t)) = (unico, zone::di(texture)) {
+                for i in 0..t.zone.len() {
+                    SCELTE.lock().unwrap().entry((skin.to_string(), chiave_zona(texture, t, i))).or_insert(u);
+                }
+            }
+        }
+        scegli(skin, nome, c);
+        // un gruppo che torna originale porta con se' anche i dettagli
+        if c.is_none() && p.membri.len() > 1 {
+            (1..3).for_each(|j| scegli(skin, &format!("{nome}~{j}"), None));
+        }
+    }
+}
+/// Mette esattamente questi colori al posto di quelli che c'erano.
+pub fn sostituisci(skin: &str, c: &BTreeMap<String, Rgb>) {
+    let mut s = SCELTE.lock().unwrap();
+    s.retain(|k, _| k.0 != skin);
+    s.extend(c.iter().map(|(n, c)| ((skin.to_string(), n.clone()), *c)));
+    DA_SALVARE.store(true, SeqCst);
+}
+/// Colori in uso, dal piu' usato.
+pub fn usati(skin: &str) -> Vec<Rgb> {
+    let mut v: Vec<(usize, Rgb)> = vec![];
+    for (n, c) in di(skin) {
+        if n.starts_with('=') {
+            continue;
+        }
+        match v.iter_mut().find(|x| x.1 == c) {
+            Some(x) => x.0 += 1,
+            None => v.push((1, c)),
+        }
+    }
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.into_iter().map(|x| x.1).collect()
+}
+/// Preset pronti per ogni skin: nome, vestiti, cuoio, armatura e armi, accessori e dettagli. Pelle e capelli restano i loro.
+pub const PRONTI: [(&str, Rgb, Rgb, Rgb, Rgb); 32] = [
+    ("Bordeaux e oro", [0x6e, 0x14, 0x23], [0x3b, 0x23, 0x18], [0xc9, 0xa2, 0x4b], [0xc9, 0xa2, 0x4b]),
+    ("Notte e argento", [0x23, 0x2c, 0x52], [0x2a, 0x2b, 0x33], [0xb4, 0xba, 0xc4], [0xb4, 0xba, 0xc4]),
+    ("Foresta", [0x35, 0x54, 0x3a], [0x4f, 0x38, 0x23], [0x8d, 0x84, 0x68], [0xa5, 0x8f, 0x5a]),
+    ("Cremisi e nero", [0x96, 0x20, 0x1f], [0x21, 0x1b, 0x1b], [0x3b, 0x3b, 0x40], [0xa8, 0x8a, 0x4a]),
+    ("Ghiaccio", [0xbc, 0xd3, 0xe0], [0x6c, 0x7f, 0x8e], [0xcf, 0xd8, 0xdf], [0x8f, 0xb4, 0xc9]),
+    ("Sabbia", [0xcd, 0xb6, 0x8c], [0x7d, 0x5a, 0x39], [0xa0, 0x8a, 0x63], [0xd9, 0xc7, 0x9c]),
+    ("Viola reale", [0x4f, 0x2d, 0x6e], [0x2f, 0x24, 0x37], [0xc2, 0xa3, 0x5c], [0xc2, 0xa3, 0x5c]),
+    ("Ombra", [0x26, 0x26, 0x2a], [0x1b, 0x1b, 0x1e], [0x4c, 0x4d, 0x54], [0x5f, 0x60, 0x68]),
+    ("Avorio e oro", [0xe8, 0xe0, 0xcd], [0x9a, 0x7b, 0x53], [0xcf, 0xae, 0x5a], [0xcf, 0xae, 0x5a]),
+    ("Fuoco", [0xa8, 0x40, 0x1f], [0x40, 0x21, 0x1a], [0x5d, 0x4a, 0x44], [0xd0, 0x8a, 0x3c]),
+    ("Oceano", [0x20, 0x56, 0x6a], [0x26, 0x38, 0x3f], [0x8f, 0xa5, 0xaa], [0xb9, 0xa8, 0x78]),
+    ("Smeraldo", [0x17, 0x64, 0x4c], [0x2c, 0x33, 0x2b], [0xb8, 0x9d, 0x57], [0xb8, 0x9d, 0x57]),
+    ("Rosa e perla", [0xd7, 0x9b, 0xb0], [0x80, 0x59, 0x6a], [0xd9, 0xcf, 0xd3], [0xe6, 0xc5, 0xcf]),
+    ("Ruggine", [0x7a, 0x4a, 0x33], [0x46, 0x30, 0x26], [0x8c, 0x5f, 0x45], [0xb0, 0x85, 0x60]),
+    ("Spettro", [0x9f, 0xb2, 0xac], [0x56, 0x64, 0x5f], [0xc3, 0xd0, 0xca], [0xc8, 0xde, 0xd4]),
+    ("Muschio", [0x6a, 0x72, 0x38], [0x3a, 0x3a, 0x22], [0x8a, 0x87, 0x63], [0xb3, 0xad, 0x74]),
+    ("Bianco e scarlatto", [0xeb, 0xe8, 0xe2], [0x7a, 0x1a, 0x20], [0xc4, 0xc6, 0xca], [0x9c, 0x1f, 0x27]),
+    ("Nero e turchese", [0x1c, 0x22, 0x24], [0x17, 0x2a, 0x2c], [0x5c, 0x6c, 0x6e], [0x2f, 0x8f, 0x88]),
+    ("Zaffiro e rame", [0x27, 0x45, 0x8f], [0x47, 0x29, 0x1c], [0xb0, 0x71, 0x4c], [0xb0, 0x71, 0x4c]),
+    ("Senape", [0xbf, 0x96, 0x3a], [0x4a, 0x36, 0x24], [0x77, 0x70, 0x5f], [0xe0, 0xc4, 0x7c]),
+    ("Lavanda", [0xab, 0x9d, 0xcb], [0x5b, 0x4f, 0x75], [0xcf, 0xcb, 0xdc], [0x7f, 0x6f, 0xae]),
+    ("Salvia e cioccolato", [0x9d, 0xb8, 0xa2], [0x46, 0x30, 0x1f], [0x94, 0x86, 0x6f], [0xd8, 0xcd, 0xb0]),
+    ("Terracotta", [0xc0, 0x70, 0x5a], [0x4a, 0x30, 0x29], [0x9a, 0x8a, 0x7c], [0xe0, 0xb7, 0x9b]),
+    ("Ottone e grafite", [0x43, 0x45, 0x4c], [0x26, 0x27, 0x2c], [0xc4, 0xa2, 0x4a], [0xc4, 0xa2, 0x4a]),
+    ("Ciliegio notturno", [0x2f, 0x27, 0x45], [0x22, 0x1c, 0x2e], [0xa9, 0xa2, 0xb8], [0xd9, 0x8f, 0xab]),
+    ("Bosco d'autunno", [0x8f, 0x53, 0x26], [0x40, 0x33, 0x1f], [0x7f, 0x6d, 0x48], [0xc4, 0x8a, 0x3e]),
+    ("Vino e bronzo", [0x4c, 0x1a, 0x2c], [0x2c, 0x1d, 0x1c], [0x94, 0x70, 0x3f], [0x94, 0x70, 0x3f]),
+    ("Blu cobalto", [0x1d, 0x3a, 0x86], [0x22, 0x28, 0x3c], [0xa9, 0xb2, 0xc2], [0xd6, 0xdb, 0xe4]),
+    ("Perla nera", [0x45, 0x3a, 0x44], [0x26, 0x21, 0x2a], [0x9b, 0x93, 0xa2], [0xcf, 0xc3, 0xcf]),
+    ("Lava spenta", [0x2b, 0x24, 0x24], [0x1d, 0x17, 0x17], [0x6a, 0x40, 0x38], [0xb5, 0x52, 0x2a]),
+    ("Laguna", [0x5f, 0xa3, 0x9a], [0x33, 0x47, 0x4a], [0xb3, 0xc2, 0xbd], [0xe3, 0xdc, 0xc2]),
+    ("Inchiostro e carta", [0xdf, 0xd6, 0xc0], [0x3a, 0x32, 0x2b], [0x4a, 0x46, 0x40], [0x7a, 0x64, 0x48]),
+];
+/// Colori rapidi della pelle: sedici reali e sedici di fantasia.
+pub const PELLI: [(&str, Rgb); 32] = [
+    ("Porcellana", [0xf6, 0xe1, 0xd6]),
+    ("Avorio", [0xf1, 0xd3, 0xbf]),
+    ("Rosata", [0xed, 0xbf, 0xae]),
+    ("Chiara", [0xe8, 0xb9, 0x9a]),
+    ("Pesca", [0xe2, 0xa9, 0x88]),
+    ("Sabbia", [0xd8, 0xa5, 0x7c]),
+    ("Dorata", [0xcf, 0x9a, 0x66]),
+    ("Oliva", [0xbb, 0x8f, 0x62]),
+    ("Abbronzata", [0xb5, 0x7a, 0x4e]),
+    ("Miele", [0xa8, 0x6e, 0x42]),
+    ("Ambra", [0x95, 0x60, 0x3a]),
+    ("Castana", [0x80, 0x50, 0x2f]),
+    ("Bronzo", [0x6e, 0x43, 0x28]),
+    ("Cacao", [0x58, 0x34, 0x21]),
+    ("Ebano", [0x42, 0x26, 0x19]),
+    ("Notte", [0x2e, 0x1b, 0x14]),
+    ("Vampiro", [0xd9, 0xd6, 0xdc]),
+    ("Cadavere", [0xa9, 0xb5, 0x9c]),
+    ("Spettro", [0xbf, 0xe6, 0xee]),
+    ("Ghiaccio", [0x8f, 0xc4, 0xe8]),
+    ("Mare", [0x3f, 0x8f, 0xb0]),
+    ("Abisso", [0x27, 0x40, 0x6e]),
+    ("Elfo oscuro", [0x5a, 0x4a, 0x78]),
+    ("Lavanda", [0xb7, 0x9b, 0xe0]),
+    ("Orco", [0x6f, 0x8f, 0x45]),
+    ("Drago", [0x2f, 0x6b, 0x4a]),
+    ("Goblin", [0xa8, 0xc0, 0x4a]),
+    ("Demone", [0xa8, 0x26, 0x1f]),
+    ("Brace", [0xd9, 0x60, 0x2a]),
+    ("Oro", [0xe0, 0xb0, 0x40]),
+    ("Argento", [0xb8, 0xbe, 0xc8]),
+    ("Ossidiana", [0x1a, 0x1a, 0x22]),
+];
+/// Colori rapidi dei capelli: sedici reali e sedici di fantasia.
+pub const CHIOME: [(&str, Rgb); 32] = [
+    ("Platino", [0xef, 0xe6, 0xd2]),
+    ("Biondo chiaro", [0xe3, 0xc9, 0x8f]),
+    ("Biondo", [0xcf, 0xa4, 0x5a]),
+    ("Biondo scuro", [0xa3, 0x7a, 0x42]),
+    ("Miele", [0xb8, 0x7a, 0x34]),
+    ("Ramato", [0xb5, 0x56, 0x2a]),
+    ("Rosso", [0x8f, 0x2f, 0x1a]),
+    ("Mogano", [0x5e, 0x24, 0x18]),
+    ("Castano chiaro", [0x83, 0x58, 0x3a]),
+    ("Castano", [0x5a, 0x3a, 0x26]),
+    ("Castano scuro", [0x3a, 0x25, 0x19]),
+    ("Corvino", [0x15, 0x13, 0x0f]),
+    ("Nero blu", [0x14, 0x1a, 0x2b]),
+    ("Grigio", [0x8a, 0x8a, 0x8c]),
+    ("Argento", [0xc0, 0xc4, 0xca]),
+    ("Bianco", [0xf5, 0xf5, 0xf5]),
+    ("Rosa", [0xff, 0x8f, 0xc0]),
+    ("Fucsia", [0xe0, 0x21, 0x8a]),
+    ("Cremisi", [0xc0, 0x10, 0x2a]),
+    ("Fuoco", [0xff, 0x5a, 0x1a]),
+    ("Arancio", [0xff, 0x9a, 0x2a]),
+    ("Giallo", [0xff, 0xe0, 0x3a]),
+    ("Lime", [0xa8, 0xf0, 0x3a]),
+    ("Smeraldo", [0x12, 0xa8, 0x60]),
+    ("Menta", [0x8f, 0xf0, 0xc8]),
+    ("Turchese", [0x1c, 0xc8, 0xc8]),
+    ("Azzurro", [0x6a, 0xc4, 0xff]),
+    ("Blu elettrico", [0x20, 0x50, 0xff]),
+    ("Notte", [0x1f, 0x2a, 0x7a]),
+    ("Viola", [0x7a, 0x2f, 0xd0]),
+    ("Lilla", [0xc8, 0xa0, 0xff]),
+    ("Lavanda grigia", [0x9a, 0x90, 0xb8]),
+];
+/// Colora in un colpo tutta la pelle o tutti i capelli; gli occhi e i dettagli restano i loro.
+pub fn usa_rapido(skin: &str, v: &[Parte], gruppo: char, c: Rgb) {
+    for x in v.iter().filter(|x| x.gruppo == gruppo && x.apre.is_none() && x.etichetta != "Occhi" && x.etichetta != "Dettagli del volto") {
+        scegli_parte(skin, x, Some(c));
+    }
+}
+pub fn usa_pronto(skin: &str, v: &[Parte], i: usize) {
+    let p = PRONTI[i];
+    let tinta = |g: char| match g {
+        'V' => Some(p.1),
+        'C' => Some(p.2),
+        'M' | 'W' => Some(p.3),
+        'A' => Some(p.4),
+        _ => None,
+    };
+    // bestia, fiamme e spiriti restano come scelti a mano
+    for x in v.iter().filter(|x| x.gruppo != 'T' && x.gruppo != 'B' && x.apre.is_none()) {
+        if x.gruppo != 'd' {
+            scegli_parte(skin, x, tinta(x.gruppo));
+            continue;
+        }
+        // I dettagli restano piu' chiari o piu' scuri come nell'originale, ma nella tinta del loro pezzo: niente macchie.
+        let c = x.padre.and_then(|i| tinta(v[i].gruppo));
+        for m in &x.membri {
+            let c = c.map(|c| sfuma(c, rapporto(m)));
+            scegli_parte(skin, &Parte { membri: vec![m.clone()], ..Parte::nuova(&x.etichetta, m) }, c);
+        }
+    }
+}
+/// Quanto un dettaglio (tex#Zona~1) e' piu' chiaro del suo pezzo.
+fn rapporto(chiave: &str) -> f32 {
+    let luce = |c: Rgb| (c[0] as f32 * 0.299 + c[1] as f32 * 0.587 + c[2] as f32 * 0.114).max(12.0);
+    (|| {
+        let (k, n) = chiave.rsplit_once('~')?;
+        let nome = k.split('#').next()?;
+        let t = zone::di(nome)?;
+        let z = &t.zone[(0..t.zone.len()).find(|i| chiave_zona(nome, t, *i) == k)?];
+        Some(luce(*z.dettagli.get(n.parse::<usize>().ok()?.checked_sub(1)?)?) / luce(z.medio?))
+    })()
+    .unwrap_or(1.0)
+}
+fn sfuma(c: Rgb, r: f32) -> Rgb {
+    let r = r.powf(0.7).clamp(0.45, 1.6).min(255.0 / c.iter().copied().max().unwrap_or(1).max(1) as f32);
+    c.map(|x| (x as f32 * r).round() as u8)
+}
+static DA_SALVARE: AtomicBool = AtomicBool::new(false);
+type Scelte = BTreeMap<(String, String), Rgb>;
+/// Una riga per parte: skin, texture e colore separati da tabulazioni.
+fn in_testo(s: &Scelte) -> String {
+    s.iter().map(|((a, b), c)| format!("{a}\t{b}\t{}\n", hex(*c))).collect()
+}
+fn da_testo(t: &str) -> Scelte {
+    t.lines()
+        .filter_map(|r| {
+            let mut x = r.split('\t');
+            Some(((x.next()?.into(), x.next()?.into()), da_hex(x.next()?)?))
+        })
+        .filter(|x: &((String, String), Rgb)| !comune(&x.0 .1))
+        .collect()
+}
+/// Tiene allineati i colori e skin_colori.txt: salva quelli cambiati nel menu, rilegge il file se cambia da fuori.
+pub fn ricorda(p: PathBuf) {
+    let data = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    std::thread::spawn(move || {
+        let mut vista = None;
+        let (mut giro, mut volte) = (0, 0u32);
+        loop {
+            let ora = crate::GIRO.load(SeqCst);
+            let finto = std::fs::read_to_string(p.with_file_name("skin_prova_amico.txt")).ok();
+            crate::amici::passo(ora != giro, finto.as_deref());
+            crate::ui::passo();
+            volte += 1;
+            if volte % 20 == 0 {
+                pulisci();
+            }
+            giro = ora;
+            if DA_SALVARE.swap(false, SeqCst) {
+                let t = in_testo(&SCELTE.lock().unwrap());
+                if let Err(x) = std::fs::write(&p, t) {
+                    scrivi(&format!("[colori] non salvati: {x}"));
+                }
+                vista = data(&p);
+            } else if data(&p) != vista {
+                vista = data(&p);
+                if let Ok(t) = std::fs::read_to_string(&p) {
+                    let s = da_testo(&t);
+                    scrivi(&format!("[colori] letti {}", s.len()));
+                    *SCELTE.lock().unwrap() = s;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+}
+/// Porta il modello mostrato ai colori scelti; se il gioco ha ricaricato qualcosa, lo rifa'.
+/// `capelli`: anche la tinta dei capelli, piu' lenta da cercare.
+pub fn applica_modello(m: usize, capelli: bool) {
+    let c = di(&chiave(m));
+    let v: Vec<_> = texture(m).into_iter().map(|t| (tinte(&t.nome, |k| c.get(k).copied()), t.nome, t.gx)).collect();
+    porta(v);
+    if capelli {
+        capelli::porta(m, |k| c.get(k).copied(), &mut Default::default());
+    }
+}
+/// Mette in coda solo le texture i cui colori sono cambiati.
+pub fn porta(v: Vec<(Tinte, String, usize)>) -> usize {
+    let mut n = 0;
+    let (mut fatte, mut viste) = (APPLICATE.lock().unwrap(), VISTE.lock().unwrap());
+    let (fatte, viste) = (fatte.get_or_insert_with(HashMap::new), viste.get_or_insert_with(HashMap::new));
+    for (c, nome, gx) in v {
+        let Some(r) = tinta::risorsa(gx) else { continue };
+        let da = *viste.entry(r).or_insert_with(Instant::now);
+        if fatte.get(&r).map_or(&[][..], |x| x) == c || da.elapsed() < ATTESA {
+            continue;
+        }
+        if c.is_empty() {
+            fatte.remove(&r);
+            in_coda(gx, Lavoro::Originale);
+        } else {
+            fatte.insert(r, c.clone());
+            in_coda(gx, Lavoro::Skin(nome, c));
+        }
+        n += 1;
+    }
+    n
+}
+/// Non riuscita: al prossimo giro si riprova.
+fn riprova(gx: usize) {
+    if let (Some(r), Some(f), Some(v)) = (tinta::risorsa(gx), APPLICATE.lock().unwrap().as_mut(), VISTE.lock().unwrap().as_mut()) {
+        f.remove(&r);
+        v.insert(r, Instant::now());
+    }
+}
+/// Dimentica le texture che il gioco ha gia' buttato: ne liberiamo anche la nostra copia.
+fn pulisci() {
+    let mut fatte = APPLICATE.lock().unwrap();
+    let via = tinta::libera();
+    crate::ui::dimentica(&via);
+    for r in &via {
+        if let Some(f) = fatte.as_mut() {
+            f.remove(r);
+        }
+        if let Some(v) = VISTE.lock().unwrap().as_mut() {
+            v.remove(r);
+        }
+    }
+    if !via.is_empty() {
+        scrivi(&format!("[tinta] liberate {} texture non piu' usate", via.len()));
+    }
+}
+/// Colori scelti per una skin.
+pub fn di(skin: &str) -> BTreeMap<String, Rgb> {
+    SCELTE.lock().unwrap().iter().filter(|x| x.0 .0 == skin).map(|((_, n), c)| (n.clone(), *c)).collect()
+}
+pub fn avvia() {
+    std::thread::spawn(|| loop {
+        let (gx, l) = {
+            let mut q = CODA.0.lock().unwrap();
+            loop {
+                if let Some(x) = q.pop_first() {
+                    break x;
+                }
+                q = CODA.1.wait(q).unwrap();
+            }
+        };
+        if let Err(x) = tinta::ricolora(gx, &l) {
+            static DETTI: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+            let nome = if let Lavoro::Skin(n, _) = &l { n.as_str() } else { "" };
+            if DETTI.lock().unwrap().insert(format!("{nome} {x}")) {
+                scrivi(&format!("[tinta] {gx:#x} {nome}: {x}"));
+            }
+            if !nome.is_empty() && !x.contains("non gestit") {
+                riprova(gx);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    #[test]
+    fn bestia_segue_la_skin() {
+        let skin = "BD_M_5170[Body]_a";
+        assert!(giustiziere([skin].into_iter()) && !giustiziere(["BD_M_5150_a", "WP_A_5070_a", "x", "BD_M_1670_a"].into_iter()));
+        let mut c = BTreeMap::new();
+        assert!(BESTIA.iter().all(|n| tinte_bestia(n, &c).is_empty() && zone::di(n).is_some()));
+        // una palette intera: ogni zona prende il colore del suo gruppo, la bocca resta com'e'
+        let parti = voci(&[skin, "BD_M_5170[Other]_a", "WP_A_5070_a"], &["@capelli"]);
+        usa_pronto("prova bestia", &parti, 0);
+        c.extend(di("prova bestia"));
+        c.insert("@capelli".into(), [9, 9, 9]);
+        let p = PRONTI[0];
+        let t = tinte_bestia("c0010_a", &c);
+        assert_eq!([t[0], t[3], t[6], t[12]], [Some(p.1), Some(p.2), Some(p.3), None]);
+        assert_eq!((tinte_bestia("c0010_shoulder_horn_a", &c)[0], tinte_bestia("c0010_fur_a", &c)[0]), (Some(p.3), Some([9, 9, 9])));
+        // fiamme: tinta dei vestiti ma ben accesa; senza colori restano del gioco
+        let f = colore_effetto(crate::effetti::FIAMME, &c).unwrap();
+        assert!(f[0] > 200 && f[1] < 90 && f[2] < 110, "{f:?}");
+        assert_eq!(colore_effetto(crate::effetti::FIAMME, &BTreeMap::new()), None);
+        c.insert("c0010_a#Bocca".into(), [4; 3]);
+        assert_eq!(tinte_bestia("C0010_a", &c)[12], Some([4; 3]));
+        let v = voci(&[&[skin][..], &BESTIA].concat(), &[]);
+        assert_eq!(v.iter().filter(|p| p.gruppo == 'B').map(|p| p.etichetta.as_str()).collect::<Vec<_>>(), ["Abilità", "Pelliccia della bestia", "Zampe e coda", "Maschera della bestia", "Cresta", "Bocca", "Criniera", "Corna", "Base delle corna"]);
+        assert!(crate::misure::NOMI.contains(&"Abilità"));
+    }
+    #[test]
+    fn colori_salvati() {
+        let s: Scelte = [(("BD_M_1[Arm]_a|BD_M_1[Leg]_a".to_string(), "BD_M_1[Arm]_a".to_string()), [1, 171, 255])].into();
+        assert_eq!(da_testo(&in_testo(&s)), s);
+        assert!(da_testo("a\tAAT100_Fabric_01_a\t#112233\n").is_empty());
+        assert!(da_testo("riga rovinata\n\na\tb\tnero\n").is_empty());
+    }
+    #[test]
+    fn modello_semplificato() {
+        assert_eq!(senza_l("WP_A_0127_a_l"), Some(("WP_A_0127_a".into(), true)));
+        assert_eq!(senza_l("BD_M_5120_a"), Some(("BD_M_5120_a".into(), false)));
+        assert_eq!((senza_l("WP_A_0127_n_l"), senza_l("BD_M_5120_l"), senza_l("")), (None, None, None));
+    }
+    #[test]
+    fn nomi() {
+        for (t, e) in [
+            ("BD_M_5120_a", "Armatura"), ("BD_M_5120_Face_a", "Volto"), ("BD_M_5120_legend[cape]_a", "Mantello"), ("BD_M_5120_legend[hat]_a", "Cappello"),
+            ("WP_A_5022_Quiver_a", "Faretra"), ("WP_A_5022_Arrow_a", "Frecce"), ("WP_A_5020_a", "Arma"), ("BD_M_5220[_Upper]_a", "Busto"), ("BD_F_1[Xyz]_a", "Xyz"), ("BD_M_5220_darkness_a", "Armatura"),
+        ] {
+            assert_eq!(etichetta(t), e, "{t}");
+        }
+    }
+    #[test]
+    fn zone_e_gruppi() {
+        let v = voci(&["BD_M_5000_a", "BD_M_5000_mant_v2_a", "WP_A_1_a", "BD_M_9[Hair]_a", "BD_M_9_hair_a"], &["@capelli"]);
+        let nomi: Vec<&str> = v.iter().map(|p| p.etichetta.as_str()).collect();
+        for n in ["Tutta la skin", "Vestiti", "Capelli", "Guanti", "Copricapo", "Corazza", "Mantello", "Arma", "Capelli (tinta)"] {
+            assert!(nomi.contains(&n), "{n} manca in {nomi:?}");
+        }
+        // nello stesso sottomenu non ci sono due voci uguali
+        assert_eq!(v.iter().map(|p| (&p.etichetta, p.gruppo, p.apre, p.padre)).collect::<BTreeSet<_>>().len(), v.len(), "{nomi:?}");
+        let prendi = |n: &str| v.iter().find(|p| p.etichetta == n).unwrap();
+        let k = "prova zone";
+        // un colore vecchio vale per tutta la texture; cambiando una zona le altre lo tengono
+        scegli(k, "BD_M_5000_a", Some([1, 2, 3]));
+        assert_eq!(scelta(k, prendi("Guanti")), Some([1, 2, 3]));
+        scegli_parte(k, prendi("Guanti"), None);
+        assert_eq!((scelta(k, prendi("Guanti")), scelta(k, prendi("Corazza")), scelta(k, prendi("Tutta la skin"))), (None, Some([1, 2, 3]), None));
+        let t = tinte("BD_M_5000_a", |n| di(k).get(n).copied());
+        assert!(t.len() > 24 && t.iter().step_by(3).filter(|x| x.is_none()).count() == 1);
+        // i dettagli restano com'erano quando si colora il pezzo, e si scelgono da soli
+        assert!(t.iter().enumerate().all(|(i, x)| i % 3 == 0 || x.is_none()));
+        let d = v.iter().find(|p| p.padre.is_some()).expect("nessun dettaglio");
+        scegli_parte(k, d, Some([5; 3]));
+        assert_eq!((scelta(k, d), scelta(k, &v[d.padre.unwrap()]) == Some([5; 3])), (Some([5; 3]), false));
+        scegli_parte(k, d, None);
+        // un gruppo cambia tutti i suoi pezzi e solo quelli
+        scegli_parte(k, prendi("Vestiti"), Some([9; 3]));
+        assert_eq!((scelta(k, prendi("Vestiti")), scelta(k, prendi("Mantello")), scelta(k, prendi("Corazza"))), (Some([9; 3]), Some([9; 3]), Some([1, 2, 3])));
+        assert_eq!(usati(k).into_iter().collect::<BTreeSet<_>>(), [[9; 3], [1, 2, 3]].into());
+        // agli amici: una riga sola se la texture e' tutta di un colore
+        scegli_parte(k, prendi("Tutta la skin"), Some([7; 3]));
+        let c = compatta(di(k));
+        assert!(c.contains_key("BD_M_5000_a") && c.keys().all(|n| !n.contains('#')), "{c:?}");
+        for i in 0..PRONTI.len() {
+            usa_pronto(k, &v, i);
+            assert_eq!((scelta(k, prendi("Mantello")), scelta(k, prendi("Capelli (tinta)")), scelta(k, prendi("Corazza"))), (Some(PRONTI[i].1), None, Some(PRONTI[i].3)));
+        }
+        scegli_parte(k, prendi("Tutta la skin"), None);
+        assert!(di(k).is_empty() && tinte("BD_M_5000_a", |n| di(k).get(n).copied()).is_empty());
+    }
+    #[test]
+    fn colori_ritrovati() {
+        let v: BTreeSet<String> = ["A_a", "A_a|B_a", "A_a|B_a|C_a", "A_a|Z_a"].map(String::from).into();
+        assert_eq!(somigliante("A_a|B_a|C_a|D_a", &v), Some("A_a|B_a|C_a".into()));
+        assert_eq!(somigliante("A_a|X_a|Y_a", &v), None);
+    }
+}

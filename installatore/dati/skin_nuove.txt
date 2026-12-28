@@ -1,0 +1,9 @@
+# SKIN IN PIU' NELLO SPECCHIO - una per riga:  personaggio  posto  modello
+#
+# personaggio: 0 Selvaggio   1 Guardiano   2 Occhio di ferro   3 Duchessa   4 Predone
+#              5 Rediviva    6 Reclusa     7 Giustiziere       8 Erudito    9 Becchina
+# posto:       0, 1 oppure 2 (tre skin in piu' per personaggio)
+# modello:     il numero del file in "skin/mod/parts": bd_m_9100.partsbnd.dcx -> 9100
+#
+# Esempio (togli il # davanti per attivarlo):
+# 2 0 9100

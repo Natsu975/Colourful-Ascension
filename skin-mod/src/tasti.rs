@@ -1,0 +1,308 @@
+//! Tastiera per il pannello delle reliquie (`pannello_reliquie.dll`), che da solo legge soltanto il controller.
+//! Il pannello raccoglie i tasti in 4 posti, uno per controller: qui si usa l'ultimo, se e' vuoto.
+//! Mentre il pannello e' aperto il gioco non riceve la tastiera, altrimenti F e Invio agirebbero anche sul menu sotto.
+use crate::{gioco::*, scrivi, topo, vesti};
+use std::{
+    ffi::c_void,
+    sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::SeqCst},
+    time::Duration,
+};
+use windows::{
+    core::{s, w, GUID},
+    Win32::{
+        System::{
+            LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW},
+            SystemInformation::GetTickCount64,
+            Threading::GetCurrentProcessId,
+        },
+        UI::{
+            Input::KeyboardAndMouse::GetAsyncKeyState,
+            WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+        },
+    },
+};
+
+const R3: u32 = 0x1000;
+const F6: i32 = 0x75;
+/// Tasto della tastiera e tasto del controller nella maschera del pannello.
+const TASTI: [(i32, u32); 14] = [
+    (0x26, 1),     // su
+    (0x28, 2),     // giu'
+    (0x25, 4),     // sinistra
+    (0x27, 8),     // destra
+    (0x46, 0x100), // F = A
+    (0x0d, 0x100), // Invio = A
+    (0x51, 0x200), // Q = B
+    (0x08, 0x200), // Backspace = B
+    (0x76, 0x400), // F7 = X
+    (0x77, 0x800), // F8 = Y
+    (0x70, 0x10),  // F1 = LB, come per le schede del gioco
+    (0x71, 0x20),  // F2 = RB
+    (0x21, 0x40),  // PagSu = LT
+    (0x22, 0x80),  // PagGiu' = RT
+];
+/// Il pannello si apre dopo 400 ms di R3 da solo: un tocco di F6 vale una pressione un po' piu' lunga.
+const DURATA: u64 = 600;
+
+const POSTO: usize = 0x15dd840 + 3 * 0x18; // controller, +8 tasti, +0x10 ora dell'ultima lettura
+const APERTO: [usize; 2] = [0x15dcee0, 0x15dcedf];
+const FIRME: [(usize, u64); 3] = [(0x18908, 0x0f015c4fa11d8d48), (0x1895d, 0x48015c4eec058d48), (0x10a60, 0x15b60f00000001b8)];
+
+/// La voce nel menu delle reliquie chiede di aprire il pannello.
+pub static CHIEDI: AtomicBool = AtomicBool::new(false);
+
+#[derive(Default)]
+struct Stato {
+    f6: bool,
+    fino: u64,
+}
+impl Stato {
+    fn maschera(&mut self, aperto: bool, ora: u64, giu: impl Fn(i32) -> bool) -> u32 {
+        let f6 = giu(F6) || CHIEDI.swap(false, SeqCst);
+        if aperto {
+            self.fino = 0;
+        } else if f6 && !self.f6 {
+            self.fino = ora + DURATA;
+        }
+        self.f6 = f6;
+        if aperto {
+            TASTI.iter().filter(|t| giu(t.0)).fold(0, |m, t| m | t.1)
+        } else if ora < self.fino {
+            R3
+        } else {
+            0
+        }
+    }
+}
+
+static BLOCCO: AtomicBool = AtomicBool::new(false);
+/// Fino a quest'ora si sta scrivendo un codice colore: la tastiera non deve arrivare al gioco. Va rinnovata a ogni
+/// fotogramma, cosi' non puo' restare bloccata.
+static SCRITTURA: AtomicU64 = AtomicU64::new(0);
+pub fn sto_scrivendo() {
+    SCRITTURA.store(unsafe { GetTickCount64() } + 300, SeqCst);
+}
+fn si_scrive() -> bool {
+    unsafe { GetTickCount64() < SCRITTURA.load(SeqCst) }
+}
+static STATO_ORIG: AtomicUsize = AtomicUsize::new(0);
+static EVENTI_ORIG: AtomicUsize = AtomicUsize::new(0);
+type LeggiStato = unsafe extern "system" fn(usize, u32, *mut u8) -> i32;
+type LeggiEventi = unsafe extern "system" fn(usize, u32, *mut c_void, *mut u32, u32) -> i32;
+unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
+    let r = std::mem::transmute::<usize, LeggiStato>(STATO_ORIG.load(SeqCst))(d, n, p);
+    if n == 256 {
+        if r >= 0 && !p.is_null() && (BLOCCO.load(SeqCst) || si_scrive()) {
+            std::ptr::write_bytes(p, 0, 256);
+        }
+    }
+    // mouse (DIMOUSESTATE e DIMOUSESTATE2): x, y, rotella, pulsanti
+    if (n == 16 || n == 20) && r >= 0 && !p.is_null() && BLOCCO.load(SeqCst) {
+        topo::ROTELLA.fetch_add((p.add(8) as *const i32).read_unaligned(), SeqCst);
+        std::ptr::write_bytes(p, 0, n as usize);
+    } else if (n == 16 || n == 20) && r >= 0 && !p.is_null() && topo::in_ascolto() {
+        // finestra dei colori: la rotella scorre la lista
+        let z = p.add(8) as *mut i32;
+        topo::ROTELLA.fetch_add(z.read_unaligned(), SeqCst);
+        z.write_unaligned(0);
+    }
+    r
+}
+unsafe extern "system" fn eventi(d: usize, n: u32, p: *mut c_void, quanti: *mut u32, come: u32) -> i32 {
+    let r = std::mem::transmute::<usize, LeggiEventi>(EVENTI_ORIG.load(SeqCst))(d, n, p, quanti, come);
+    if r >= 0 && !quanti.is_null() && (BLOCCO.load(SeqCst) || si_scrive()) {
+        *quanti = 0;
+    }
+    r
+}
+
+/// Apre una tastiera DirectInput solo per trovare la tabella delle funzioni, la stessa usata dal gioco.
+unsafe fn tabella_tastiera() -> Option<usize> {
+    let io = GetModuleHandleW(None).ok()?;
+    let m = LoadLibraryW(w!("dinput8.dll")).ok()?;
+    let crea = GetProcAddress(m, s!("DirectInput8Create"))?;
+    let crea: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut usize, usize) -> i32 = std::mem::transmute(crea);
+    let di8w = GUID::from_u128(0xBF798031_483A_4DA2_AA99_5D64ED369700);
+    let tastiera = GUID::from_u128(0x6F1D2B61_D5A0_11CF_BFC7_444553540000);
+    let (mut di, mut d) = (0usize, 0usize);
+    if crea(io.0, 0x800, &di8w, &mut di, 0) < 0 || di == 0 {
+        return None;
+    }
+    let fun = |o: usize, n: usize| leggi(leggi(o) + n * 8);
+    let r = std::mem::transmute::<usize, unsafe extern "system" fn(usize, *const GUID, *mut usize, usize) -> i32>(fun(di, 3))(di, &tastiera, &mut d, 0);
+    let rilascia = |o: usize| std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> u32>(fun(o, 2))(o);
+    let t = (r >= 0 && d != 0).then(|| leggi(d));
+    if d != 0 {
+        rilascia(d);
+    }
+    rilascia(di);
+    t.filter(|t| *t != 0)
+}
+unsafe fn devia_tastiera() -> Result<(), String> {
+    let t = tabella_tastiera().ok_or("tastiera DirectInput non trovata")?;
+    STATO_ORIG.store(leggi(t + 9 * 8), SeqCst);
+    EVENTI_ORIG.store(leggi(t + 10 * 8), SeqCst);
+    if STATO_ORIG.load(SeqCst) == 0 || EVENTI_ORIG.load(SeqCst) == 0 {
+        return Err("funzioni della tastiera assenti".into());
+    }
+    scrivi_memoria(t + 9 * 8, &(stato as *const () as usize).to_le_bytes())?;
+    scrivi_memoria(t + 10 * 8, &(eventi as *const () as usize).to_le_bytes())
+}
+
+fn in_primo_piano() -> bool {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        pid == GetCurrentProcessId()
+    }
+}
+
+/// Il pannello e' proprio quello conosciuto (versione 3)?
+fn riconosciuto(p: usize) -> bool {
+    FIRME.iter().all(|(r, v)| leggi(p + r) as u64 == *v)
+}
+
+pub fn avvia() {
+    std::thread::spawn(|| unsafe {
+        let mut p = 0;
+        for _ in 0..180 {
+            if let Ok(m) = GetModuleHandleW(w!("pannello_reliquie.dll")) {
+                p = m.0 as usize;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        // il gioco e il pannello devono aver finito di preparare i comandi. Serve anche senza pannello, per scrivere i codici colore
+        std::thread::sleep(Duration::from_secs(12));
+        if let Err(x) = devia_tastiera() {
+            return scrivi(&format!("[reliquie] tastiera non attiva: {x}"));
+        }
+        if p == 0 {
+            return scrivi("[reliquie] pannello non presente");
+        }
+        if !riconosciuto(p) {
+            return scrivi("[reliquie] pannello di un'altra versione: tastiera non attiva");
+        }
+        scrivi("[reliquie] tastiera pronta: F6 apre il pannello");
+        let mut mouse = match topo::installa(p) {
+            Ok(()) => Some(topo::Topo::default()),
+            Err(x) => {
+                scrivi(&format!("[reliquie] mouse non attivo: {x}"));
+                None
+            }
+        };
+        if let Err(x) = vesti::installa(p) {
+            scrivi(&format!("[reliquie] tasti da PC non attivi: {x}"));
+        }
+        // tasti premuti adesso su un controller vero
+        let controller = || {
+            let ora = GetTickCount64();
+            (0..4).any(|i| {
+                let q = p + POSTO - i * 0x18;
+                leggi(q) != 0 && leggi(q + 8) & 0xffff_ffff != 0 && ora.saturating_sub(leggi(q + 0x10) as u64) < 300
+            })
+        };
+        let aperto = || APERTO.iter().any(|a| (*((p + a) as *const AtomicU8)).load(SeqCst) != 0);
+        let tasti = &*((p + POSTO + 8) as *const AtomicU32);
+        let quando = &*((p + POSTO + 0x10) as *const AtomicU64);
+        let (mut s, mut prima, mut era) = (Stato::default(), 0, false);
+        loop {
+            std::thread::sleep(Duration::from_millis(8));
+            let (a, davanti) = (aperto(), in_primo_piano());
+            let giu = |t: i32| davanti && GetAsyncKeyState(t) < 0;
+            // chiudendo, il gioco riceve di nuovo la tastiera solo quando i tasti sono stati lasciati
+            let premuti = giu(1) || giu(2) || TASTI.iter().any(|t| giu(t.0));
+            BLOCCO.store(a || (BLOCCO.load(SeqCst) && premuti), SeqCst);
+            if a != era {
+                scrivi(if a { "[reliquie] pannello aperto" } else { "[reliquie] pannello chiuso" });
+                era = a;
+            }
+            let ora = GetTickCount64();
+            let mut m = s.maschera(a, ora, giu);
+            if let Some(t) = mouse.as_mut() {
+                m |= t.giro(p, a, ora, davanti);
+            }
+            if m != 0 || (a && davanti && topo::mosso()) {
+                vesti::TASTIERA.store(true, SeqCst);
+            } else if controller() {
+                vesti::TASTIERA.store(false, SeqCst);
+            }
+            if leggi(p + POSTO) != 0 {
+                continue; // posto occupato da un quarto controller
+            }
+            if m != 0 || prima != 0 {
+                tasti.store(m, SeqCst);
+                quando.store(GetTickCount64(), SeqCst);
+            }
+            if m == R3 && prima != R3 {
+                scrivi("[reliquie] F6 premuto");
+            }
+            prima = m;
+        }
+    });
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    #[test]
+    fn f6_apre_e_i_tasti_passano_solo_a_pannello_aperto() {
+        let mut s = Stato::default();
+        let (f6, f) = (|t| t == F6, |t| t == 0x46);
+        assert_eq!(s.maschera(false, 1000, f), 0);
+        assert_eq!(s.maschera(false, 1000, f6), R3);
+        assert_eq!(s.maschera(false, 1010, |_| false), R3); // tocco breve
+        assert_eq!(s.maschera(false, 1599, |_| false), R3);
+        assert_eq!(s.maschera(false, 1600, |_| false), 0);
+        assert_eq!(s.maschera(true, 1700, f), 0x100);
+        assert_eq!(s.maschera(true, 1700, f6), 0);
+        assert_eq!(s.maschera(false, 1800, f6), 0); // F6 ancora premuto dopo la chiusura: non riapre
+        assert_eq!(s.maschera(true, 1900, |t| t == 0x26 || t == 0x51), 0x201);
+    }
+    #[test]
+    fn blocca_la_tastiera_vera() {
+        unsafe {
+            devia_tastiera().unwrap();
+            let t = tabella_tastiera().unwrap();
+            assert_eq!(leggi(t + 72), stato as *const () as usize);
+            assert_ne!(STATO_ORIG.load(SeqCst), stato as *const () as usize);
+            unsafe extern "system" fn finto(_: usize, n: u32, p: *mut u8) -> i32 {
+                std::ptr::write_bytes(p, 0x80, n as usize);
+                0
+            }
+            STATO_ORIG.store(finto as *const () as usize, SeqCst);
+            let mut b = [0u8; 256];
+            stato(1, 256, b.as_mut_ptr());
+            assert_eq!(b[33], 0x80);
+            BLOCCO.store(true, SeqCst);
+            stato(1, 256, b.as_mut_ptr());
+            assert!(b.iter().all(|x| *x == 0));
+            stato(2, 0x50, b.as_mut_ptr()); // controller: passa
+            assert_eq!(b[19], 0x80);
+            stato(2, 20, b.as_mut_ptr()); // mouse: fermo, resta la rotella
+            assert!(b[..20].iter().all(|x| *x == 0));
+            assert_ne!(topo::ROTELLA.swap(0, SeqCst), 0);
+            BLOCCO.store(false, SeqCst);
+            stato(2, 20, b.as_mut_ptr());
+            assert_eq!(b[19], 0x80);
+            // scrivendo un codice si ferma solo la tastiera, e torna da sola
+            sto_scrivendo();
+            stato(1, 256, b.as_mut_ptr());
+            assert!(b.iter().all(|x| *x == 0));
+            stato(2, 20, b.as_mut_ptr());
+            assert_eq!(b[19], 0x80);
+            std::thread::sleep(Duration::from_millis(350));
+            stato(1, 256, b.as_mut_ptr());
+            assert_eq!(b[33], 0x80);
+        }
+    }
+    /// Serve il percorso della dll dell'amico in PANNELLO.
+    #[test]
+    fn firme_del_pannello() {
+        let Ok(p) = std::env::var("PANNELLO") else { return };
+        let b = std::fs::read(p).unwrap();
+        for (r, v) in FIRME {
+            assert_eq!(u64::from_le_bytes(b[r - 4096 + 1024..][..8].try_into().unwrap()), v, "{r:#x}");
+        }
+    }
+}

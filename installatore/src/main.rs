@@ -1,0 +1,243 @@
+//! Installatore da doppio clic: trova Daybreak, copia la mod e la aggiunge al profilo .me3 gia' usato per giocare.
+use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
+
+const CASA: &str = "Italiano e reliquie";
+/// (dove, dati, si sostituisce se c'e' gia')
+const FILE: [(&str, &[u8], bool); 7] = [
+    ("pannello_reliquie.dll", include_bytes!("../dati/pannello_reliquie.dll"), true),
+    ("skin/dll/skin_personalizzate.dll", include_bytes!("../dati/skin_personalizzate.dll"), true),
+    ("skin/dll/skin_nuove.txt", include_bytes!("../dati/skin_nuove.txt"), false),
+    ("skin/mod/menu/01_071_SkinEditor.gfx", include_bytes!("../dati/01_071_SkinEditor.gfx"), true),
+    ("skin/mod/parts/METTI QUI LE SKIN.txt", include_bytes!("../dati/METTI QUI LE SKIN.txt"), false),
+    ("testi/msg/itait/item_dlc01.msgbnd.dcx", include_bytes!("../dati/item_dlc01.msgbnd.dcx"), true),
+    ("testi/msg/itait/menu_dlc01.msgbnd.dcx", include_bytes!("../dati/menu_dlc01.msgbnd.dcx"), true),
+];
+const TITOLO: &str = "# Skin, reliquie e testi in italiano (aggiunti dall'installatore)";
+const AGGIUNTA: &str = "[[packages]]
+id = 'testi'
+path = 'Italiano e reliquie/testi'
+load_after = [{ id = 'daybreak', optional = false }]
+
+[[natives]]
+path = 'Italiano e reliquie/pannello_reliquie.dll'
+optional = true
+
+[[natives]]
+path = 'Italiano e reliquie/skin/dll/skin_personalizzate.dll'
+load_early = true
+initializer = { function = \"skin_init\" }
+
+[[packages]]
+id = 'skin-personalizzate'
+path = 'Italiano e reliquie/skin/mod'
+load_after = [{ id = 'daybreak', optional = false }]
+";
+
+/// Profilo con la mod aggiunta. Toglie le versioni vecchie della mod; il resto, salvataggio compreso, non cambia.
+fn aggiorna(testo: &str) -> Option<String> {
+    let mut blocchi: Vec<Vec<&str>> = vec![vec![]];
+    for r in testo.trim_start_matches('\u{feff}').lines() {
+        if r.trim_start().starts_with('[') {
+            blocchi.push(vec![]);
+        }
+        blocchi.last_mut().unwrap().push(r.trim_end());
+    }
+    let valore = |b: &[&str], k: &str| b.iter().find_map(|r| r.split_once('=').filter(|x| x.0.trim() == k).map(|x| x.1.trim().trim_matches(['\'', '"']).replace('\\', "/")));
+    let (mut fuori, mut base) = (vec![], false);
+    for mut b in blocchi {
+        let p = valore(&b, "path").unwrap_or_default().to_lowercase();
+        if ["skin_personalizzate.dll", "pannello_reliquie.dll", "skin-personalizzate", "italiano e reliquie"].iter().any(|x| p.contains(x)) {
+            // restano solo i commenti che non parlano della mod
+            b.retain(|r| r.starts_with('#') && !["# Colori delle skin", "# Modifica reliquie", "# Testi in italiano", TITOLO].contains(r));
+        } else {
+            b.retain(|r| !["# Colori delle skin", "# Modifica reliquie", "# Testi in italiano", TITOLO].contains(r));
+            if b.first().is_some_and(|r| r.trim() == "[[packages]]") && p.trim_start_matches("./").trim_end_matches('/') == "mod" {
+                match valore(&b, "id") {
+                    None => b.insert(1, "id = 'daybreak'"),
+                    Some(x) if x == "daybreak" => {}
+                    Some(_) => return None,
+                }
+                base = true;
+            }
+        }
+        while b.last().is_some_and(|r| r.is_empty()) {
+            b.pop();
+        }
+        if !b.is_empty() {
+            fuori.push(b.join("\n"));
+        }
+    }
+    base.then(|| format!("{}\n\n{TITOLO}\n{AGGIUNTA}", fuori.join("\n\n")).replace('\n', "\r\n"))
+}
+fn e_daybreak(d: &Path) -> bool {
+    d.join("dll/ServerRedirector/cl_server_redirector.dll").is_file() && d.join("mod/regulation.bin").is_file()
+}
+/// Profili che avviano Daybreak dalla sua cartella.
+fn profili(d: &Path) -> Vec<PathBuf> {
+    let mut r: Vec<_> = fs::read_dir(d).into_iter().flatten().flatten().map(|x| x.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("me3")))
+        .filter(|p| fs::read_to_string(p).is_ok_and(|t| t.to_lowercase().contains("cl_server_redirector.dll"))).collect();
+    r.sort();
+    r
+}
+/// Percorsi .me3 scritti dentro un collegamento di Windows (testo a uno o due byte).
+fn dal_collegamento(d: &[u8]) -> Vec<PathBuf> {
+    let due = |da: usize| -> String { String::from_utf16_lossy(&d[da.min(d.len())..].chunks_exact(2).map(|x| u16::from_le_bytes([x[0], x[1]])).collect::<Vec<_>>()) };
+    let mut r = vec![];
+    for t in [due(0), due(1), d.iter().map(|x| *x as char).collect()] {
+        let b = t.to_lowercase();
+        // stessa lunghezza solo se il minuscolo non cambia i byte
+        if b.len() != t.len() {
+            continue;
+        }
+        for (i, _) in b.match_indices(".me3") {
+            if let Some(due_punti) = t[..i].rfind(":\\").filter(|x| *x > 0 && t.is_char_boundary(x - 1)) {
+                r.push(PathBuf::from(&t[due_punti - 1..i + 4]));
+            }
+        }
+    }
+    r
+}
+fn dai_collegamenti() -> BTreeSet<PathBuf> {
+    let v = |k: &str| std::env::var(k).map(PathBuf::from).unwrap_or_default();
+    let (casa, roaming) = (v("USERPROFILE"), v("APPDATA"));
+    let mut da: Vec<PathBuf> = vec![casa.join("Desktop"), casa.join("OneDrive/Desktop"), v("PUBLIC").join("Desktop"), roaming.join("Microsoft/Windows/Start Menu"), roaming.join("Microsoft/Internet Explorer/Quick Launch"), roaming.join("Microsoft/Windows/Recent")];
+    let mut r = BTreeSet::new();
+    while let Some(d) = da.pop() {
+        for x in fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = x.path();
+            if x.file_type().is_ok_and(|t| t.is_dir()) {
+                da.push(p);
+            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                r.extend(dal_collegamento(&fs::read(&p).unwrap_or_default()).iter().filter_map(|m| m.parent()).filter(|c| e_daybreak(c)).map(Path::to_path_buf));
+            }
+        }
+    }
+    r
+}
+fn nei_dischi() -> BTreeSet<PathBuf> {
+    let mut da: Vec<(PathBuf, u32)> = ('C'..='Z').map(|c| (PathBuf::from(format!("{c}:\\")), 0)).collect();
+    let mut r = BTreeSet::new();
+    while let Some((d, n)) = da.pop() {
+        if e_daybreak(&d) {
+            r.insert(d);
+            continue;
+        }
+        for x in fs::read_dir(&d).into_iter().flatten().flatten().filter(|x| n < 10 && x.file_type().is_ok_and(|t| t.is_dir())) {
+            let nome = x.file_name().to_string_lossy().to_lowercase();
+            if !nome.starts_with('$') && !["windows", "programdata", "system volume information", "node_modules", ".git", "winsxs"].contains(&nome.as_str()) {
+                da.push((x.path(), n + 1));
+            }
+        }
+    }
+    r
+}
+/// Scrive accanto e poi scambia: un errore a meta' non lascia file rotti.
+fn scrivi(p: &Path, d: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(p.parent().unwrap())?;
+    let t = p.with_extension("nuovo");
+    fs::write(&t, d)?;
+    fs::rename(&t, p).inspect_err(|_| drop(fs::remove_file(&t)))
+}
+fn installa(d: &Path) -> Result<Vec<String>, String> {
+    let da_fare: Vec<_> = profili(d).into_iter().filter_map(|p| Some((aggiorna(&fs::read_to_string(&p).ok()?)?, p))).collect();
+    if da_fare.is_empty() {
+        return Err("non trovo il profilo .me3 di Daybreak in questa cartella".into());
+    }
+    let male = |p: &Path, e: io::Error| format!("non riesco a scrivere {}: {e}", p.display());
+    // prima le librerie: se il gioco e' aperto ci si ferma qui, senza toccare i profili
+    for (dove, dati, sopra) in FILE {
+        let p = d.join(CASA).join(dove);
+        if sopra || !p.exists() {
+            scrivi(&p, dati).map_err(|e| male(&p, e))?;
+        }
+    }
+    let mut r = vec![];
+    for (t, p) in da_fare {
+        let copia = p.with_extension("me3.originale");
+        if !copia.exists() {
+            fs::copy(&p, &copia).map_err(|e| male(&copia, e))?;
+        }
+        scrivi(&p, t.as_bytes()).map_err(|e| male(&p, e))?;
+        r.push(p.file_name().unwrap().to_string_lossy().into_owned());
+    }
+    Ok(r)
+}
+fn chiedi(t: &str) -> String {
+    print!("{t}");
+    let _ = io::stdout().flush();
+    let mut s = String::new();
+    let _ = io::stdin().read_line(&mut s);
+    s.trim().trim_matches('"').to_string()
+}
+fn scegli() -> Option<PathBuf> {
+    println!("Cerco Daybreak...");
+    let mut v = dai_collegamenti();
+    if v.is_empty() {
+        println!("Non e' nei collegamenti: guardo nei dischi, puo' volerci un minuto...");
+        v = nei_dischi();
+    }
+    let v: Vec<_> = v.into_iter().collect();
+    match v.len() {
+        1 => return v.into_iter().next(),
+        0 => println!("Non ho trovato la cartella di Daybreak."),
+        _ => {
+            println!("\nHo trovato piu' di una cartella di Daybreak:");
+            v.iter().enumerate().for_each(|(i, p)| println!("  {}. {}", i + 1, p.display()));
+            let n = chiedi("Scrivi il numero di quella che usi e premi Invio: ");
+            return n.parse::<usize>().ok().and_then(|n| v.get(n.wrapping_sub(1)).cloned());
+        }
+    }
+    let p = PathBuf::from(chiedi("Trascina qui la cartella di Daybreak e premi Invio: "));
+    e_daybreak(&p).then_some(p)
+}
+fn main() {
+    println!("SKIN E RELIQUIE PER NIGHTREIGN DAYBREAK\n");
+    let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--cerca") {
+        println!("collegamenti: {:?}", dai_collegamenti());
+        println!("dischi: {:?}", nei_dischi());
+        return;
+    }
+    match arg.map(PathBuf::from).filter(|p| e_daybreak(p)).or_else(scegli) {
+        None => println!("\nCartella non valida: non ho cambiato niente."),
+        Some(d) => {
+            println!("Cartella: {}", d.display());
+            loop {
+                match installa(&d) {
+                    Ok(p) => {
+                        println!("\nFATTO. Avvia il gioco come hai sempre fatto.\nProfili aggiornati: {}", p.join(", "));
+                        println!("\nNel gioco: specchio > Cambia aspetto > 2 per i colori, F6 per le reliquie.");
+                        break;
+                    }
+                    Err(e) => {
+                        println!("\nNon ci sono riuscito: {e}");
+                        if !chiedi("Se il gioco e' aperto chiudilo. Invio per riprovare, N per uscire: ").is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    chiedi("\nPremi Invio per chiudere.");
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    #[test]
+    fn profilo() {
+        let o = "savefile = \"X.te2\"\n\n[[natives]] \npath = 'dll/ServerRedirector/cl_server_redirector.dll'\n\n[[natives]]\npath = 'dll/skin_personalizzate.dll'\n\n[[packages]] \npath = 'mod'\n\n# Optional\n\n[[natives]]\npath = 'dll/UltrawideFix.dll'\noptional = true\n";
+        let n = aggiorna(o).unwrap();
+        assert!(n.starts_with("savefile = \"X.te2\"") && n.contains("id = 'daybreak'\r\npath = 'mod'") && n.contains("UltrawideFix") && n.contains("# Optional"));
+        assert!(!n.contains("'dll/skin_personalizzate.dll'") && n.matches("skin_personalizzate.dll").count() == 1);
+        assert_eq!(aggiorna(&n).unwrap(), n);
+        assert!(aggiorna("[[packages]]\npath = 'altro'").is_none());
+    }
+    #[test]
+    fn collegamento() {
+        let t = "xx\"C:\\Giochi\\Città\\Daybreak.me3\"";
+        let d: Vec<u8> = [7u8].into_iter().chain(t.encode_utf16().flat_map(|x| x.to_le_bytes())).collect();
+        assert!(dal_collegamento(&d).contains(&PathBuf::from("C:\\Giochi\\Città\\Daybreak.me3")));
+    }
+}

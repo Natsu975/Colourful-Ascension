@@ -1,0 +1,567 @@
+//! Ricolora dal vivo una texture del gioco, partendo sempre dalla copia originale.
+use crate::{gioco::*, parti::Lavoro, scrivi, zone};
+use std::{collections::HashMap, ffi::c_void, mem::ManuallyDrop, sync::Mutex};
+use windows::{
+    core::{s, Interface, Result, PCSTR},
+    Win32::{
+        Foundation::{CloseHandle, E_FAIL},
+        Graphics::{
+            Direct3D::{Fxc::D3DCompile, ID3DBlob},
+            Direct3D12::*,
+            Dxgi::Common::*,
+        },
+        System::Threading::{CreateEventW, WaitForSingleObject},
+    },
+};
+
+struct Gpu {
+    dev: ID3D12Device,
+    coda: ID3D12CommandQueue,
+    firma: ID3D12RootSignature,
+    pso: ID3D12PipelineState,
+}
+unsafe impl Send for Gpu {}
+/// Copia e risorsa del gioco: tenendola viva, il suo indirizzo non puo' passare a un'altra texture.
+struct Copia(ID3D12Resource, #[allow(dead_code)] ID3D12Resource);
+unsafe impl Send for Copia {}
+static GPU: Mutex<Option<Gpu>> = Mutex::new(None);
+/// Copie originali: indirizzo della risorsa del gioco -> copia.
+static ORIGINALI: Mutex<Option<HashMap<usize, Copia>>> = Mutex::new(None);
+
+const LETTURA: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(0xc0); // pixel + non pixel shader resource
+
+/// CSGxTexture -> risorsa D3D12, controllando ogni classe lungo la strada.
+pub fn risorsa(gx: usize) -> Option<usize> {
+    let t = leggi(gx + 0x10);
+    let w = leggi(t + 0x40);
+    (leggi(gx) == rva(0x2c94d20) && leggi(t) == rva(0x2febca8) && leggi(w) == rva(0x3163b70)).then(|| leggi(w + 0x20)).filter(|r| *r != 0)
+}
+
+/// Butta le copie delle texture che ormai teniamo vive solo noi e ne restituisce gli indirizzi.
+pub fn libera() -> Vec<usize> {
+    let Ok(mut m) = ORIGINALI.try_lock() else { return vec![] };
+    let Some(m) = m.as_mut() else { return vec![] };
+    let via: Vec<usize> = m.iter().filter(|(_, c)| riferimenti(&c.1) == 1).map(|(r, _)| *r).collect();
+    for r in &via {
+        m.remove(r);
+    }
+    via
+}
+/// Quanti tengono viva la risorsa: Release restituisce il conto rimasto.
+fn riferimenti(r: &ID3D12Resource) -> u32 {
+    let p = r.clone().into_raw();
+    unsafe {
+        let v = *(p as *const *const windows::core::IUnknown_Vtbl);
+        ((*v).Release)(p)
+    }
+}
+
+fn blob(b: &ID3DBlob) -> &[u8] {
+    unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()) }
+}
+unsafe fn crea_gpu(dev: ID3D12Device) -> Result<Gpu> {
+    let sorg = include_str!("colora.hlsl");
+    let (mut cs, mut err) = (None, None);
+    if let Err(x) = D3DCompile(sorg.as_ptr() as _, sorg.len(), PCSTR::null(), None, None, s!("main"), s!("cs_5_0"), 1 << 15, 0, &mut cs, Some(&mut err)) {
+        if let Some(e) = &err {
+            scrivi(&format!("[tinta] shader: {}", String::from_utf8_lossy(blob(e))));
+        }
+        return Err(x);
+    }
+    let cs = cs.ok_or(E_FAIL)?;
+    let srv = D3D12_DESCRIPTOR_RANGE { RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV, NumDescriptors: 1, ..Default::default() };
+    let par = [
+        D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+            Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: 48 } },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        },
+        D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+            Anonymous: D3D12_ROOT_PARAMETER_0 { DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 1, pDescriptorRanges: &srv } },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        },
+        D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
+            Anonymous: D3D12_ROOT_PARAMETER_0 { Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: 0, RegisterSpace: 0 } },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        },
+        D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_SRV,
+            Anonymous: D3D12_ROOT_PARAMETER_0 { Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: 1, RegisterSpace: 0 } },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        },
+    ];
+    let rd = D3D12_ROOT_SIGNATURE_DESC { NumParameters: 4, pParameters: par.as_ptr(), ..Default::default() };
+    let mut fb = None;
+    D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &mut fb, None)?;
+    let firma: ID3D12RootSignature = dev.CreateRootSignature(0, blob(&fb.ok_or(E_FAIL)?))?;
+    let mut pd = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        pRootSignature: ManuallyDrop::new(Some(firma.clone())),
+        CS: D3D12_SHADER_BYTECODE { pShaderBytecode: cs.GetBufferPointer(), BytecodeLength: cs.GetBufferSize() },
+        ..Default::default()
+    };
+    let pso = dev.CreateComputePipelineState(&pd);
+    ManuallyDrop::drop(&mut pd.pRootSignature);
+    let coda = dev.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })?;
+    Ok(Gpu { pso: pso?, dev, coda, firma })
+}
+unsafe fn passa(l: &ID3D12GraphicsCommandList, r: &ID3D12Resource, da: D3D12_RESOURCE_STATES, a: D3D12_RESOURCE_STATES) {
+    let mut b = [D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            Transition: ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                pResource: ManuallyDrop::new(Some(r.clone())),
+                Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                StateBefore: da,
+                StateAfter: a,
+            }),
+        },
+    }];
+    l.ResourceBarrier(&b);
+    ManuallyDrop::drop(&mut (*b[0].Anonymous.Transition).pResource);
+}
+impl Gpu {
+    /// Registra i comandi con `fai`, li esegue e aspetta la fine.
+    unsafe fn esegui(&self, fai: impl FnOnce(&ID3D12GraphicsCommandList) -> Result<()>) -> Result<()> {
+        let al: ID3D12CommandAllocator = self.dev.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+        let l: ID3D12GraphicsCommandList = self.dev.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &al, None)?;
+        fai(&l)?;
+        l.Close()?;
+        self.coda.ExecuteCommandLists(&[Some(l.cast::<ID3D12CommandList>()?)]);
+        let rec: ID3D12Fence = self.dev.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+        let ev = CreateEventW(None, false, false, None)?;
+        self.coda.Signal(&rec, 1)?;
+        rec.SetEventOnCompletion(1, ev)?;
+        WaitForSingleObject(ev, 5000);
+        let _ = CloseHandle(ev);
+        if rec.GetCompletedValue() == 1 {
+            Ok(())
+        } else {
+            // la scheda video potrebbe usarli ancora: meglio non liberarli
+            std::mem::forget((al, l));
+            scrivi(&format!("[tinta] la scheda video non ha finito: {:?}", self.dev.GetDeviceRemovedReason()));
+            Err(E_FAIL.into())
+        }
+    }
+}
+
+/// Fino a quattro rettangoli da non toccare: x, y iniziali e finali.
+pub type Zone = [[u32; 4]; 4];
+pub fn ricolora(gx: usize, l: &Lavoro) -> std::result::Result<(), String> {
+    let r = risorsa(gx).ok_or("non e' una texture caricata")?;
+    match unsafe { lavora(r, l) } {
+        Ok(x) if x.contains("non gestit") => Err(x),
+        Ok(_) => Ok(()),
+        Err(x) => Err(x.to_string()),
+    }
+}
+/// Tinte, colori dominanti e mappa delle zone, come li legge lo shader. Il numero dice allo shader come usarli.
+fn dati_zone(l: &Lavoro) -> (u32, Vec<u8>) {
+    // sempre intero: lo shader puo' leggere la mappa anche quando non la usa, e fuori dal buffer la scheda video si blocca
+    let mut v = vec![0u8; 1536 + zone::LATO * zone::LATO];
+    let Lavoro::Skin(nome, tinte) = l else { return (1, v) };
+    let t = zone::di(nome);
+    let quattro = |v: &mut [u8], o: usize, c: Option<[u8; 3]>| {
+        if let Some(c) = c {
+            for (i, x) in c.iter().map(|x| *x as f32 / 255.0).chain([1.0f32]).enumerate() {
+                v[o + i * 4..][..4].copy_from_slice(&x.to_le_bytes());
+            }
+        }
+    };
+    for i in 0..48 {
+        quattro(&mut v, i * 16, tinte.get(i).copied().flatten());
+        let base = t.and_then(|t| t.zone.get(i / 3)).and_then(|z| if i % 3 == 0 { z.medio } else { z.dettagli.get(i % 3 - 1).copied() });
+        quattro(&mut v, 768 + i * 16, base);
+    }
+    match t.filter(|_| tinte.len() > 3).and_then(|t| t.mappa()) {
+        Some(m) => {
+            v[1536..].copy_from_slice(&m);
+            (2, v)
+        }
+        None => (0, v),
+    }
+}
+unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
+    let p = r as *mut c_void;
+    let res = ID3D12Resource::from_raw_borrowed(&p).ok_or(E_FAIL)?.clone();
+    let d = res.GetDesc();
+    let (vista, bc1) = match d.Format {
+        DXGI_FORMAT_BC7_TYPELESS | DXGI_FORMAT_BC7_UNORM | DXGI_FORMAT_BC7_UNORM_SRGB => (DXGI_FORMAT_BC7_UNORM, false),
+        DXGI_FORMAT_BC1_TYPELESS | DXGI_FORMAT_BC1_UNORM | DXGI_FORMAT_BC1_UNORM_SRGB => (DXGI_FORMAT_BC1_UNORM, true),
+        x => return Ok(format!("formato {} non gestito, {}x{}", x.0, d.Width, d.Height)),
+    };
+    let info = format!("{}x{} mip {} formato {}", d.Width, d.Height, d.MipLevels, d.Format.0);
+    if d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.DepthOrArraySize != 1 {
+        return Ok(info + " non gestita");
+    }
+    let mut g = GPU.lock().unwrap();
+    if g.is_none() {
+        let mut dev: Option<ID3D12Device> = None;
+        res.GetDevice(&mut dev)?;
+        *g = Some(crea_gpu(dev.ok_or(E_FAIL)?)?);
+    }
+    let g = g.as_ref().unwrap();
+    let locale = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+    let mut mappa = ORIGINALI.lock().unwrap();
+    let mappa = mappa.get_or_insert_with(HashMap::new);
+    if !mappa.contains_key(&r) {
+        let mut dc = d;
+        dc.Alignment = 0;
+        dc.Flags = D3D12_RESOURCE_FLAG_NONE;
+        let mut c: Option<ID3D12Resource> = None;
+        g.dev.CreateCommittedResource(&locale, D3D12_HEAP_FLAG_NONE, &dc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut c)?;
+        let c = c.ok_or(E_FAIL)?;
+        g.esegui(|l| {
+            passa(l, &res, LETTURA, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            l.CopyResource(&c, &res);
+            passa(l, &res, D3D12_RESOURCE_STATE_COPY_SOURCE, LETTURA);
+            passa(l, &c, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
+            Ok(())
+        })?;
+        mappa.insert(r, Copia(c, res.clone()));
+    }
+    let orig = &mappa[&r].0;
+    let (mut compagni, mut dove_amici) = ([0u32; 3], Zone::default());
+    let (tinta, ferme) = match lavoro {
+        Lavoro::Interfaccia(c, z, a, d) => {
+            compagni = a.map(|c| c.map_or(0, |c| u32::from_be_bytes([1, c[0], c[1], c[2]])));
+            dove_amici = *d;
+            let v = c.unwrap_or_default().map(|x| x as f32 / 255.0);
+            ([v[0], v[1], v[2], c.is_some() as u32 as f32], *z)
+        }
+        _ => ([0.0; 4], Zone::default()),
+    };
+    if let Lavoro::Originale = lavoro {
+        g.esegui(|l| {
+            passa(l, orig, LETTURA, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            passa(l, &res, LETTURA, D3D12_RESOURCE_STATE_COPY_DEST);
+            l.CopyResource(&res, orig);
+            passa(l, &res, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
+            passa(l, orig, D3D12_RESOURCE_STATE_COPY_SOURCE, LETTURA);
+            Ok(())
+        })?;
+        return Ok(info + " originale");
+    }
+    let (modo, dati) = dati_zone(lavoro);
+    let n = d.MipLevels as usize;
+    let mut piante = vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); n];
+    let mut tot = 0u64;
+    g.dev.GetCopyableFootprints(&d, 0, n as u32, 0, Some(piante.as_mut_ptr()), None, None, Some(&mut tot));
+    let db = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: (tot + 255) & !255,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        ..Default::default()
+    };
+    let mut buf: Option<ID3D12Resource> = None;
+    g.dev.CreateCommittedResource(&locale, D3D12_HEAP_FLAG_NONE, &db, D3D12_RESOURCE_STATE_COMMON, None, &mut buf)?;
+    let buf = buf.ok_or(E_FAIL)?;
+    let carico = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() };
+    let dz = D3D12_RESOURCE_DESC { Width: dati.len() as u64, Flags: D3D12_RESOURCE_FLAG_NONE, ..db };
+    let mut zone: Option<ID3D12Resource> = None;
+    g.dev.CreateCommittedResource(&carico, D3D12_HEAP_FLAG_NONE, &dz, D3D12_RESOURCE_STATE_GENERIC_READ, None, &mut zone)?;
+    let zone = zone.ok_or(E_FAIL)?;
+    let mut dove = std::ptr::null_mut();
+    zone.Map(0, None, Some(&mut dove))?;
+    std::ptr::copy_nonoverlapping(dati.as_ptr(), dove as *mut u8, dati.len());
+    zone.Unmap(0, None);
+    let heap: ID3D12DescriptorHeap = g.dev.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        NumDescriptors: 1,
+        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+        NodeMask: 0,
+    })?;
+    let sv = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: vista,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: n as u32, ..Default::default() } },
+    };
+    g.dev.CreateShaderResourceView(orig, Some(&sv), heap.GetCPUDescriptorHandleForHeapStart());
+    g.esegui(|l| {
+        passa(l, &buf, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        l.SetDescriptorHeaps(&[Some(heap.clone())]);
+        l.SetComputeRootSignature(&g.firma);
+        l.SetPipelineState(&g.pso);
+        l.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
+        l.SetComputeRootUnorderedAccessView(2, buf.GetGPUVirtualAddress());
+        l.SetComputeRootShaderResourceView(3, zone.GetGPUVirtualAddress());
+        for (m, f) in piante.iter().enumerate() {
+            let (w, h) = ((d.Width as u32 >> m).max(1), (d.Height >> m).max(1));
+            let mut k = vec![m as u32, w, h, f.Offset as u32, f.Footprint.RowPitch, bc1 as u32, n as u32 - 1, modo, tinta[0].to_bits(), tinta[1].to_bits(), tinta[2].to_bits(), tinta[3].to_bits()];
+            k.extend(ferme.iter().chain(&dove_amici).flatten());
+            k.extend([compagni[0], compagni[1], compagni[2], 0]);
+            l.SetComputeRoot32BitConstants(0, 48, k.as_ptr() as _, 0);
+            l.Dispatch(w.div_ceil(4).div_ceil(8), h.div_ceil(4).div_ceil(8), 1);
+        }
+        passa(l, &buf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        passa(l, &res, LETTURA, D3D12_RESOURCE_STATE_COPY_DEST);
+        for (m, f) in piante.iter().enumerate() {
+            let mut da = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: ManuallyDrop::new(Some(buf.clone())),
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *f },
+            };
+            let mut a = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: ManuallyDrop::new(Some(res.clone())),
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: m as u32 },
+            };
+            l.CopyTextureRegion(&a, 0, 0, 0, &da, None);
+            ManuallyDrop::drop(&mut da.pResource);
+            ManuallyDrop::drop(&mut a.pResource);
+        }
+        passa(l, &res, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
+        Ok(())
+    })?;
+    Ok(info)
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    const PESI: [u32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
+    fn leggi_blocco(b: u128) -> [[u32; 4]; 16] {
+        assert_eq!(b & 127, 64, "modo diverso da 6");
+        let mut p = 7;
+        let mut g = |n: u32| {
+            let v = (b >> p) as u32 & ((1 << n) - 1);
+            p += n;
+            v
+        };
+        let mut e = [[0u32; 4]; 2];
+        for c in 0..4 {
+            e[0][c] = g(7) << 1;
+            e[1][c] = g(7) << 1;
+        }
+        let (a, z) = (g(1), g(1));
+        e[0].iter_mut().for_each(|x| *x |= a);
+        e[1].iter_mut().for_each(|x| *x |= z);
+        std::array::from_fn(|i| {
+            let w = PESI[g(if i == 0 { 3 } else { 4 }) as usize];
+            std::array::from_fn(|c| (e[0][c] * (64 - w) + e[1][c] * w + 32) >> 6)
+        })
+    }
+    unsafe fn copia(g: &Gpu, tex: &ID3D12Resource, buf: &ID3D12Resource, carica: bool) {
+        let d = tex.GetDesc();
+        let mut f = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+        g.dev.GetCopyableFootprints(&d, 0, 1, 0, Some(&mut f), None, None, None);
+        let mut b = D3D12_TEXTURE_COPY_LOCATION { pResource: ManuallyDrop::new(Some(buf.clone())), Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: f } };
+        let mut t = D3D12_TEXTURE_COPY_LOCATION { pResource: ManuallyDrop::new(Some(tex.clone())), Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 } };
+        g.esegui(|l| {
+            if carica { l.CopyTextureRegion(&t, 0, 0, 0, &b, None) } else { l.CopyTextureRegion(&b, 0, 0, 0, &t, None) }
+            Ok(())
+        }).unwrap();
+        ManuallyDrop::drop(&mut b.pResource);
+        ManuallyDrop::drop(&mut t.pResource);
+    }
+    #[test]
+    fn bc7_uguale_e_tinto() {
+        unsafe {
+            const L: u32 = 256;
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
+            let g = crea_gpu(dev.unwrap()).unwrap();
+            let td = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: L as u64, Height: L, DepthOrArraySize: 1, MipLevels: 9, Format: DXGI_FORMAT_BC7_UNORM_SRGB, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, ..Default::default() };
+            let mut tex: Option<ID3D12Resource> = None;
+            g.dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COMMON, None, &mut tex).unwrap();
+            let tex = tex.unwrap();
+            let nb = (L / 4 * L / 4) as usize;
+            let bd = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_BUFFER, Width: nb as u64 * 16, Height: 1, DepthOrArraySize: 1, MipLevels: 1, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR, ..Default::default() };
+            let fai = |t, s| {
+                let mut b: Option<ID3D12Resource> = None;
+                g.dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: t, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &bd, s, None, &mut b).unwrap();
+                b.unwrap()
+            };
+            let (su, giu) = (fai(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ), fai(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST));
+            let mut seme = 7u128;
+            let blocchi: Vec<u128> = (0..nb).map(|_| {
+                seme = seme.wrapping_mul(0x2360ED051FC65DA44385DF649FCCF645).wrapping_add(0x5851F42D4C957F2D14057B7EF767814F);
+                let r = seme ^ (seme >> 61);
+                (r & !127 & !(1 << 127)) | 64
+            }).collect();
+            let mut p = std::ptr::null_mut();
+            su.Map(0, None, Some(&mut p)).unwrap();
+            std::ptr::copy_nonoverlapping(blocchi.as_ptr() as *const u8, p as *mut u8, nb * 16);
+            su.Unmap(0, None);
+            copia(&g, &tex, &su, true);
+            let esito = |l: Lavoro| {
+                println!("{}", lavora(tex.as_raw() as usize, &l).unwrap());
+                copia(&g, &tex, &giu, false);
+                let mut p = std::ptr::null_mut();
+                giu.Map(0, None, Some(&mut p)).unwrap();
+                let v = std::slice::from_raw_parts(p as *const u128, nb).to_vec();
+                giu.Unmap(0, None);
+                v
+            };
+            let v = esito(Lavoro::Skin("BD_X_a".into(), vec![None]));
+            let (mut som, mut max) = (0u64, 0);
+            for (a, b) in blocchi.iter().zip(&v) {
+                for (x, y) in leggi_blocco(*a).iter().zip(leggi_blocco(*b)) {
+                    for c in 0..4 { let e = x[c].abs_diff(y[c]); som += e as u64; max = max.max(e); }
+                }
+            }
+            let medio = som as f64 / (nb * 64) as f64;
+            println!("forza 0: errore medio {medio:.2}, massimo {max}");
+            assert!(medio < 4.0);
+            assert!(esito(Lavoro::Originale) == blocchi, "originale non ripristinato");
+            let r = tex.as_raw() as usize;
+            assert!(!libera().contains(&r), "ancora usata");
+            // zone vere: cuoio con ricami blu; si tinge di verde solo il cuoio e i ricami restano blu
+            let unito = |c: [u32; 3]| {
+                let (mut b, mut p) = (64u128, 7);
+                for x in [c[0], c[0], c[1], c[1], c[2], c[2], 255, 255] {
+                    b |= ((x >> 1) as u128) << p;
+                    p += 7;
+                }
+                b
+            };
+            let t = zone::di("BD_M_5000_a").unwrap();
+            let ricamo = t.zone.iter().find(|z| z.nome == "Guanti").unwrap().dettagli.first().map(|c| c.map(|x| x as u32));
+            let k = t.zone.iter().position(|z| z.nome == "Guanti").unwrap();
+            let cuoio = t.zone[k].medio.unwrap().map(|x| x as u32);
+            let fondo: Vec<u128> = (0..nb).map(|i| unito(if i % 5 == 0 { ricamo.unwrap_or([50, 70, 180]) } else { cuoio })).collect();
+            drop(tex);
+            assert!(libera().contains(&r), "non liberata");
+            let mut tex: Option<ID3D12Resource> = None;
+            g.dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COMMON, None, &mut tex).unwrap();
+            let tex = tex.unwrap();
+            let mut p = std::ptr::null_mut();
+            su.Map(0, None, Some(&mut p)).unwrap();
+            std::ptr::copy_nonoverlapping(fondo.as_ptr() as *const u8, p as *mut u8, nb * 16);
+            su.Unmap(0, None);
+            copia(&g, &tex, &su, true);
+            let mut tinte = vec![None; t.zone.len() * 3];
+            tinte[k * 3] = Some([20, 200, 20]);
+            lavora(tex.as_raw() as usize, &Lavoro::Skin("BD_M_5000_a".into(), tinte)).unwrap();
+            copia(&g, &tex, &giu, false);
+            let mut p = std::ptr::null_mut();
+            giu.Map(0, None, Some(&mut p)).unwrap();
+            let v = std::slice::from_raw_parts(p as *const u128, nb).to_vec();
+            giu.Unmap(0, None);
+            let (m, lato) = (t.mappa().unwrap(), L as usize / 4);
+            let (mut dentro, mut fuori) = (0, 0);
+            for i in 0..nb {
+                let (x, y) = (i % lato * 8, i / lato * 8);
+                let q: Vec<u8> = (0..64).map(|j| m[(y + j / 8) * zone::LATO + x + j % 8]).collect();
+                if q.iter().all(|z| *z as usize != k) {
+                    fuori += 1;
+                    assert!(leggi_blocco(v[i])[5].iter().zip(leggi_blocco(fondo[i])[5]).all(|(a, b)| a.abs_diff(b) < 6), "zona non scelta cambiata");
+                } else if q.iter().all(|z| *z as usize == k) {
+                    dentro += 1;
+                    let c = leggi_blocco(v[i])[5];
+                    assert!(match ricamo {
+                        // un dettaglio riconosciuto e non scelto resta com'era; una macchia qualsiasi segue il pezzo
+                        Some(r) if i % 5 == 0 => (0..3).all(|j| r[j].abs_diff(c[j]) < 30),
+                        _ => c[1] > c[0] + 40 && c[1] > c[2] + 40,
+                    }, "{i}: {c:?}");
+                }
+            }
+            assert!(dentro > 20 && fuori > 50, "{dentro} {fuori}");
+            drop(tex);
+            libera();
+        }
+    }
+    /// Fogli veri dell'interfaccia: FOGLI = cartella con i .dds (BC7), TINTA = #RRGGBB. Scrive accanto prima e dopo, ridotti a un quarto.
+    #[test]
+    fn fogli_veri() {
+        let Ok(dir) = std::env::var("FOGLI") else { return };
+        // SKIN: colori veri con la trasparenza, ricolorati a zone come nel gioco
+        let skin = std::env::var("SKIN").is_ok();
+        let t = crate::colore::da_hex(&std::env::var("TINTA").unwrap_or("#C82020".into())).unwrap();
+        const DECODIFICA: &str = "Texture2D<float4> o : register(t0); RWByteAddressBuffer u : register(u0); cbuffer D : register(b0) { uint l, a, vera; };
+            [numthreads(8, 8, 1)] void main(uint3 i : SV_DispatchThreadID) { uint2 n = uint2(l, a) / 4; if (i.x >= n.x || i.y >= n.y) return;
+            float4 s = 0; for (uint k = 0; k < 16; k++) { float4 c = o.Load(int3(i.xy * 4 + uint2(k & 3, k >> 2), 0)); s += float4(c.rgb * c.a, c.a); }
+            s /= 16; if (vera) s.rgb /= max(s.a, 0.004); else s = float4(s.rgb + (1 - s.a) * 0.3, 1); uint4 q = (uint4)round(saturate(s) * 255); u.Store((i.y * n.x + i.x) * 4, q.r | q.g << 8 | q.b << 16 | q.a << 24); }";
+        unsafe {
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
+            let mut gg = GPU.lock().unwrap();
+            *gg = Some(crea_gpu(dev.unwrap()).unwrap());
+            drop(gg);
+            let mut cs = None;
+            D3DCompile(DECODIFICA.as_ptr() as _, DECODIFICA.len(), PCSTR::null(), None, None, s!("main"), s!("cs_5_0"), 0, 0, &mut cs, None).unwrap();
+            let cs = cs.unwrap();
+            for f in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "dds")) {
+                let b = std::fs::read(f.path()).unwrap();
+                let n = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+                if &b[84..88] != b"DX10" { continue; }
+                let (a, l) = (n(12), n(16));
+                let (tex, su, giu, buf, pso, heap);
+                {
+                    let gg = GPU.lock().unwrap();
+                    let g = gg.as_ref().unwrap();
+                    let td = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: l as u64, Height: a, DepthOrArraySize: 1, MipLevels: 1, Format: DXGI_FORMAT_BC7_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, ..Default::default() };
+                    let mut x: Option<ID3D12Resource> = None;
+                    g.dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COMMON, None, &mut x).unwrap();
+                    tex = x.unwrap();
+                    let fai = |t, s, w: u64, fl| {
+                        let bd = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_BUFFER, Width: w, Height: 1, DepthOrArraySize: 1, MipLevels: 1, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR, Flags: fl, ..Default::default() };
+                        let mut x: Option<ID3D12Resource> = None;
+                        g.dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: t, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &bd, s, None, &mut x).unwrap();
+                        x.unwrap()
+                    };
+                    let mut p = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+                    let mut tot = 0;
+                    g.dev.GetCopyableFootprints(&td, 0, 1, 0, Some(&mut p), None, None, Some(&mut tot));
+                    let fuori = (l / 4 * (a / 4) * 4) as u64;
+                    su = fai(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, tot, D3D12_RESOURCE_FLAG_NONE);
+                    giu = fai(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, fuori, D3D12_RESOURCE_FLAG_NONE);
+                    buf = fai(D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, fuori, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                    let mut m = std::ptr::null_mut();
+                    su.Map(0, None, Some(&mut m)).unwrap();
+                    for r in 0..(a / 4) as usize {
+                        std::ptr::copy_nonoverlapping(b.as_ptr().add(148 + r * l as usize * 4), (m as *mut u8).add(r * p.Footprint.RowPitch as usize), l as usize * 4);
+                    }
+                    su.Unmap(0, None);
+                    copia(g, &tex, &su, true);
+                    let mut pd = D3D12_COMPUTE_PIPELINE_STATE_DESC { pRootSignature: ManuallyDrop::new(Some(g.firma.clone())), CS: D3D12_SHADER_BYTECODE { pShaderBytecode: cs.GetBufferPointer(), BytecodeLength: cs.GetBufferSize() }, ..Default::default() };
+                    pso = g.dev.CreateComputePipelineState::<ID3D12PipelineState>(&pd).unwrap();
+                    ManuallyDrop::drop(&mut pd.pRootSignature);
+                    heap = g.dev.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, NumDescriptors: 1, Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, NodeMask: 0 }).unwrap();
+                    g.dev.CreateShaderResourceView(&tex, None, heap.GetCPUDescriptorHandleForHeapStart());
+                }
+                let nome = f.path().with_extension("").to_string_lossy().to_string();
+                for dopo in [false, true] {
+                    if dopo {
+                        let n = f.path().file_stem().unwrap().to_string_lossy().to_string();
+                        let l = if skin { Lavoro::Skin(n.clone(), crate::parti::tinte(&n, |k| (!k.contains('~')).then_some(t))) } else { Lavoro::Interfaccia(Some(t), crate::ui::da_salvare(&n), { let [a, b] = crate::ui::contrasto(t); [Some(a), Some(b), std::env::var("IO").ok().and_then(|x| crate::colore::da_hex(&x))] }, crate::ui::dei_compagni(&n)) };
+                        lavora(tex.as_raw() as usize, &l).unwrap();
+                    }
+                    let gg = GPU.lock().unwrap();
+                    let g = gg.as_ref().unwrap();
+                    g.esegui(|c| {
+                        passa(c, &buf, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                        c.SetDescriptorHeaps(&[Some(heap.clone())]);
+                        c.SetComputeRootSignature(&g.firma);
+                        c.SetPipelineState(&pso);
+                        c.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
+                        c.SetComputeRootUnorderedAccessView(2, buf.GetGPUVirtualAddress());
+                        c.SetComputeRoot32BitConstants(0, 3, [l, a, skin as u32].as_ptr() as _, 0);
+                        c.Dispatch((l / 4).div_ceil(8), (a / 4).div_ceil(8), 1);
+                        passa(c, &buf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                        c.CopyResource(&giu, &buf);
+                        passa(c, &buf, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+                        Ok(())
+                    }).unwrap();
+                    let mut m = std::ptr::null_mut();
+                    giu.Map(0, None, Some(&mut m)).unwrap();
+                    let v = std::slice::from_raw_parts(m as *const u8, (l / 4 * (a / 4) * 4) as usize).to_vec();
+                    giu.Unmap(0, None);
+                    let mut o = [l / 4, a / 4].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+                    o.extend(v);
+                    std::fs::write(format!("{nome}_{}.rgba", if dopo { "dopo" } else if skin { "vera" } else { "prima" }), o).unwrap();
+                }
+                libera();
+            }
+        }
+    }
+}

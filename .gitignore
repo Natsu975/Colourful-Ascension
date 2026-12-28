@@ -1,0 +1,8 @@
+target/
+__pycache__/
+# file del gioco o di altri autori: non vanno caricati
+*.dll
+*.exe
+*.dcx
+*.gfx
+*.dds

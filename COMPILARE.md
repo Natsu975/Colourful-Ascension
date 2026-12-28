@@ -1,0 +1,40 @@
+# Compilare la mod
+
+Serve Rust per Windows (`x86_64-pc-windows-msvc`). Per gli strumenti servono Python 3 e numpy.
+
+## Cosa c'è
+
+- `skin-mod/`: la mod (DLL caricata da me3, funzione iniziale `skin_init`)
+- `installatore/`: l'installatore da doppio clic
+- `strumenti/`: gli script che generano la schermata dei colori e le zone delle texture
+
+## La mod
+
+```
+cd skin-mod
+cargo test
+cargo build --release
+```
+
+Il risultato è `target/release/skin_personalizzate.dll`.
+
+## L'installatore
+
+Incorpora dei file che qui non ci sono, perché derivano dal gioco o sono di altri autori. Prima di compilarlo mettili in `installatore/dati/`:
+
+- `skin_personalizzate.dll`: compilata qui sopra
+- `01_071_SkinEditor.gfx`: generata con `strumenti/crea_gfx.py` dal file `01_070_CommandList.gfx` del gioco
+- `item_dlc01.msgbnd.dcx` e `menu_dlc01.msgbnd.dcx`: testi in italiano
+- `pannello_reliquie.dll`: pannello delle reliquie
+
+Si trovano tutti nella cartella `Italiano e reliquie` di una copia già installata. Poi:
+
+```
+cd installatore
+cargo test
+cargo build --release
+```
+
+## Prima di modificare
+
+Scarica sempre l'ultima versione con `git pull`. Gli indirizzi di memoria nel codice valgono per la versione del gioco 1.03.3: dopo un aggiornamento vanno ricontrollati.

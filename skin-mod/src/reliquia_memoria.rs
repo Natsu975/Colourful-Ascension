@@ -271,6 +271,66 @@ pub fn salva(t: &Trovata, id: u32, b: &Buff) -> Result<(), &'static str> {
     }
     Err("scrittura non riuscita, rimessa com'era")
 }
+/// Quello che il gioco copia nella reliquia nuova, da +0x10: tipo, tre buff, tre malus. Il resto e' come in 0x6c0c10.
+#[repr(C, align(16))]
+struct Descrizione([u32; 20]);
+fn descrizione(id: u32, b: &Buff) -> Descrizione {
+    let mut d = [0u32; 20];
+    d[..7].fill(u32::MAX);
+    d[7] = 0xff00_0000;
+    d[10..16].fill(u32::MAX);
+    d[0] = id | 0x8000_0000;
+    d[2..5].copy_from_slice(&b[..3]);
+    d[12..15].copy_from_slice(&b[3..]);
+    Descrizione(d)
+}
+/// Reliquie del gioco (0x3c131c8) e inventario del personaggio, solo se tutto e' dove deve essere.
+fn magazzini() -> Option<(usize, usize)> {
+    // inizio di: costruisce la reliquia, la mette nell'inventario, lascia il codice
+    const INIZI: [(usize, u64); 3] = [(0x69fed0, 0x6c89_4808_245c_8948), (0x1f0160, 0x7489_4810_245c_8948), (0x6c1c80, 0xc085_018b_28ec_8348)];
+    if INIZI.iter().any(|(f, v)| leggi(rva(*f)) as u64 != *v) {
+        return None;
+    }
+    let (imp, chi) = (leggi(rva(0x3c131c8)), leggi(leggi(rva(0x3c078d0)) + 8));
+    let inv = chi + 0x1d8;
+    // quello dell'inventario vero e' acceso; i codici liberi sono in un anello da 5120
+    let (coda, acceso) = (leggi(imp + 0x19008), leggi(inv + 0x300) & 0xff);
+    let liberi = ((coda >> 32) + 5120 - (coda & 0xffff_ffff)) % 5120;
+    (leggi(imp) == rva(0x2c32260) && chi != 0 && acceso == 1 && liberi > 64).then_some((imp, inv))
+}
+/// Crea una reliquia e la mette nell'inventario, come fa il gioco quando se ne compra una (0x1fdab0).
+/// Da chiamare solo dall'aggiornamento di un menu: e' il filo da cui lo fa anche il gioco.
+pub fn crea(id: u32, b: &Buff) -> Result<Trovata, &'static str> {
+    let d = dati().ok_or("dati mancanti")?;
+    let r = d.rel(id).ok_or("reliquia non trovata")?;
+    if quanti(b) == 0 || r.unica || d.ordina(b) != *b || !d.va_bene(id, b) {
+        return Err("combinazione non legale");
+    }
+    if cfg!(test) {
+        return Ok(Trovata { codice: 0xc080_0002, id, b: *b, originali: vec![1] });
+    }
+    let (imp, inv) = magazzini().ok_or("inventario del gioco non riconosciuto")?;
+    let spec = descrizione(id, b);
+    let mut codice = [0u32; 4];
+    let posto = unsafe {
+        f::<unsafe extern "system" fn(usize, *mut u32, *const u32, u8) -> usize>(0x69fed0)(imp, codice.as_mut_ptr(), spec.0.as_ptr(), 0);
+        if codice[0] == 0 {
+            return Err("il gioco non l'ha costruita");
+        }
+        f::<unsafe extern "system" fn(usize, *mut u32, u32, u8, u8, u8) -> i32>(0x1f0160)(inv, codice.as_mut_ptr(), 1, 0, 0, 0)
+    };
+    let nata = codice[0];
+    // se non e' entrata nell'inventario, lasciando il codice il gioco la elimina
+    unsafe { f::<unsafe extern "system" fn(*mut u32)>(0x6c1c80)(codice.as_mut_ptr()) };
+    if posto < 0 {
+        return Err("inventario pieno");
+    }
+    let a = leggi(imp + 8 + (nata & 0xffff) as usize * 8);
+    if originale(a) != Some((nata, id, *b)) {
+        return Err("creata, ma con effetti diversi: controllala nel menu");
+    }
+    Ok(Trovata { codice: nata, id, b: *b, originali: vec![a] })
+}
 impl Trovata {
     pub fn nessuna() -> Self {
         Trovata { codice: 0, id: 0, b: [crate::reliquie::VUOTO; 6], originali: vec![] }
@@ -288,6 +348,22 @@ impl Trovata {
 #[cfg(test)]
 mod prove {
     use super::*;
+    /// La descrizione, copiata dal gioco a +0x10, deve rileggersi come la reliquia voluta.
+    #[test]
+    fn descrizione_giusta() {
+        let b: Buff = [1, 2, 3, 4, 5, 6];
+        let d = descrizione(2001002, &b);
+        assert_eq!(size_of_val(&d), 0x50);
+        let mut o = [0u32; 24];
+        o[4..24].copy_from_slice(&d.0);
+        o[2] = 0xc080_0100;
+        o[3] = d.0[0];
+        let t = rva(T_ORIGINALE) as u64;
+        (o[0], o[1]) = (t as u32, (t >> 32) as u32);
+        assert_eq!(originale(o.as_ptr() as usize), Some((0xc080_0100, 2001002, b)));
+        // come nelle reliquie vere lette dal gioco
+        assert_eq!((o[5], o[9], o[10], o[11], o[12], o[13], o[14], o[15], o[19]), (u32::MAX, u32::MAX, u32::MAX, 0xff00_0000, 0, 0, u32::MAX, u32::MAX, u32::MAX));
+    }
     use crate::reliquie::prove::finte;
     /// Un menu finto fatto come quello del gioco, nella memoria di questo programma.
     #[test]

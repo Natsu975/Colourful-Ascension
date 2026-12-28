@@ -43,6 +43,7 @@ pub struct Dati {
     rel: Vec<Rel>,
     gruppi: Vec<Gruppo>,
     valori: Vec<u32>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub categorie: Vec<String>,
     /// Tipi creabili per colore, profondita' e numero di buff.
     tipi: Vec<Vec<u32>>,
@@ -427,6 +428,7 @@ pub fn motivo(c: i32) -> &'static str {
         9 => "un malus non è ammesso",
         10 => "due malus sono in conflitto",
         13 => "buff non in ordine",
+        99 => "un effetto oggi non si può estrarre",
         _ => "combinazione impossibile nel gioco",
     }
 }

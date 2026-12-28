@@ -320,11 +320,17 @@ impl Stato {
         self.controllo = Some(da);
         self.dice("Controllo tutte le reliquie...");
     }
+    fn irregolari(&self) -> usize {
+        self.storte.iter().filter(|t| self.d.controlla(t.id, &t.b) != 0).count()
+    }
     fn controllate(&mut self, v: Vec<Trovata>) {
         self.quante = v.len();
         // le uniche e quelle senza buff non seguono queste regole
         self.storte = v.into_iter().filter(|t| self.d.modificabile(t.id, &t.b).is_ok() && !self.d.va_bene_cosi(t.id, &t.b)).collect();
-        scrivi(&format!("[reliquie] controllate {}, non in regola {}", self.quante, self.storte.len()));
+        // prima quelle che rompono una regola, poi quelle solo da verificare
+        let d = self.d;
+        self.storte.sort_by_key(|t| (d.controlla(t.id, &t.b) == 0, t.codice));
+        scrivi(&format!("[reliquie] controllate {}, non in regola {}, da verificare {}", self.quante, self.irregolari(), self.storte.len() - self.irregolari()));
         self.avviso.clear();
         self.sch = Sch::Controllo;
         self.pulisci();
@@ -338,7 +344,22 @@ impl Stato {
             return self.dice(format!("Non la salvo: {}", self.perche()));
         }
         if self.nuova {
-            return self.dice("Creare reliquie nuove non è ancora collegato al gioco");
+            let r = memoria::crea(self.id, &self.b);
+            scrivi(&format!("[reliquie] creata tipo {} {:?}: {r:?}", self.id, self.b));
+            match r {
+                Ok(t) => {
+                    self.lasciata = None;
+                    self.guarda(t);
+                    self.dice("Creata! Chiudi e riapri il menu delle reliquie per vederla");
+                }
+                // esiste gia': restare qui ne farebbe creare un'altra
+                Err(x) if x.starts_with("creata") => {
+                    self.lascia();
+                    self.dice(format!("Reliquia {x}"));
+                }
+                Err(x) => self.dice(format!("Non creata: {x}")),
+            }
+            return;
         }
         let r = memoria::salva(&self.tr, self.id, &self.b);
         scrivi(&format!("[reliquie] {:x} tipo {} -> {}, {:?} -> {:?}: {r:?}", self.tr.codice, self.tr.id, self.id, self.tr.b, self.b));
@@ -471,6 +492,7 @@ impl Stato {
         let perche = self.perche();
         let (c, t, sotto) = match self.blocco() {
             Some(x) => (ROSSO, "Non modificabile", x.to_string()),
+            None if perche == motivo(99) => (ORO, "Da verificare", perche.to_string()),
             None if !perche.is_empty() => (ROSSO, "Non in regola", perche.to_string()),
             None if self.nuova => (VERDE, "In regola", "pronta da creare".into()),
             None if !self.cambiata() => (VERDE, "In regola", "buff, malus e ordine a posto".into()),
@@ -603,18 +625,20 @@ impl Stato {
         let [px, py, pw, ph] = COMANDI;
         let (x, w) = (px + 20.0, pw - 40.0);
         Self::testa(z, "Controllo delle reliquie", &format!("{}", self.quante));
-        let (c, t) = match self.storte.len() {
+        let no = self.irregolari();
+        let (c, t) = match (no, self.storte.len() - no) {
             _ if self.quante == 0 => (ROSSO, "Nessuna reliquia trovata".to_string()),
-            0 => (VERDE, "Tutte in regola".to_string()),
-            1 => (ROSSO, "1 non in regola: aprila per sistemarla".to_string()),
-            n => (ROSSO, format!("{n} non in regola: aprine una per sistemarla")),
+            (0, 0) => (VERDE, "Tutte in regola".to_string()),
+            (0, n) => (ORO, format!("Nessuna irregolare, {n} da verificare")),
+            (n, 0) => (ROSSO, format!("{n} non in regola")),
+            (n, k) => (ROSSO, format!("{n} non in regola, {k} da verificare")),
         };
         z.rombo(x + 12.0, py + 90.5, 18.0, c);
         z.colorata(x + 32.0, py + 87.0, w - 40.0, 22.0, c, &t);
         let voci: Vec<_> = self.storte.iter().map(|t| Voce {
             icona: self.d.rel(t.id).map_or(String::new(), |r| format!("MENU_ItemIcon_{:05}", r.icona)),
             testo: self.d.rel(t.id).map_or("?".into(), |r| r.nome.clone()),
-            nota: (match self.d.controlla(t.id, &t.b) { 0 => motivo(99), c => motivo(c) }, ROSSO),
+            nota: match self.d.controlla(t.id, &t.b) { 0 => (motivo(99), ORO), c => (motivo(c), ROSSO) },
             destra: 0.0,
             scelta: t.codice == self.tr.codice,
             spenta: false,
@@ -1102,6 +1126,15 @@ mod prove {
                     let x = d.rel(s.id).unwrap();
                     assert_eq!((quanti(&s.b), s.perche(), x.colore, s.id >= 2000000), (n + 1, "", k, profonda));
                 }
+                // premendo Crea diventa una reliquia come le altre, e non se ne crea un'altra
+                let mut c = con(r, b);
+                c.usa(Az::Crea);
+                (c.id, c.b) = (s.id, s.b);
+                c.usa(Az::Salva);
+                controlla(&c);
+                assert!(!c.nuova && !c.cambiata() && c.lasciata.is_none() && (c.tr.id, c.tr.b) == (s.id, s.b) && c.avviso.starts_with("Creata"));
+                c.usa(Az::Salva);
+                assert!(c.avviso.starts_with("Non hai"));
                 // uscendo si torna a quella di prima, senza toccarla
                 s.chiude();
                 s.indietro();
@@ -1118,7 +1151,16 @@ mod prove {
         brutta.swap(0, 2);
         s.controllate(vec![Trovata::finta(r, b), Trovata::finta(r, brutta)]);
         controlla(&s);
-        assert_eq!((s.quante, s.storte.len()), (2, 1));
+        assert_eq!((s.quante, s.storte.len(), s.irregolari()), (2, 1, 1));
+        // vere: rispettano le regole, ma un effetto oggi non si estrae. Vanno dopo, in giallo
+        let v = u32::MAX;
+        let vecchia = Trovata::finta(2003122, [7044500, 7260000, 7001602, v, v, v]);
+        let mut o = con(r, b);
+        o.controllate(vec![vecchia.clone(), Trovata::finta(r, brutta)]);
+        assert_eq!((o.storte.len(), o.irregolari(), o.storte[1].id), (2, 1, 2003122));
+        o.usa(Az::Riga(1));
+        controlla(&o);
+        assert_eq!((o.b, o.perche()), (vecchia.b, motivo(99)));
         s.usa(Az::Riga(0));
         assert!(s.sch == Sch::Reliquia && s.b == brutta && !s.perche().is_empty());
         // ogni livello mette proprio il suo buff
@@ -1157,6 +1199,7 @@ mod prove {
         let mut t = v(312);
         t[5].b.swap(0, 2);
         t[9].b[3] = VUOTO;
+        t.extend((0..9).map(|_| Trovata::finta(2003122, [7044500, 7260000, 7001602, VUOTO, VUOTO, VUOTO])));
         s.controllate(t);
         foto(&s, "controllo");
         let mut s = con(r, b);

@@ -2,6 +2,7 @@
 //! `reliquie/pannello/memoria.cpp`; in piu' si sa gia' qual e' il menu aperto, quindi l'elenco si cerca prima li'.
 use crate::{gioco::*, reliquie::{dati, quanti, Buff}};
 use std::{
+    collections::HashSet,
     ffi::c_void,
     sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Mutex},
 };
@@ -35,8 +36,10 @@ fn u32_a(d: &[u8], i: usize) -> u32 {
 fn u64_a(d: &[u8], i: usize) -> usize {
     u64::from_le_bytes(d[i..i + 8].try_into().unwrap()) as usize
 }
+/// 0xc08 e il posto nella tabella del gioco (16 bit). I sette bit in mezzo crescono ogni volta che il gioco ricarica
+/// l'inventario, per esempio tornando da una spedizione in gruppo: 0xc080..., 0xc081..., fino a 0xc0ff...
 fn codice_buono(c: u32) -> bool {
-    (0xc080_0000..0xc081_0000).contains(&c)
+    c & 0xff80_0000 == 0xc080_0000
 }
 /// L'oggetto vero: codice, tipo ed effetti.
 fn originale(a: usize) -> Option<(u32, u32, Buff)> {
@@ -153,7 +156,26 @@ pub fn equipaggiate() -> Vec<u32> {
     }
     (0..6).map(|i| leggi(leggi(chi + 0x5a0) + 0x1d8 + 0x11c + 4 * i) as u32).filter(|c| codice_buono(*c)).collect()
 }
-/// Tutte le reliquie che il gioco tiene in memoria, una volta sola. Lenta come `cerca`.
+/// Codici delle reliquie in un elenco dell'inventario: posti da 20 byte, il codice e' all'inizio.
+fn codici_in(d: &[u8]) -> HashSet<u32> {
+    d.chunks_exact(20).map(|p| u32_a(p, 0)).filter(|c| codice_buono(*c)).collect()
+}
+/// Le reliquie nell'inventario del personaggio; `None` se non si legge.
+fn mie() -> Option<HashSet<u32>> {
+    if cfg!(test) {
+        return None;
+    }
+    let elenco = leggi(leggi(rva(0x3c078d0)) + 8) + 0x1d8 + 0x1c8;
+    let posti = leggi(elenco + 8) & 0xffff_ffff;
+    if !(1..=0x2000).contains(&posti) {
+        return None;
+    }
+    let mut d = vec![0u8; posti * 20];
+    let intero = copia(leggi(elenco + 0x10), &mut d) == d.len();
+    Some(codici_in(&d)).filter(|c| intero && !c.is_empty())
+}
+/// Tutte le reliquie dell'inventario, una volta sola. Lenta come `cerca`.
+/// Dopo una partita in gruppo in memoria restano anche quelle dei compagni: non sono da controllare.
 pub fn tutte() -> Vec<Trovata> {
     let _una = UNA.lock().unwrap_or_else(|x| x.into_inner());
     let (trovate, tipo) = (Mutex::new(vec![]), rva(T_ORIGINALE));
@@ -177,7 +199,8 @@ pub fn tutte() -> Vec<Trovata> {
             None => v.push(Trovata { codice, id, b, originali: vec![a] }),
         }
     }
-    v.retain(|x| !x.originali.is_empty());
+    let mie = mie();
+    v.retain(|x| !x.originali.is_empty() && mie.as_ref().is_none_or(|m| m.contains(&x.codice)));
     v
 }
 static UNA: Mutex<()> = Mutex::new(());
@@ -364,6 +387,21 @@ mod prove {
         // come nelle reliquie vere lette dal gioco
         assert_eq!((o[5], o[9], o[10], o[11], o[12], o[13], o[14], o[15], o[19]), (u32::MAX, u32::MAX, u32::MAX, 0xff00_0000, 0, 0, u32::MAX, u32::MAX, u32::MAX));
     }
+    #[test]
+    fn codici_dopo_le_spedizioni() {
+        for c in [0xc080_00c1, 0xc081_067f, 0xc082_0001, 0xc0ff_13ff] {
+            assert!(codice_buono(c), "{c:x}");
+        }
+        for c in [0, u32::MAX, 0x8080_0001, 0xc000_0001, 0xc07f_ffff, 0xc100_0000, 0xb000_1f40] {
+            assert!(!codice_buono(c), "{c:x}");
+        }
+        let mut d = vec![0u8; 60];
+        d[20..24].copy_from_slice(&0xc081_067fu32.to_le_bytes());
+        d[40..44].copy_from_slice(&0x8080_0001u32.to_le_bytes());
+        // un codice fuori dall'inizio del posto non conta
+        d[48..52].copy_from_slice(&0xc081_0001u32.to_le_bytes());
+        assert_eq!(codici_in(&d), HashSet::from([0xc081_067f]));
+    }
     use crate::reliquie::prove::finte;
     /// Un menu finto fatto come quello del gioco, nella memoria di questo programma.
     #[test]
@@ -375,7 +413,8 @@ mod prove {
         let p32 = |a: usize, v: u32| unsafe { (a as *mut u32).write_unaligned(v) };
         let p64 = |a: usize, v: usize| unsafe { (a as *mut usize).write_unaligned(v) };
         let (griglia, elenco, veri) = (m + 0x10000, m + 0x11000, m + 0x30000);
-        let codice = |i: usize| 0xc080_0100 + i as u32;
+        // come dopo zero, una, due spedizioni
+        let codice = |i: usize| 0xc080_0100 + i as u32 + ((i as u32 % 3) << 16);
         // cursore dentro il menu: quante, quale, 8, 5, tipo della griglia
         p32(m + 0x1000, rr.len() as u32);
         p32(m + 0x1004, quale as u32);

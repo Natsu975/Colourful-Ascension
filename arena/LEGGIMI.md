@@ -15,13 +15,17 @@ I due pezzi si parlano **solo con i file qui sotto**: nessuno dei due chiama il 
 
 ## `catalogo.json` (lo scrive il motore, la finestra lo legge)
 
-Quello vero è in questa cartella: 225 boss e 521 armi con nomi italiani.
+Quello vero è in questa cartella: 233 boss, 521 armi e 299 effetti con nomi italiani.
 
-- `categorie`: `signori`, `notte_1`, `notte_2`, `minori`, `luoghi`. Un boss può stare in più categorie.
-- `difficolta`: tutti i nomi da mostrare. Ogni boss ha il suo elenco `difficolta`: mostrare **solo** quelle.
+- `versione`: ora `2` (Profondità, effetti delle armi, Sovrani Oscuri come boss a parte).
+- `categorie`: `signori`, `sovrani_oscuri`, `notte_1`, `notte_2`, `minori`, `luoghi`. Un boss può stare in più categorie.
+- `difficolta`: `normale` e `profondo_1` ... `profondo_5`. Ogni boss ha il suo elenco `difficolta`: mostrare **solo** quelle.
 - `boss[].pronto`: `false` = il motore non lo sa ancora fare. Mostrarlo spento e non selezionabile. Ora sono tutti `false`: diventeranno `true` man mano che li proviamo.
 - `boss[].aggiunto_da_daybreak`: utile per un segno o un filtro.
 - `armi[]`: `tipo`, `livello_massimo`, `varianti` (stessa arma con un elemento, con il suo `id`).
+- `armi[].effetti_massimo`: quanti effetti può avere quell'arma (0, 1, 2 o 3). Con 0 non far scegliere effetti.
+- `armi[].effetti_gruppo`: posizione in `effetti.gruppi`, cioè l'elenco degli `id` ammessi per quell'arma. Le varianti usano quello dell'arma.
+- `effetti.elenco[]`: `id`, `nome`, `categoria`, `info` e `famiglia`. Due effetti con la stessa `famiglia` non stanno insieme sulla stessa arma; se manca, nessun limite. L'`id` è già il livello più forte per quell'arma.
 - Alcuni boss hanno lo stesso nome: usare sempre l'`id`. Se nella stessa categoria il nome si ripete, aggiungere un numero.
 
 Non scrivere elenchi, nomi o numeri dentro la finestra: devono arrivare tutti da qui, perché cambieranno.
@@ -30,13 +34,21 @@ Non scrivere elenchi, nomi o numeri dentro la finestra: devono arrivare tutti da
 
 ```json
 {
-  "versione": 1,
+  "versione": 2,
   "attiva": true,
   "boss": 907920000,
-  "difficolta": "giorno_2",
+  "difficolta": "profondo_2",
   "armi": {
     "modo": "scelte",
-    "elenco": [1000000, 1000500, null, null, null, null]
+    "elenco": [1000000, "casuale", null, null, null, null],
+    "effetti": [
+      [8100100, null, null],
+      [null, null, null],
+      [null, null, null],
+      [null, null, null],
+      [null, null, null],
+      [null, null, null]
+    ]
   }
 }
 ```
@@ -47,6 +59,9 @@ Non scrivere elenchi, nomi o numeri dentro la finestra: devono arrivare tutti da
 - `armi.elenco`: sempre 6 posti. Un `id` di arma o di variante, `"casuale"`, oppure `null` per lasciare vuoto.
 - Le armi arrivano **sempre al livello massimo**: la finestra non lo chiede.
 - Scrivere prima `scelta.json.tmp` e poi rinominarlo, così il motore non legge mai un file a metà. Salvare a ogni conferma e ricaricarlo all'apertura.
+- `armi.effetti`: 6 liste nell'ordine di `elenco`, ognuna con `effetti.massimo` posti. `null` = effetto originale, `0` = nessun effetto, un numero = quell'effetto. Se manca, tutto `null`. Conta solo con `modo: "scelte"`.
+- Posti vuoti, armi `"casuale"` e posti oltre `effetti_massimo`: sempre `null`.
+- Boss `"casuale"`: il motore sceglie solo fra quelli con `pronto: true` che hanno la difficoltà scelta.
 
 ## `stato.json` (lo scrive il motore, la finestra lo legge)
 
@@ -68,4 +83,4 @@ Non scrivere elenchi, nomi o numeri dentro la finestra: devono arrivare tutti da
 ## Stato
 
 - Fatto e provato in gioco: il salto di tutto il gruppo dal Signore della Notte scelto per la spedizione.
-- Da fare e **non ancora provato**: mettere un boss qualsiasi, le difficoltà, dare le armi, leggere e scrivere questi file.
+- Da fare e **non ancora provato**: mettere un boss qualsiasi, le difficoltà, dare le armi e cambiarne gli effetti, leggere e scrivere questi file.

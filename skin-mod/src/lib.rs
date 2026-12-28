@@ -3,6 +3,7 @@
 mod amici;
 mod arena;
 mod arena_dati;
+mod arena_numeri;
 mod capelli;
 mod colore;
 mod comando;

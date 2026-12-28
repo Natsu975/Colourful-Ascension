@@ -1,5 +1,6 @@
 //! Righe in piu' nelle tabelle del gioco (param), aggiunte solo in memoria: regulation.bin non si tocca.
 use crate::gioco::*;
+use std::collections::{HashMap, HashSet};
 
 pub const NEGOZIO: usize = 0x8b0; // ShopLineupParam
 pub const OGGETTI: usize = 0x160; // EquipParamGoods
@@ -87,6 +88,19 @@ pub fn posto_riga(quale: usize, cerca: i32) -> Option<usize> {
     let n = leggi(a + 8) >> 16 & 0xffff;
     let t = blocco(a + 0x40, 3 * n);
     t.chunks(3).find(|r| r[0] as u32 as i32 == cerca).map(|r| a + r[1])
+}
+/// I primi `lunga` byte di tante righe insieme: l'indice si legge una volta sola.
+pub fn righe(quale: usize, cerca: &HashSet<i32>, lunga: usize) -> HashMap<i32, Vec<u8>> {
+    let p = posto(quale);
+    if p == 0 {
+        return HashMap::new();
+    }
+    let a = leggi(p);
+    let n = leggi(a + 8) >> 16 & 0xffff;
+    blocco(a + 0x40, 3 * n).chunks(3).map(|r| (r[0] as u32 as i32, r[1])).filter(|r| cerca.contains(&r.0)).filter_map(|(i, o)| {
+        let v: Vec<u8> = blocco(a + o, lunga.div_ceil(8)).iter().flat_map(|x| x.to_le_bytes()).collect();
+        (v.len() >= lunga).then_some((i, v))
+    }).collect()
 }
 pub fn copia_di(quale: usize) -> Option<Vec<u8>> {
     let p = posto(quale);

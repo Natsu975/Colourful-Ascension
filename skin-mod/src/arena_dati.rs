@@ -173,6 +173,7 @@ pub struct Arma {
     pub id: u32,
     pub nome: String,
     pub tipo: usize,
+    pub livello: u32,
     /// Numero ed elemento delle altre versioni.
     pub varianti: Vec<(u32, String)>,
     pub effetti: usize,
@@ -191,6 +192,8 @@ pub struct Catalogo {
     pub categorie: Vec<String>,
     /// Numero per il motore e nome da mostrare.
     pub difficolta: Vec<(String, String)>,
+    /// Livello massimo del giocatore: 15 come nel gioco, se il catalogo non dice altro.
+    pub livelli: u32,
     pub boss: Vec<Boss>,
     pub armi: Vec<Arma>,
     pub tipi: Vec<String>,
@@ -219,13 +222,13 @@ impl Catalogo {
             });
             let varianti = a.di("varianti").lista().iter().filter_map(|v| Some((v.di("id").num()?, v.di("elemento").str()))).collect();
             let gruppo = a.di("effetti_gruppo").num().and_then(|g| gruppi.get(g as usize)).cloned().unwrap_or_default();
-            Some(Arma { id, nome: a.di("nome").str(), tipo, varianti, effetti: a.di("effetti_massimo").num().unwrap_or(0) as usize, gruppo })
+            Some(Arma { id, nome: a.di("nome").str(), tipo, livello: a.di("livello_massimo").num().unwrap_or(0), varianti, effetti: a.di("effetti_massimo").num().unwrap_or(0) as usize, gruppo })
         }).collect();
         let categorie_effetti: Vec<String> = eff.di("categorie").lista().iter().map(J::str).collect();
         let effetti = eff.di("elenco").lista().iter().filter_map(|e| {
             Some(Effetto { id: e.di("id").num()?, nome: e.di("nome").str(), info: e.di("info").str(), categoria: categorie_effetti.iter().position(|c| Some(c.as_str()) == e.di("categoria").testo())?, famiglia: e.di("famiglia").num() })
         }).collect();
-        let c = Catalogo { categorie: cat.into_iter().map(|c| c.1).collect(), difficolta, boss, armi, tipi, categorie_effetti, effetti, posti: j.di("armi_massime").num().unwrap_or(6).clamp(1, 6) as usize, posti_effetti: eff.di("massimo").num().unwrap_or(0).min(3) as usize };
+        let c = Catalogo { categorie: cat.into_iter().map(|c| c.1).collect(), difficolta, livelli: j.di("livello_giocatore_massimo").num().unwrap_or(15).clamp(1, 15), boss, armi, tipi, categorie_effetti, effetti, posti: j.di("armi_massime").num().unwrap_or(6).clamp(1, 6) as usize, posti_effetti: eff.di("massimo").num().unwrap_or(0).min(3) as usize };
         (!c.boss.is_empty() && !c.armi.is_empty()).then_some(c)
     }
     pub fn boss(&self, id: u32) -> Option<&Boss> {
@@ -268,6 +271,8 @@ pub struct Scelta {
     /// Senza numero e' casuale.
     pub boss: Option<u32>,
     pub difficolta: usize,
+    /// Livello del personaggio: ognuno il suo, come le armi.
+    pub livello: u32,
     pub modo: usize,
     pub armi: Vec<Posto>,
     /// Per ogni arma: niente = originale, 0 = nessun effetto, altrimenti il suo numero.
@@ -275,7 +280,7 @@ pub struct Scelta {
 }
 impl Scelta {
     pub fn vuota(c: &Catalogo) -> Self {
-        Scelta { attiva: false, boss: None, difficolta: 0, modo: 0, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti] }
+        Scelta { attiva: false, boss: None, difficolta: 0, livello: c.livelli, modo: 0, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti] }
     }
     pub fn da(t: &str, c: &Catalogo) -> Option<Self> {
         let j = J::leggi(t)?;
@@ -284,6 +289,7 @@ impl Scelta {
         s.attiva = j.di("attiva").si()?;
         s.boss = j.di("boss").num().filter(|b| c.boss(*b).is_some());
         s.difficolta = c.difficolta.iter().position(|d| Some(d.0.as_str()) == j.di("difficolta").testo()).unwrap_or(0);
+        s.livello = j.di("livello").num().unwrap_or(c.livelli).clamp(1, c.livelli);
         s.modo = MODI.iter().position(|m| Some(m.0) == a.di("modo").testo()).unwrap_or(0);
         for (p, x) in s.armi.iter_mut().zip(a.di("elenco").lista()) {
             *p = match x {
@@ -326,8 +332,8 @@ impl Scelta {
         let numero = |e: &Option<u32>| e.map_or("null".into(), |e| e.to_string());
         let effetti: Vec<String> = self.effetti.iter().map(|v| format!("      [{}]", v[..c.posti_effetti].iter().map(numero).collect::<Vec<_>>().join(", "))).collect();
         format!(
-            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"elenco\": [{}],\n    \"effetti\": [\n{}\n    ]\n  }}\n}}\n",
-            self.attiva, self.boss.map_or("\"casuale\"".into(), |b| b.to_string()), c.difficolta[self.difficolta].0, MODI[self.modo].0, armi.join(", "), effetti.join(",\n"))
+            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"elenco\": [{}],\n    \"effetti\": [\n{}\n    ]\n  }}\n}}\n",
+            self.attiva, self.boss.map_or("\"casuale\"".into(), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, MODI[self.modo].0, armi.join(", "), effetti.join(",\n"))
     }
 }
 /// Lo stesso effetto, o uno della stessa famiglia, e' gia' in un altro posto?
@@ -406,13 +412,18 @@ pub mod prove {
         let c = catalogo(true);
         let tre = c.armi.iter().find(|a| a.effetti == 3 && !a.varianti.is_empty()).unwrap();
         let mut s = Scelta::vuota(&c);
-        (s.attiva, s.boss, s.difficolta, s.modo) = (true, Some(c.boss[3].id), 4, SCELTE);
+        (s.attiva, s.boss, s.difficolta, s.livello, s.modo) = (true, Some(c.boss[3].id), 4, 7, SCELTE);
         s.armi[0] = Posto::Arma(tre.varianti[0].0);
         s.armi[1] = Posto::Caso;
         s.effetti[0] = [Some(tre.gruppo[0]), None, Some(0)];
         let t = s.testo(&c);
         assert_eq!(Scelta::da(&t, &c).unwrap(), s);
         assert_eq!(J::leggi(&t).unwrap().di("versione"), &J::Num(2.0));
+        assert_eq!(J::leggi(&t).unwrap().di("livello"), &J::Num(7.0));
+        // i file di prima non hanno il livello: vale il massimo; un numero sbagliato torna nei limiti
+        for (x, atteso) in [("", 15), ("\"livello\": 0,", 1), ("\"livello\": 99,", 15)] {
+            assert_eq!(Scelta::da(&t.replace("\"livello\": 7,", x), &c).unwrap().livello, atteso);
+        }
         // effetti su un'arma casuale, in un posto vuoto o di troppo non restano
         s.effetti[1][0] = Some(tre.gruppo[0]);
         s.effetti[2][0] = Some(0);

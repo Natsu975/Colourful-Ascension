@@ -46,7 +46,9 @@ Dal menu di pausa, premi **4**.
 
 ### Reliquie
 - Finestra dentro il gioco per modificare la reliquia selezionata: **F6** con tastiera e mouse, **RT** (nel menu delle reliquie) con il controller
-- Mostra solo buff e malus permessi, con icone, ricerca e categorie
+- Tutti gli effetti sempre in vista; mostra solo buff e malus permessi, con icone, ricerca e categorie
+- Si può cambiare il colore della reliquia o **crearne una da zero** *(sperimentale)*
+- **Valid check**: controlla tutte le reliquie; in rosso quelle non in regola, in giallo quelle da verificare
 - Un indicatore verde o rosso dice se la reliquia è in regola
 - Aggiungendo un buff, una reliquia piccola diventa da sola quella più grande
 - Le modifiche si salvano da sole quando chiudi, se la reliquia è in regola

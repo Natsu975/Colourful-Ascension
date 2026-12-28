@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, scrivi};
+use crate::{arena_dati::*, arena_numeri::{Numeri, Schede, SCALE, STATI, TIPI}, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -9,6 +9,11 @@ type Vista = finestra::Vista<Az>;
 /// Il punto da cui si allarga: il bottone "Arena" in fondo alla lista delle spedizioni.
 const NASCE: Riquadro = [85.0, 842.0, 470.0, 68.0];
 const NOMI_MENU: [&str; 3] = ["Boss", "Difficoltà", "Armi"];
+
+/// Quanto ci mettono i numeri dell'arma a passare dai vecchi ai nuovi.
+const CONTA: f32 = 0.45;
+/// Altezza della scheda con icona e statistiche.
+const SCHEDA: f32 = 140.0;
 
 /// Tutto quello che si puo' premere. E' anche il posto del riquadro di tastiera e controller.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -19,6 +24,7 @@ pub enum Az {
     Cerca,
     Riga(usize),
     Diff(usize),
+    Livello(u32),
     Modo(usize),
     Posto(usize),
     TutteCasuali,
@@ -72,6 +78,9 @@ pub struct Stato {
     nata: f32,
     /// Trascinando la barra: distanza fra il puntatore e la cima del cursore.
     presa: Option<f32>,
+    tabella: Schede,
+    /// Statistiche mostrate: da dove, verso dove e a che punto.
+    conta: (Numeri, Numeri, f32),
 }
 impl Stato {
     pub fn nuovo(c: Catalogo, scelta: Option<Scelta>, motore: Option<Motore>) -> Self {
@@ -100,10 +109,25 @@ impl Stato {
             t: 1.0,
             nata: 0.0,
             presa: None,
+            tabella: Schede::default(),
+            conta: (Numeri::default(), Numeri::default(), 1.0),
             c,
         };
         r.da = r.larghezze_finali();
         r
+    }
+    // ---- statistiche ----
+    fn numeri(&self) -> Numeri {
+        match self.s.armi[self.posto] {
+            Posto::Arma(a) => self.tabella.con(a, &self.s.effetti[self.posto]).unwrap_or_default(),
+            _ => Numeri::default(),
+        }
+    }
+    fn numeri_ora(&self) -> Numeri {
+        self.conta.0.verso(&self.conta.1, morbido(self.conta.2))
+    }
+    fn icona_di(&self, p: Posto) -> String {
+        if let Posto::Arma(a) = p { self.tabella.icona(a) } else { String::new() }
     }
     // ---- regole ----
     fn solo_ospite(&self) -> bool {
@@ -390,6 +414,10 @@ impl Stato {
             Az::Diff(_) if self.solo_ospite() => self.dice("Boss e difficoltà li decide chi ospita"),
             Az::Diff(k) => {
                 self.s.difficolta = k;
+                self.vai(Az::Livello(self.s.livello));
+            }
+            Az::Livello(l) => {
+                self.s.livello = l;
                 if self.coi_tasti() {
                     self.allarga(Some(2));
                 }
@@ -560,7 +588,13 @@ impl Stato {
         let prima = (self.nata, self.t);
         self.nata = (self.nata + dt / APERTURA).min(1.0);
         self.t = (self.t + dt / ALLARGA).min(1.0);
-        prima != (self.nata, self.t)
+        let nuovi = self.numeri();
+        if nuovi != self.conta.1 {
+            self.conta = (self.numeri_ora(), nuovi, 0.0);
+        }
+        let conta = self.conta.2;
+        self.conta.2 = (conta + dt / CONTA).min(1.0);
+        prima != (self.nata, self.t) || conta != self.conta.2
     }
     // ---- come si vede ----
     fn larghezze_finali(&self) -> [f32; 3] {
@@ -581,7 +615,12 @@ impl Stato {
             }
         };
         match m {
-            0 | 1 if self.solo_ospite() => grande(z, &mut y, "Decide chi ospita"),
+            1 => {
+                grande(z, &mut y, if self.solo_ospite() { "Decide chi ospita" } else { &self.c.difficolta[self.s.difficolta].1 });
+                z.scritta(x, y + 14.0, w, 17.0, true, &format!("Tu al livello {}", self.s.livello));
+                y += 23.0;
+            }
+            0 if self.solo_ospite() => grande(z, &mut y, "Decide chi ospita"),
             0 => {
                 grande(z, &mut y, &self.c.nome_boss(self.s.boss));
                 let sotto = self.s.boss.and_then(|b| self.c.boss(b)).map_or("Diverso a ogni partenza".into(), |b| b.categorie.iter().map(|k| self.c.categorie[*k].as_str()).collect::<Vec<_>>().join(", "));
@@ -590,7 +629,6 @@ impl Stato {
                     y += 23.0;
                 }
             }
-            1 => grande(z, &mut y, &self.c.difficolta[self.s.difficolta].1),
             _ if self.s.modo == SCELTE => {
                 for (i, p) in self.s.armi.iter().enumerate() {
                     z.scritta(x, y + 15.0, w, 18.0, *p == Posto::Vuoto, &format!("{}. {}", i + 1, self.descrivi(*p).0));
@@ -609,7 +647,7 @@ impl Stato {
         z.barra_cerca(r, self.scrive, &self.testo, cosa, Az::Cerca);
     }
     fn elenco(&self, z: &mut Tela, x: f32, y: f32, w: f32, fondo: f32) -> Elenco {
-        let righe: Vec<_> = self.righe().into_iter().map(|r| Voce { icona: String::new(), testo: r.testo, nota: ("", ORO), destra: 0.0, scelta: r.scelta, spenta: r.spenta }).collect();
+        let righe: Vec<_> = self.righe().into_iter().map(|r| Voce { icona: if let Cosa::Arma(p) = r.cosa { self.icona_di(p) } else { String::new() }, testo: r.testo, nota: ("", ORO), destra: 0.0, scelta: r.scelta, spenta: r.spenta }).collect();
         z.elenco([x, y, w, fondo - y], &righe, self.scorri, Az::Riga)
     }
     fn largo_boss(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Option<Elenco> {
@@ -636,6 +674,56 @@ impl Stato {
         }
         Some(e)
     }
+    /// Icona, attacco diviso per tipo, attributi e stati dell'arma scelta. Verde o rosso: l'hanno cambiato gli effetti.
+    fn scheda(&self, z: &mut Tela, [x, y, w]: [f32; 3]) {
+        let posto = self.s.armi[self.posto];
+        let quadro = [x, y, 124.0, 124.0];
+        z.cornice(P::Casella, quadro);
+        let icona = self.icona_di(posto);
+        if !icona.is_empty() {
+            // un'arma nuova si allarga come le finestre
+            let nuova = self.conta.0.icona != self.conta.1.icona;
+            let lato = if nuova { misto(84.0, 116.0, morbido(self.conta.2)) } else { 116.0 };
+            z.icona(x + 62.0 - lato / 2.0, y + 62.0 - lato / 2.0, lato, &icona);
+        }
+        let (x, w) = (x + 140.0, w - 140.0);
+        let Posto::Arma(id) = posto else {
+            return z.scritta(x, y + 62.0, w, 17.0, true, if posto == Posto::Caso { "Le statistiche dipendono dall'arma che esce" } else { "Scegli un'arma per vedere le statistiche" });
+        };
+        let Some(base) = self.tabella.con(id, &[]) else { return };
+        let (ora, fine) = (self.numeri_ora(), self.numeri());
+        let l = w / 6.0;
+        let voce = |z: &mut Tela, k: usize, l: f32, y: f32, nome: &str, [ora, fine, base]: [f32; 3]| {
+            let vx = x + l * k as f32;
+            z.scritta(vx, y, l - 4.0, 13.5, true, nome);
+            let t = format!("{:.0}", ora);
+            if (fine - base).abs() < 0.5 {
+                z.scritta(vx, y + 20.0, l - 4.0, 19.0, fine < 0.5, &t);
+            } else {
+                z.colorata(vx, y + 20.0, l - 4.0, 19.0, if fine > base { VERDE } else { ROSSO }, &t);
+            }
+        };
+        let barra = |z: &mut Tela, k: usize, v: f32| {
+            let vx = x + l * k as f32;
+            z.linea(P::Tenue, vx, y + 80.0, l - 12.0);
+            if v >= 1.0 {
+                z.linea(P::Linea, vx, y + 80.0, (l - 12.0) * (v / 250.0).clamp(0.08, 1.0));
+            }
+        };
+        voce(z, 0, l, y + 46.0, "Attacco", [ora.totale(), fine.totale(), base.totale()]);
+        barra(z, 0, ora.totale());
+        for k in 0..5 {
+            voce(z, k + 1, l, y + 46.0, TIPI[k], [ora.attacco[k], fine.attacco[k], base.attacco[k]]);
+            barra(z, k + 1, ora.attacco[k]);
+        }
+        // sotto solo quello che c'e': attributi che contano e stati che accumula
+        let righe = SCALE.iter().enumerate().map(|(k, n)| (*n, [ora.scala[k], fine.scala[k], base.scala[k]])).chain(STATI.iter().enumerate().map(|(k, n)| (*n, [ora.stati[k], fine.stati[k], base.stati[k]])));
+        let sotto: Vec<_> = righe.filter(|r| r.1[1] >= 0.5).collect();
+        let l = w / sotto.len().max(6) as f32;
+        for (k, (nome, v)) in sotto.into_iter().enumerate() {
+            voce(z, k, l, y + 98.0, nome, v);
+        }
+    }
     fn largo_armi(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Option<Elenco> {
         let modi: Vec<_> = MODI.iter().enumerate().map(|(i, m)| (m.1.to_string(), i == self.s.modo, Az::Modo(i))).collect();
         let sin = if self.s.modo == SCELTE { (w - 44.0) * 0.46 } else { w };
@@ -654,14 +742,20 @@ impl Stato {
             z.linea(P::Tenue, x + 8.0, r[1] + 62.0, sin - 16.0);
             let (nome, sotto) = self.descrivi(*p);
             let nome = format!("{}. {nome}", i + 1);
-            z.scritta(x + 14.0, r[1] + 21.0, sin - 26.0, if largo(&nome, 20.0) > sin - 26.0 { 17.0 } else { 20.0 }, *p == Posto::Vuoto, &nome);
+            let icona = self.icona_di(*p);
+            let da = if icona.is_empty() { 14.0 } else { 66.0 };
+            if !icona.is_empty() {
+                z.icona(x + 10.0, r[1] + 7.0, 48.0, &icona);
+            }
+            let lw = sin - da - 12.0;
+            z.scritta(x + da, r[1] + 21.0, lw, if largo(&nome, 20.0) > lw { 16.5 } else { 20.0 }, *p == Posto::Vuoto, &nome);
             let n = self.s.effetti[i].iter().flatten().count();
             let cambiati = match n {
                 0 => String::new(),
                 1 => ", 1 effetto cambiato".into(),
                 n => format!(", {n} effetti cambiati"),
             };
-            z.scritta(x + 14.0, r[1] + 45.0, sin - 26.0, 15.0, true, &format!("{sotto}{cambiati}"));
+            z.scritta(x + da, r[1] + 45.0, lw, 15.0, true, &format!("{sotto}{cambiati}"));
             z.zone.push((r, Az::Posto(i)));
         }
         z.fila(x, y + h - 30.0, sin, &[("Tutte casuali".into(), false, Az::TutteCasuali), ("Svuota".into(), false, Az::Svuota)]);
@@ -671,12 +765,12 @@ impl Stato {
         let posto = self.s.armi[self.posto];
         let nome = format!("{}. {}", self.posto + 1, self.descrivi(posto).0);
         let (la, le) = (largo("Arma", 17.0) + 26.0, largo("Effetti", 17.0) + 26.0);
-        let lt = dw - la - le - 20.0;
-        z.scritta(dx, y + 15.0, lt, if largo(&nome, 22.0) > lt { 16.5 } else { 22.0 }, false, &nome);
+        let lt = dw - la - le - 160.0;
+        self.scheda(z, [dx, y, dw]);
+        z.scritta(dx + 140.0, y + 15.0, lt, if largo(&nome, 22.0) > lt { 16.5 } else { 22.0 }, false, &nome);
         z.tastino([dx + dw - la - le - 7.0, y, la, 30.0], "Arma", !self.effetti, Az::VistaArma);
         z.tastino([dx + dw - le, y, le, 30.0], "Effetti", self.effetti, Az::VistaEffetti);
-        z.linea(P::Linea, dx, y + 36.0, dw);
-        let mut y2 = y + 48.0;
+        let mut y2 = y + SCHEDA;
         let giro = |z: &mut Tela, y: f32, w: f32, t: &str, acceso: bool| {
             z.tastino([dx, y, 30.0, 30.0], "<", false, Az::Giro(-1));
             z.tastino([dx + 37.0, y, w - 74.0, 30.0], t, acceso, Az::Giro(0));
@@ -717,7 +811,9 @@ impl Stato {
             let sopra = if let Some(Az::Riga(i)) = self.fuoco { righe.get(i).map(|r| r.cosa) } else { None };
             let quale = if let Some(Cosa::Effetto(e)) = sopra { e } else { self.s.effetti[self.posto][self.posto_effetto] };
             if let Some(e) = quale.and_then(|e| self.c.effetto(e)) {
-                for (k, r) in a_capo(&e.info, 16.0, dw, 2).iter().enumerate() {
+                let a_volte = self.tabella.effetti.get(&e.id).map_or(0, |c| c.a_volte);
+                let info = if a_volte != 0 { format!("{} ({a_volte:+}%)", e.info) } else { e.info.clone() };
+                for (k, r) in a_capo(&info, 16.0, dw, 2).iter().enumerate() {
                     z.scritta(dx, y + h - 34.0 + 22.0 * k as f32, dw, 16.0, true, r);
                 }
             }
@@ -807,6 +903,7 @@ impl Stato {
                                 z.scritta(r[0] + 16.0, r[1] + 24.0, r[2] - 30.0, 20.0, self.solo_ospite(), &self.c.difficolta[d].1);
                                 z.zone.push((r, Az::Diff(d)));
                             }
+                            self.livelli(&mut z, interno);
                         }
                         _ => elenco = self.largo_armi(&mut z, interno),
                     }
@@ -829,6 +926,17 @@ impl Stato {
         }
         let coi_tasti = self.coi_tasti();
         z.finita(self.fuoco, coi_tasti, elenco)
+    }
+    /// Sotto le difficolta', in fondo: sta sempre nello stesso punto, qualunque sia il boss.
+    fn livelli(&self, z: &mut Tela, [x, y, w, h]: Riquadro) {
+        let y = y + h - 132.0;
+        z.titolo(x, y, w, "Il tuo livello");
+        let n = self.c.livelli;
+        let l = (w - 6.0 * (n - 1) as f32) / n as f32;
+        for k in 1..=n {
+            z.tastino([x + (l + 6.0) * (k - 1) as f32, y + 48.0, l, 40.0], &k.to_string(), k == self.s.livello, Az::Livello(k));
+        }
+        z.scritta(x, y + 112.0, w, 17.0, true, "Vale solo per te: in gruppo ognuno sceglie il suo");
     }
     fn difficolta(&self) -> Vec<usize> {
         self.s.boss.and_then(|b| self.c.boss(b)).map_or((0..self.c.difficolta.len()).collect(), |b| b.difficolta.clone())
@@ -903,7 +1011,11 @@ pub unsafe fn apri(d: usize) -> bool {
     let scelta = leggi_file("scelta.json").and_then(|t| Scelta::da(&t, &c));
     let motore = leggi_file("stato.json").and_then(|t| Motore::da(&t));
     scrivi(&format!("[arena] {} boss ({} pronti), {} armi, {} effetti, scelta salvata {}, motore {motore:?}", c.boss.len(), c.boss.iter().filter(|b| b.pronto).count(), c.armi.len(), c.effetti.len(), scelta.is_some()));
-    finestra::apri(&APERTA, d, Stato::nuovo(c, scelta, motore), &FOTOGRAMMA);
+    let tabella = Schede::dal_gioco(&c);
+    scrivi(&format!("[arena] statistiche di {} armi e {} effetti", tabella.armi.len(), tabella.effetti.len()));
+    let mut s = Stato::nuovo(c, scelta, motore);
+    s.tabella = tabella;
+    finestra::apri(&APERTA, d, s, &FOTOGRAMMA);
     true
 }
 azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usize) -> (), {
@@ -919,11 +1031,13 @@ mod prove {
     fn pronto(motore: Option<Motore>) -> Stato {
         let mut s = Stato::nuovo(catalogo(true), None, motore);
         (s.nata, s.t) = (1.0, 1.0);
+        s.tabella = crate::arena_numeri::prove::tabella(&s.c);
         s
     }
     fn fermo(s: &mut Stato) {
         s.t = 1.0;
         s.da = s.larghezze_finali();
+        s.conta = (s.numeri(), s.numeri(), 1.0);
     }
     /// Arma con tre effetti e altre versioni, messa nel primo posto.
     fn con_effetti(s: &mut Stato) -> u32 {
@@ -1046,7 +1160,10 @@ mod prove {
             assert!(s.s.attiva && s.s.boss == Some(s.c.della(0)[0].0.id) && s.menu == Some(1));
             s.tasti(fuoco::GIU);
             s.tasti(fuoco::A);
-            assert_eq!((s.s.difficolta, s.menu), (1, Some(2)));
+            assert_eq!((s.s.difficolta, s.menu, s.fuoco), (1, Some(1), Some(Az::Livello(15))));
+            s.tasti(fuoco::SINISTRA);
+            s.tasti(fuoco::A);
+            assert_eq!((s.s.livello, s.menu), (14, Some(2)));
             s.usa(Az::Modo(SCELTE));
             assert_eq!(s.fuoco, Some(Az::Posto(0)));
             s.tasti(fuoco::A);
@@ -1099,6 +1216,23 @@ mod prove {
         assert_eq!(s.s.effetti[0], [None; 3]);
         assert!(s.righe().is_empty());
     }
+    /// I numeri partono dai vecchi, si fermano sui nuovi e poi non si ridisegna piu'.
+    #[test]
+    fn numeri_che_scorrono() {
+        let mut s = pronto(None);
+        let a = con_effetti(&mut s);
+        fermo(&mut s);
+        let e = s.arma().unwrap().gruppo[0];
+        s.tabella.effetti.insert(e, crate::arena_numeri::Cambio { per: [1.5, 1.0, 1.0, 1.0, 1.0], piu: [0.0; 5], stati: [0.0; 6], a_volte: 0 });
+        s.s.effetti[0][0] = Some(e);
+        let (prima, dopo) = (s.tabella.armi[&a].attacco[0], s.numeri().attacco[0]);
+        assert!(dopo > prima && s.avanza(0.05));
+        let meta = s.numeri_ora().attacco[0];
+        assert!(prima < meta && meta < dopo, "{prima} {meta} {dopo}");
+        while s.avanza(0.05) {}
+        assert_eq!(s.numeri_ora(), s.numeri());
+        controlla(&s, "numeri cambiati");
+    }
     #[test]
     fn ricerca() {
         let mut s = pronto(None);
@@ -1132,6 +1266,8 @@ mod prove {
         s.allarga(Some(1));
         s.usa(Az::Diff(3));
         assert_eq!(s.s.difficolta, 0);
+        s.usa(Az::Livello(9)); // il livello e' di ognuno, anche di chi non ospita
+        assert_eq!(s.s.livello, 9);
         for m in 0..3 {
             s.allarga(Some(m));
             raggiunge(&mut s, "ospite");
@@ -1165,10 +1301,12 @@ mod prove {
         fermo(&mut s);
         foto(&s, "armi");
         s.usa(Az::VistaEffetti);
-        let r = s.righe()[4].cosa;
-        s.scegli(r);
+        s.scegli(Cosa::Effetto(Some(8110702))); // fuoco nell'arma
         s.usa(Az::PostoEffetto(1));
         s.fuoco = Some(Az::Riga(3));
+        s.avanza(CONTA * 0.2);
+        foto(&s, "effetti_meta");
+        fermo(&mut s);
         foto(&s, "effetti");
         s.allarga(Some(1));
         fermo(&mut s);

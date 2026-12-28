@@ -106,7 +106,7 @@ pub fn righe(quale: usize, cerca: &HashSet<i32>, lunga: usize) -> HashMap<i32, V
 }
 /// I primi `lunga` byte di tutte le righe.
 pub fn tutte(quale: usize, lunga: usize) -> Vec<(i32, Vec<u8>)> {
-    let Some(d) = copia_di(quale) else { return vec![] };
+    let Some((d, _)) = intera(quale) else { return vec![] };
     (0..u16_(&d, 10)).filter_map(|i| {
         let a = u64_(&d, 0x48 + 24 * i);
         Some((id(&d, i), d.get(a..a + lunga)?.to_vec()))
@@ -136,7 +136,8 @@ impl Tavole for Gioco {
         testo_a(unsafe { f::<unsafe extern "system" fn(usize, u32, u32) -> usize>(CERCA)(tutti, categoria, numero) }, 2000)
     }
 }
-pub fn copia_di(quale: usize) -> Option<Vec<u8>> {
+/// La tabella com'e' in memoria, e quanti numeri diversi dice di avere.
+fn intera(quale: usize) -> Option<(Vec<u8>, usize)> {
     let p = posto(quale);
     if p == 0 {
         return None;
@@ -148,7 +149,16 @@ pub fn copia_di(quale: usize) -> Option<Vec<u8>> {
     }
     let mut v: Vec<u8> = blocco(a, n.div_ceil(8)).iter().flat_map(|x| x.to_le_bytes()).collect();
     v.truncate(n);
-    (v.len() == n && u16_(&v, 10) == leggi(a - 12) & 0xffff_ffff && u16_(&v, 10) > 1).then_some(v)
+    let diversi = leggi(a - 12) & 0xffff_ffff;
+    (v.len() == n && torna(u16_(&v, 10), diversi)).then_some((v, diversi))
+}
+/// Nelle tabelle dei gruppi lo stesso numero sta su tante righe: i numeri diversi sono meno delle righe.
+fn torna(righe: usize, diversi: usize) -> bool {
+    righe > 1 && diversi > 0 && diversi <= righe
+}
+/// Copia di una tabella con una riga per numero, l'unico tipo che si puo' allungare con `installa`.
+pub fn copia_di(quale: usize) -> Option<Vec<u8>> {
+    intera(quale).filter(|(v, diversi)| u16_(v, 10) == *diversi).map(|x| x.0)
 }
 /// La vecchia tabella resta in memoria: il gioco puo' avere ancora puntatori alle sue righe.
 pub fn installa(quale: usize, nuove: &[(i32, Vec<u8>)]) -> bool {
@@ -169,6 +179,12 @@ pub fn installa(quale: usize, nuove: &[(i32, Vec<u8>)]) -> bool {
 #[cfg(test)]
 mod prove {
     use super::*;
+    /// Numeri veri: armi, abilita' a gruppi, incantesimi a gruppi.
+    #[test]
+    fn righe_e_gruppi() {
+        assert!(torna(2672, 2672) && torna(14575, 984) && torna(3295, 245));
+        assert!(!torna(1, 1) && !torna(100, 0) && !torna(100, 101));
+    }
     fn finta(ids: &[i32]) -> Vec<u8> {
         let (n, p) = (ids.len(), 8);
         let dati = 0x40 + 24 * n;

@@ -2,24 +2,43 @@
 
 Mod per **Elden Ring Nightreign** con **Daybreak 2.1.9 Hotfix-1**. Tutto si usa dentro il gioco.
 
+![Cinque personaggi con le skin ricolorate](immagini/personaggi.jpg)
+
 ## Funzioni
 
 ### Colori delle skin
 Allo specchio, in **Cambia aspetto**, premi **2**.
 - Ricolora tutta la skin, una categoria (vestiti, armatura, cuoio, pelle, capelli, accessori, armi) o una singola parte
-- Scegli il colore dal quadro, dalla barra della luminosità, dalla tavolozza o scrivendo il codice
+- Scegli il colore dalla tavolozza o scrivendo il codice
+- Il tasto **Selettore colore** in alto apre il quadro con tutte le tinte e la barra della luminosità
 - Varianti pronte con un clic e 8 preset salvabili per ogni skin
 - Elenco dei colori già usati e ritorno all'originale, per una parte o per tutto
 - Anteprima dal vivo sul personaggio; i colori restano anche al riavvio
 
+![Finestra dei colori della skin allo specchio](immagini/colori-skin.jpg)
+
+Con il selettore aperto:
+
+![Selettore di colore aperto](immagini/selettore-colore.jpg)
+
 ### Abilità
 - **Giustiziere:** la bestia della ulti segue la palette della skin, zona per zona
+
+![Zone della bestia del Giustiziere](immagini/abilita-giustiziere.jpg)
+
 - **Rediviva:** fiamme delle evocazioni e spiriti con i colori della skin o scelti da te, con anteprima *(sperimentale)*
 
+![Colori delle evocazioni della Rediviva](immagini/abilita-rediviva.jpg)
+
 ### Colori dell'interfaccia
+Dal menu di pausa, premi **4**.
 - Un colore per tutti i menu, oppure separato per finestre, tasti, icone, mappa e schermata di gioco
 - 32 varianti pronte
 - Scheda **Giocatori**: un colore ciascuno per te e i due compagni
+
+![Finestra dei colori dell'interfaccia](immagini/colori-interfaccia.jpg)
+
+![Scheda Giocatori](immagini/colori-giocatori.jpg)
 
 ### In multigiocatore
 - Gli amici che hanno la mod vedono i tuoi colori e tu i loro
@@ -27,6 +46,8 @@ Allo specchio, in **Cambia aspetto**, premi **2**.
 ### Reliquie
 - Pannello per modificare gli effetti delle reliquie: **F6** con tastiera e mouse, **R3 per 3 secondi** con il controller. I tasti mostrati cambiano da soli
 - Comandi: frecce per muoverti, **F** conferma, **Q** indietro, **F7** salva
+
+![Pannello per modificare una reliquia](immagini/reliquie.jpg)
 
 ### Altro
 - Testi in italiano adattati a Daybreak

@@ -1,7 +1,7 @@
 # Dopo una spedizione in gruppo il pannello non trova più le reliquie
 **Da:** Natsu975 | **Urgenza:** media
 ## Problema
-Il gioco cambia il codice delle reliquie quando ricarica l'inventario: prima della spedizione erano `0xc080....`, al ritorno `0xc081....`. Il controllo accetta solo le prime, quindi il pannello dice "elenco delle reliquie non trovato". Le reliquie sono a posto: è solo il controllo troppo stretto. Riavviando il gioco dovrebbe tornare a funzionare.
+Il gioco cambia il codice delle reliquie quando ricarica l'inventario: prima della spedizione erano `0xc080....`, al ritorno `0xc081....`. Il controllo accetta solo le prime, quindi il pannello dice "elenco delle reliquie non trovato". Le reliquie sono a posto: è solo il controllo troppo stretto. Riavviando il gioco i codici tornano `0xc080` e il pannello funziona di nuovo.
 ## Dove
 `reliquie/pannello/memoria.cpp`, riga 22, `codiceBuono`.
 ## Soluzione proposta

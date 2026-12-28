@@ -80,7 +80,7 @@ Il codice è in questo archivio: [COMPILARE.md](COMPILARE.md) spiega come compil
 
 ## Note
 
-Progetto amatoriale non ufficiale, non collegato a FromSoftware, Bandai Namco o agli autori di Daybreak. Il pannello delle reliquie è opera di un amico, incluso con il suo consenso. Usala a tuo rischio e fai prima una copia dei salvataggi.
+Progetto amatoriale non ufficiale, non collegato a FromSoftware, Bandai Namco o agli autori di Daybreak. Il pannello delle reliquie è opera di kyrei71, incluso con il suo consenso. Usala a tuo rischio e fai prima una copia dei salvataggi.
 
 ## Licenza
 

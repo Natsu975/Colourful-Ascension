@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
 
 const CASA: &str = "Italiano e reliquie";
 /// (dove, dati, si sostituisce se c'e' gia')
-const FILE: [(&str, &[u8], bool); 7] = [
+const FILE: [(&str, &[u8], bool); 8] = [
     ("pannello_reliquie.dll", include_bytes!("../dati/pannello_reliquie.dll"), true),
     ("skin/dll/skin_personalizzate.dll", include_bytes!("../dati/skin_personalizzate.dll"), true),
     ("skin/dll/skin_nuove.txt", include_bytes!("../dati/skin_nuove.txt"), false),
@@ -11,6 +11,8 @@ const FILE: [(&str, &[u8], bool); 7] = [
     ("skin/mod/parts/METTI QUI LE SKIN.txt", include_bytes!("../dati/METTI QUI LE SKIN.txt"), false),
     ("testi/msg/itait/item_dlc01.msgbnd.dcx", include_bytes!("../dati/item_dlc01.msgbnd.dcx"), true),
     ("testi/msg/itait/menu_dlc01.msgbnd.dcx", include_bytes!("../dati/menu_dlc01.msgbnd.dcx"), true),
+    // senza questo il bottone Arena non compare
+    ("arena/catalogo.json", include_bytes!("../../arena/catalogo.json"), true),
 ];
 /// Salto al Colosseo comandato dal menu Arena: vale solo per la versione di Daybreak da cui e' stato fatto.
 const SALTO: [(&str, &[u8]); 4] = [

@@ -17,10 +17,10 @@ for p in pezzi:
         nome, w, h, m, my, _ = p['img']
         O.append(f'<div style="left:{x}px;top:{y}px;width:{w / 2 * sx}px;height:{h / 2 * sy}px;box-sizing:border-box;border-style:solid;border-width:{my / 2}px {m / 2}px;border-image:url({img}/{nome}.png) {my} {m} fill"></div>')
     elif t == 'img':
-        nome, w, h = p['img']; O.append(f'<img src="{img}/{nome}.png" style="left:{x}px;top:{y}px;width:{w / 2 * sx}px;height:{h / 2 * sy}px;opacity:{.31 if p["nome"][0] == "Q" else .43 if p["nome"] in ("Div", "Corsa") else 1}">')
+        nome, w, h = p['img']; O.append(f'<img src="{img}/{nome}.png" style="left:{x}px;top:{y}px;width:{w / 2 * sx}px;height:{h / 2 * sy}px;opacity:{.31 if p["nome"][0] == "Q" or p["nome"][0] == "L" and p["nome"][1:].isdigit() else .43 if p["nome"] in ("Div", "Corsa") or p["nome"][0] == "V" and p["nome"][1:].isdigit() and nome == "MENU_Cmn_scrollBar_00" else 1}">')
     elif t == 'testo':
         s = testo if testo != '\x01' else p['t']
-        O.append(f'<div style="left:{x}px;top:{y}px;width:{p["w"] - 4}px;padding:0 2px;text-align:{p["al"]};font:{p["px"] * .92}px/1.3 Garamond,Georgia;color:#c4c9ce;white-space:nowrap;transform:scale({sx},{sy});transform-origin:0 0">{html.escape(s)}</div>')
+        O.append(f'<div style="left:{x}px;top:{y}px;width:{p["w"] - 4}px;padding:0 2px;text-align:{p["al"]};font:{p["px"] * .92}px/1.3 Garamond,Georgia;color:#{bytes(p.get("colore", (196, 201, 206))).hex()};white-space:nowrap;transform:scale({sx},{sy});transform-origin:0 0">{html.escape(s)}</div>')
     else:
         k = [int(col[i:i + 2], 16) / 255 for i in (1, 3, 5)] if col else (1, 1, 1)
         c = lambda q: f'rgba({",".join(str(round(a * b)) for a, b in zip(q, k))},{q[3] / 255:.3f})'
@@ -33,4 +33,4 @@ for p in pezzi:
             d += f'<path fill-rule="evenodd" fill="{f}" d="' + ''.join('M' + 'L'.join(f'{a:.2f},{b:.2f}' for a, b in z) + 'Z' for z in contorni) + '"/>'
         O.append(f'<svg style="left:0;top:0;overflow:visible" width="1" height="1"><g transform="translate({x},{y}) scale({sx},{sy})">{g}{d}</g></svg>')
 fondo = f'url({sys.argv[5]}) 0 0/1920px' if len(sys.argv) > 5 else '#141828'
-open(sys.argv[4], 'w', encoding='utf-8').write(f'<meta charset="utf-8"><style>body{{margin:0;background:{fondo}}}div,img,svg{{position:absolute}}</style>' + ''.join(O)); print('ok', n)
+open(sys.argv[4], 'w', encoding='utf-8').write(f'<meta charset="utf-8"><style>body{{margin:0;overflow:hidden;background:{fondo}}}div,img,svg{{position:absolute}}</style>' + ''.join(O)); print('ok', n)

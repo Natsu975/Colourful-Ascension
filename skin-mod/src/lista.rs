@@ -116,7 +116,7 @@ static STATO: Mutex<Stato> = Mutex::new(Stato {
 
 /// Durata dell'apertura del selettore, in secondi.
 const DURATA: f32 = 0.18;
-type Riquadro = [f32; 4];
+pub type Riquadro = [f32; 4];
 /// Misura fra selettore chiuso (0) e aperto (1).
 fn fra<const N: usize>(v: [[i32; N]; 2], t: f32) -> [f32; N] {
     std::array::from_fn(|i| v[0][i] as f32 + (v[1][i] - v[0][i]) as f32 * t)
@@ -141,27 +141,27 @@ fn zona(aperto: bool, x: f32, y: f32) -> Zona {
 }
 /// Un elemento della schermata: dove sta, quanto e' ingrandito, di che colore e cosa c'e' scritto.
 #[derive(Clone, PartialEq, Debug)]
-struct Elemento {
-    nome: String,
-    x: f32,
-    y: f32,
-    sx: f32,
-    sy: f32,
-    colore: Option<Rgb>,
-    testo: Option<String>,
+pub struct Elemento {
+    pub nome: String,
+    pub x: f32,
+    pub y: f32,
+    pub sx: f32,
+    pub sy: f32,
+    pub colore: Option<Rgb>,
+    pub testo: Option<String>,
 }
 #[derive(Default)]
-struct Quadro(Vec<Elemento>);
+pub struct Quadro(pub Vec<Elemento>);
 impl Quadro {
-    fn scala(&mut self, nome: &str, x: f32, y: f32, sx: f32, sy: f32) -> &mut Elemento {
+    pub fn scala(&mut self, nome: &str, x: f32, y: f32, sx: f32, sy: f32) -> &mut Elemento {
         self.0.push(Elemento { nome: nome.into(), x, y, sx, sy, colore: None, testo: None });
         self.0.last_mut().unwrap()
     }
-    fn metti(&mut self, nome: &str, x: f32, y: f32) -> &mut Elemento {
+    pub fn metti(&mut self, nome: &str, x: f32, y: f32) -> &mut Elemento {
         self.scala(nome, x, y, 1.0, 1.0)
     }
     /// Cornice del gioco allargata fino a riempire il riquadro; senza riquadro esce dallo schermo.
-    fn cornice(&mut self, nome: &str, k: [f32; 3], r: Option<Riquadro>) {
+    pub fn cornice(&mut self, nome: &str, k: [f32; 3], r: Option<Riquadro>) {
         match r {
             Some([x, y, w, h]) => self.scala(nome, x - k[2], y - k[2], (w + 2.0 * k[2]) / k[0], (h + 2.0 * k[2]) / k[1]),
             None => self.metti(nome, FUORI, 0.0),
@@ -171,10 +171,11 @@ impl Quadro {
         self.metti(nome, x, y).testo = Some(t.into());
     }
 }
-const FUORI: f32 = -3000.0;
+pub const FUORI: f32 = -3000.0;
 /// Come sono adesso gli elementi sullo schermo: si toccano solo quelli che cambiano.
 static MESSI: Mutex<Option<HashMap<String, Elemento>>> = Mutex::new(None);
-unsafe fn porta(radice: usize, q: Quadro) -> usize {
+/// `gruppo`: la schermata a cui appartengono gli elementi, "Skin" o "Arena".
+pub unsafe fn porta(radice: usize, gruppo: &str, q: Quadro) -> usize {
     let mut m = MESSI.lock().unwrap();
     let messi = m.get_or_insert_default();
     let mut mancanti = 0;
@@ -183,7 +184,7 @@ unsafe fn porta(radice: usize, q: Quadro) -> usize {
         if prima == Some(&e) {
             continue;
         }
-        let Some(p) = Pezzo::trova(radice, &format!("Skin/{}", e.nome)) else {
+        let Some(p) = Pezzo::trova(radice, &format!("{gruppo}/{}", e.nome)) else {
             mancanti += 1;
             continue;
         };
@@ -197,7 +198,7 @@ unsafe fn porta(radice: usize, q: Quadro) -> usize {
             p.colora(c);
         }
         if let Some(t) = e.testo.as_ref().filter(|_| prima.is_none_or(|v| v.testo != e.testo)) {
-            if let Some(x) = Pezzo::trova(radice, &format!("Skin/{}/Text", e.nome)) {
+            if let Some(x) = Pezzo::trova(radice, &format!("{gruppo}/{}/Text", e.nome)) {
                 x.scrivi(t);
             }
         }
@@ -984,7 +985,6 @@ pub unsafe fn apri_con(d: usize, skin: String, v: Vec<parti::Parte>) {
         (s.pad, s.tasti) = (false, fuoco::Tasti::nuovi());
         // si riparte sempre col selettore chiuso
         (s.aperto, s.mosso, s.t, s.zona) = (false, None, 0.0, Zona::Niente);
-        *MESSI.lock().unwrap() = None;
         s.avviso.clear();
         s.codice = None;
         (s.dentro, s.scorri, s.sotto, s.clic) = ('T', 0, None, None);
@@ -993,6 +993,11 @@ pub unsafe fn apri_con(d: usize, skin: String, v: Vec<parti::Parte>) {
             s.accendi_controller();
         }
     }
+    apri_finestra(d, &FOTOGRAMMA);
+}
+/// Apre la nostra schermata sopra la finestra `d` del gioco; `fotogramma` la fa vivere.
+pub unsafe fn apri_finestra(d: usize, fotogramma: &'static Tabella) {
+    *MESSI.lock().unwrap() = None;
     let mut spec = Box::new(Memoria::<0x1400>([0; 0x1400]));
     let s = &mut *spec as *mut _ as usize;
     let zero = 0u16;
@@ -1005,7 +1010,7 @@ pub unsafe fn apri_con(d: usize, skin: String, v: Vec<parti::Parte>) {
     *((s + 0x11a8) as *mut usize) = d + 0x50;
     *((s + 0x11e8) as *mut usize) = 0;
     let fot = (s + 0xab0) as *mut Funzione;
-    fot.write(Funzione::nuova(&FOTOGRAMMA));
+    fot.write(Funzione::nuova(fotogramma));
     (*fot).pronta();
     let formato = largo("%s");
     // otto pulsanti fissi: il nome ce lo scriviamo sopra noi
@@ -1118,7 +1123,7 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
         s.anima(q.elapsed().as_secs_f32());
     }
     if s.ridisegna {
-        let mancanti = porta(dialogo + 0x120, s.quadro());
+        let mancanti = porta(dialogo + 0x120, "Skin", s.quadro());
         if std::mem::replace(&mut s.primo, false) {
             scrivi(&format!("[menu] finestra aperta, elementi non trovati {mancanti}, mouse {:?}", mouse::leggi()));
         }

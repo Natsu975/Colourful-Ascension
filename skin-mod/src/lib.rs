@@ -1,6 +1,8 @@
 //! "Modifica" (tasto 2) nel menu "Cambia aspetto": parti della skin e colori, con le liste originali del gioco.
 //! Indirizzi validi per Nightreign 1.03.3. Se i byte non corrispondono non si tocca niente.
 mod amici;
+mod arena;
+mod arena_dati;
 mod capelli;
 mod colore;
 mod comando;
@@ -75,6 +77,11 @@ azione!(RELIQUIE_PREMUTO, reliquie_premuto, (_i: *mut c_void) -> (), {
 azione!(START_PREMUTO, start_premuto, (_i: *mut c_void) -> (), {
     if !ripetuto() {
         ui::premuto();
+    }
+});
+azione!(ARENA_PREMUTO, arena_premuto, (_i: *mut c_void) -> (), {
+    if !ripetuto() {
+        ui::arena_premuta();
     }
 });
 azione!(PREMUTO, premuto, (_i: *mut c_void) -> (), {
@@ -179,6 +186,10 @@ fn installa() -> Result<(), String> {
     scrivi_memoria(rva(0x2c4fdc0 + 0x78), &(aggiorna as *const () as usize).to_le_bytes())
 }
 
+/// Cartella in cui sta questa dll.
+pub fn cartella_dll() -> Option<PathBuf> {
+    percorso(Some(HMODULE(MODULO.load(SeqCst) as *mut _))).parent().map(|p| p.to_path_buf())
+}
 fn percorso(m: Option<HMODULE>) -> PathBuf {
     let mut b = [0u16; MAX_PATH as usize * 4];
     let n = unsafe { GetModuleFileNameW(m, &mut b) } as usize;

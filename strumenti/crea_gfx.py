@@ -1,5 +1,5 @@
 """Crea la schermata "Modifica" partendo dalla lista di comandi del gioco (01_070_CommandList.gfx).
-uso: crea_gfx.py lista.gfx uscita.gfx [misure.rs [pezzi.json]]
+uso: crea_gfx.py lista.gfx uscita.gfx [misure.rs [pezzi.json [pezzi_arena.json]]]
 Cornici, pulsanti, caselle e sfondo sono immagini del gioco: cosi' seguono da sole il colore dell'interfaccia."""
 import json, struct, sys, math
 
@@ -101,6 +101,9 @@ TAGLI = dict(
     BOTTONE=('MENU_In_bg_21', 428, 108, 44, 40, 14), CURSORE=('MENU_In_Cursor_07', 428, 110, 50, 34, 11),
     CASELLA=('MENU_In_bg_10', 64, 64, 12, 12, 0), ANELLO=('MENU_In_Cursor_11', 50, 50, 14, 14, 3))
 SEMPLICI = dict(LINEA=('MENU_In_Line_00', 1220, 8), VERTICALE=('MENU_Cmn_scrollBar_00', 10, 1270), RIGA=('MENU_In_Cursor_12', 524, 86), FONDO=('MENU_Cmn_bg_01', 3840, 2160))
+# finestra dell'arena: lettera, quanti, che cosa; l'ordine e' quello di disegno
+ARENA = [('P', 4, 'PANN'), ('K', 26, 'CASELLA'), ('B', 2, 'BOTTONE'), ('C', 12, 'CURSORE'), ('L', 26, 'TENUE'), ('G', 10, 'LINEA'), ('V', 4, 'FILO'), ('T', 50, 'sinistra'), ('D', 40, 'grigia'), ('M', 34, 'centro')]
+VELO = 176                                        # quanto copre lo sfondo: 0 trasparente, 255 pieno
 def largo(t, px):
     """larghezza di una scritta nel carattere del gioco"""
     return px * sum(.62 if c.isupper() else {'i': .26, 'l': .26, ' ': .25, 't': .33, 'r': .35, 's': .37, 'e': .42, 'a': .42, 'm': .78}.get(c, .49) for c in t)
@@ -158,7 +161,7 @@ def schermata():
     def metti(char, nome, **j): S.append((char, nome)); J.append(dict(nome=nome, **j))
     def img(k, nome): metti(PEZ[k], nome, tipo='img9' if k in TAGLI else 'img', img=(TAGLI.get(k) or SEMPLICI[k]))
     def pezzo(ff, nome): a = nuovo(forma, ff); metti(nuovo(sprite, posa(1, a, 0, 0)), nome, tipo='forma', f=ff)
-    def scritta(w, h, px, al, t, nome): a = nuovo(testo, w, h, px, al, t); metti(nuovo(sprite, posa(1, a, 0, 0, 'Text')), nome, tipo='testo', w=w, px=px, al=al, t=t)
+    def scritta(w, h, px, al, t, nome, colore=(0xc4, 0xc9, 0xce)): a = nuovo(testo, w, h, px, al, t, colore); metti(nuovo(sprite, posa(1, a, 0, 0, 'Text')), nome, tipo='testo', w=w, px=px, al=al, t=t, colore=colore)
     B_ = (255, 255, 255, 255); LUCE = lambda h: ('v', 0, h, [(0, B_), (1, (0xcc, 0xcc, 0xcc, 255))])   # appena piu' scuro in basso
     # nello specchio lo sfondo e' quello del gioco, allo stesso posto, cosi' la lista sotto non si vede; nel menu di pausa resta trasparente
     x, y, w, h = G['PANNELLO'][0]; r = (x + 1, y + 1, w - 2, h - 2); m = nuovo(forma, [([ret(*r)], (12, 11, 14, 255))])
@@ -222,7 +225,20 @@ def schermata():
     strato('E3', 84, lambda t: spirito(t) * .66 + 3, 120); strato('E4', 84, lambda t: spirito(t) * .66, 235)
     scritta(110, 24, 15, 'center', 'Fiamme', 'E5'); scritta(110, 24, 15, 'center', 'Spiriti', 'E6')
     # tutto fuori dallo schermo finche' la mod non lo mette al suo posto
-    return F, J, nuovo(sprite, b''.join(posa(k + 1, s_, FUORI, 0, nm) for k, (s_, nm) in enumerate(S)))
+    insieme = lambda: nuovo(sprite, b''.join(posa(k + 1, s_, FUORI, 0, nm) for k, (s_, nm) in enumerate(S)))
+    skin, pezzi = insieme(), J[:]
+    # finestra dell'arena: mucchi di pezzi uguali, la mod prende quelli che servono
+    S.clear(); J.clear()
+    pezzo([([ret(0, 0, 100, 100)], (6, 9, 16, VELO))], 'Velo')
+    for lettera, quanti, che in ARENA:
+        for k in range(quanti):
+            nome = f'{lettera}{k}'
+            if che == 'sinistra': scritta(1500, 32, 20, 'left', '', nome)
+            elif che == 'grigia': scritta(1500, 32, 20, 'left', '', nome, (0x86, 0x89, 0x90))
+            elif che == 'centro': scritta(400, 28, 18, 'center', '', nome)
+            else: img(che, nome)
+    pezzo([([ret(0, 0, 5, 100, 2)], B_)], 'Z0'); img('ANELLO', 'F0')
+    return F, pezzi, [(skin, 'Skin'), (insieme(), 'Arena')], J
 
 out = []; nuovi = [54, 60, 66]
 for c, p, d in leggi(q, len(b)):
@@ -232,7 +248,7 @@ for c, p, d in leggi(q, len(b)):
     if c == 39:
         i, nf = struct.unpack('<HH', d[:4]); s = []
         if i == 27:                                                  # ItemList: la mod raggiunge solo quello che c'e' dentro
-            F, S, nostro = schermata(); out += F; s.append(posa(1, nostro, 0, 0, 'Skin'))
+            F, S, nostre, A = schermata(); out += F; s += [posa(p, *(i_, 0, 0, nm)) for p, (i_, nm) in zip((1, 3), nostre)]
         for c2, p2, e in leggi(p + 4, p + len(d)):
             if c2 == 26:
                 dp = prof(e)
@@ -268,5 +284,7 @@ if len(sys.argv) > 3:
     r += '/// Cornici allargabili: larghezza, altezza e margine vuoto a scala 1.\n' + ''.join(f'pub const {k}: [f32; 3] = [{w / 2}, {h / 2}, {m / 2}];\n' for k, (_, w, h, _, _, m) in TAGLI.items())
     r += ''.join(f'pub const {k}: [f32; 2] = [{w / 2}, {h / 2}];\n' for k, (_, w, h) in SEMPLICI.items() if k not in ('FONDO', 'TENUE', 'FILO'))
     r += f'pub const NOMI: [&str; {len(NOMI)}] = {NOMI};\n'.replace("'", '"')
-    open(sys.argv[3], 'w', newline='\n').write(r)
+    r += '/// Finestra dell\'arena: lettera e quantita\' di ogni mucchio di pezzi.\n' + f'pub const ARENA_PEZZI: [(&str, usize); {len(ARENA)}] = [' + ', '.join(f'("{a}", {k})' for a, k, _ in ARENA) + '];\n'
+    open(sys.argv[3], 'w', encoding='utf-8', newline='\n').write(r)
 if len(sys.argv) > 4: json.dump(S, open(sys.argv[4], 'w'))
+if len(sys.argv) > 5: json.dump(A, open(sys.argv[5], 'w'))

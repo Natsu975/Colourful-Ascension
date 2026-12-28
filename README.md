@@ -45,10 +45,13 @@ Dal menu di pausa, premi **4**.
 - Gli amici che hanno la mod vedono i tuoi colori e tu i loro
 
 ### Reliquie
-- Pannello per modificare gli effetti delle reliquie: **F6** con tastiera e mouse, **RT** (nel menu delle reliquie) con il controller. I tasti mostrati cambiano da soli
-- Comandi: frecce per muoverti, **F** conferma, **Q** indietro, **F7** salva
+- Finestra dentro il gioco per modificare la reliquia selezionata: **F6** con tastiera e mouse, **RT** (nel menu delle reliquie) con il controller
+- Mostra solo buff e malus permessi, con icone, ricerca e categorie
+- Un indicatore verde o rosso dice se la reliquia è in regola
+- Aggiungendo un buff, una reliquia piccola diventa da sola quella più grande
+- Le modifiche si salvano da sole quando chiudi, se la reliquia è in regola
 
-![Pannello per modificare una reliquia](immagini/reliquie.jpg)
+![Finestra per modificare una reliquia](immagini/reliquie.jpg)
 
 ### Altro
 - Testi in italiano adattati a Daybreak

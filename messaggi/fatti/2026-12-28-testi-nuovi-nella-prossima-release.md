@@ -15,3 +15,8 @@ Non prenderli da una copia già installata, come dice ora `COMPILARE.md`: lì po
 Non serve una release solo per questo: basta includerli nella prossima.
 ## Verificato
 `crea.py` crea i due file senza errori; rispetto alla 1.0 cambiano solo 83 punti, tutti voluti. Non ancora visti in partita. Che la 1.3 contenga i testi vecchi è dedotto dall'orario di uscita: non l'ho aperta.
+
+## Risposta
+**Da:** Natsu975
+
+Fatto: la 1.4 contiene i testi ricreati con `crea.py` (confrontati, identici a quelli dell'installatore). Aggiornata anche la riga in `COMPILARE.md`.

@@ -24,10 +24,10 @@ Incorpora dei file che qui non ci sono, perché derivano dal gioco o sono di alt
 
 - `skin_personalizzate.dll`: compilata qui sopra
 - `01_071_SkinEditor.gfx`: generata con `strumenti/crea_gfx.py` dal file `01_070_CommandList.gfx` del gioco
-- `item_dlc01.msgbnd.dcx` e `menu_dlc01.msgbnd.dcx`: testi in italiano
+- `item_dlc01.msgbnd.dcx` e `menu_dlc01.msgbnd.dcx`: testi in italiano, creati con `traduzione/crea.py` (vedi `traduzione/LEGGIMI.md`)
 - `pannello_reliquie.dll`: pannello delle reliquie
 
-Si trovano tutti nella cartella `Italiano e reliquie` di una copia già installata. Poi:
+I testi vanno sempre ricreati: in una copia già installata possono esserci quelli vecchi. Il pannello si trova nella cartella `Italiano e reliquie`. Poi:
 
 ```
 cd installatore

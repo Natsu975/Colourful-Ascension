@@ -206,7 +206,7 @@ fn main() {
                 match installa(&d) {
                     Ok(p) => {
                         println!("\nFATTO. Avvia il gioco come hai sempre fatto.\nProfili aggiornati: {}", p.join(", "));
-                        println!("\nNel gioco: specchio > Cambia aspetto > 2 per i colori, F6 per le reliquie.");
+                        println!("\nNel gioco: specchio > Cambia aspetto > 2 per i colori, F6 (o R3 per 3 secondi) per le reliquie.");
                         break;
                     }
                     Err(e) => {

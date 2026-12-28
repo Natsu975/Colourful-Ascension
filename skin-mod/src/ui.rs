@@ -415,11 +415,11 @@ unsafe extern "system" fn riti_base(d: usize, dt: f32, x: usize) -> usize {
 }
 unsafe fn voce_riti(d: usize) {
     if !ha_voce(d, &crate::RELIQUIE_PREMUTO) {
-        crate::aggiungi_tasto(d, "Modifica reliquie (F6)", TASTO_RELIQUIE, &crate::RELIQUIE_PREMUTO);
+        // il tasto mostrato, F6 o R3, lo sceglie `icone`
+        crate::aggiungi_tasto(d, "Modifica reliquie", crate::icone::CODICE_RELIQUIE, &crate::RELIQUIE_PREMUTO);
         scrivi(&format!("[reliquie] voce aggiunta al menu {:#x}", leggi(d).wrapping_sub(rva(0))));
     }
 }
-const TASTO_RELIQUIE: u32 = 0xd8; // H
 /// La nostra azione e' gia' fra i comandi della scheda?
 fn ha_voce(s: usize, azione: &'static Tabella) -> bool {
     let (a, z) = (leggi(s + 0x208), leggi(s + 0x210));

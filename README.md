@@ -25,7 +25,7 @@ Allo specchio, in **Cambia aspetto**, premi **2**.
 - Gli amici che hanno la mod vedono i tuoi colori e tu i loro
 
 ### Reliquie
-- Pannello con **F6** per modificare gli effetti delle reliquie, con tastiera, mouse o controller
+- Pannello per modificare gli effetti delle reliquie: **F6** con tastiera e mouse, **R3 per 3 secondi** con il controller. I tasti mostrati cambiano da soli
 - Comandi: frecce per muoverti, **F** conferma, **Q** indietro, **F7** salva
 
 ### Altro

@@ -3,8 +3,10 @@
 mod amici;
 mod capelli;
 mod colore;
+mod comando;
 mod effetti;
 mod gioco;
+mod icone;
 mod lista;
 mod misure;
 mod mouse;
@@ -195,6 +197,9 @@ pub extern "C" fn skin_init() -> bool {
             scrivi(&match installa() {
                 Ok(()) => {
                     tasti::avvia();
+                    if let Err(x) = icone::installa() {
+                        scrivi(&format!("[reliquie] tasti del gioco nel menu non attivi: {x}"));
+                    }
                     if let Err(x) = ui::installa() {
                         scrivi(&format!("[interfaccia] voce non aggiunta: {x}"));
                     }

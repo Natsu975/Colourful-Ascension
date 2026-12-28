@@ -14,11 +14,6 @@ use windows::Win32::{
     },
 };
 
-static MOSSO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Il puntatore si e' spostato dall'ultima domanda?
-pub fn mosso() -> bool {
-    MOSSO.swap(false, SeqCst)
-}
 /// Rotella girata mentre il gioco e' fermo (120 per scatto).
 pub static ROTELLA: AtomicI32 = AtomicI32::new(0);
 static ASCOLTO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -188,9 +183,6 @@ impl Topo {
         let mut c = POINT::default();
         let ok = unsafe { GetCursorPos(&mut c).is_ok() && ScreenToClient(GetForegroundWindow(), &mut c).as_bool() };
         let mosso = ok && (c.x, c.y) != self.dove;
-        if mosso && self.dove != (0, 0) {
-            MOSSO.store(true, SeqCst);
-        }
         self.dove = (c.x, c.y);
         let sotto = quadro.sotto(c.x as f32, c.y as f32).filter(|n| ok && (0..quante).contains(n));
         // negli elenchi la riga scelta va al centro: seguire il puntatore li farebbe scorrere da soli, quindi vale solo il clic

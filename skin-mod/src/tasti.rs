@@ -41,7 +41,11 @@ const TASTI: [(i32, u32); 14] = [
     (0x21, 0x40),  // PagSu = LT
     (0x22, 0x80),  // PagGiu' = RT
 ];
-/// Il pannello si apre dopo 400 ms di R3 da solo: un tocco di F6 vale una pressione un po' piu' lunga.
+/// Dove il pannello confronta da quanto si tiene R3 (`cmp rax, 399`): con il controller servono tre secondi.
+const SOGLIA: usize = 0x10c04;
+const TIENI_R3: u32 = 2999;
+/// Con F6 il pannello si apre subito: si finge R3 per un attimo e intanto si accorcia l'attesa.
+const SUBITO: u32 = 50;
 const DURATA: u64 = 600;
 
 const POSTO: usize = 0x15dd840 + 3 * 0x18; // controller, +8 tasti, +0x10 ora dell'ultima lettura
@@ -96,6 +100,10 @@ unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
             std::ptr::write_bytes(p, 0, 256);
         }
     }
+    if (n == 16 || n == 20) && r >= 0 && !p.is_null() {
+        let [x, y] = (p as *const [i32; 2]).read_unaligned();
+        crate::comando::MOUSE.fetch_add(x.unsigned_abs() + y.unsigned_abs(), SeqCst);
+    }
     // mouse (DIMOUSESTATE e DIMOUSESTATE2): x, y, rotella, pulsanti
     if (n == 16 || n == 20) && r >= 0 && !p.is_null() && BLOCCO.load(SeqCst) {
         topo::ROTELLA.fetch_add((p.add(8) as *const i32).read_unaligned(), SeqCst);
@@ -149,6 +157,14 @@ unsafe fn devia_tastiera() -> Result<(), String> {
     scrivi_memoria(t + 10 * 8, &(eventi as *const () as usize).to_le_bytes())
 }
 
+fn attesa_giusta(v: usize) -> bool {
+    v & 0xffff_ffff_ffff == 0x018f_3d48
+}
+fn metti_attesa(p: usize, ms: u32) {
+    if let Err(x) = scrivi_memoria(p + SOGLIA + 2, &ms.to_le_bytes()) {
+        scrivi(&format!("[reliquie] attesa di R3 non cambiata: {x}"));
+    }
+}
 fn in_primo_piano() -> bool {
     unsafe {
         let mut pid = 0;
@@ -194,7 +210,16 @@ pub fn avvia() {
         if let Err(x) = vesti::installa(p) {
             scrivi(&format!("[reliquie] tasti da PC non attivi: {x}"));
         }
-        // tasti premuti adesso su un controller vero
+        let attesa = attesa_giusta(leggi(p + SOGLIA));
+        if attesa {
+            metti_attesa(p, TIENI_R3);
+            scrivi("[reliquie] con il controller il pannello si apre tenendo R3 per 3 secondi");
+        } else {
+            scrivi("[reliquie] attesa di R3 non trovata: resta quella del pannello");
+        }
+        let mut comando = crate::comando::Comando::nuovo();
+        let mut era_tastiera = None;
+        // tasti premuti adesso su un controller letto da Steam
         let controller = || {
             let ora = GetTickCount64();
             (0..4).any(|i| {
@@ -222,13 +247,17 @@ pub fn avvia() {
             if let Some(t) = mouse.as_mut() {
                 m |= t.giro(p, a, ora, davanti);
             }
-            if m != 0 || (a && davanti && topo::mosso()) {
-                vesti::TASTIERA.store(true, SeqCst);
-            } else if controller() {
-                vesti::TASTIERA.store(false, SeqCst);
+            comando.guarda(davanti, ora, controller());
+            let t = vesti::TASTIERA.load(SeqCst);
+            if era_tastiera != Some(t) {
+                era_tastiera = Some(t);
+                scrivi(if t { "[reliquie] comandi: tastiera e mouse" } else { "[reliquie] comandi: controller" });
             }
             if leggi(p + POSTO) != 0 {
                 continue; // posto occupato da un quarto controller
+            }
+            if attesa && (m == R3) != (prima == R3) {
+                metti_attesa(p, if m == R3 { SUBITO } else { TIENI_R3 });
             }
             if m != 0 || prima != 0 {
                 tasti.store(m, SeqCst);
@@ -301,8 +330,10 @@ mod prove {
     fn firme_del_pannello() {
         let Ok(p) = std::env::var("PANNELLO") else { return };
         let b = std::fs::read(p).unwrap();
+        let a = |r: usize| u64::from_le_bytes(b[r - 4096 + 1024..][..8].try_into().unwrap());
         for (r, v) in FIRME {
-            assert_eq!(u64::from_le_bytes(b[r - 4096 + 1024..][..8].try_into().unwrap()), v, "{r:#x}");
+            assert_eq!(a(r), v, "{r:#x}");
         }
+        assert!(attesa_giusta(a(SOGLIA) as usize), "{:#x}", a(SOGLIA));
     }
 }

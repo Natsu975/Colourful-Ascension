@@ -1,6 +1,6 @@
 //! Aspetto del pannello delle reliquie: tasti della tastiera al posto di quelli del controller
 //! quando si usano tastiera e mouse, e lo stesso colore scelto per l'interfaccia del gioco.
-use crate::{colore::{dal_blu, Rgb}, gioco::*, scrivi, ui};
+use crate::{colore::{dal_blu, Rgb}, gioco::*, icone, scrivi, ui};
 use std::{
     ffi::CStr,
     sync::{
@@ -10,7 +10,7 @@ use std::{
 };
 
 /// Ultimo comando usato: tastiera o mouse (altrimenti controller).
-pub static TASTIERA: AtomicBool = AtomicBool::new(false);
+pub static TASTIERA: AtomicBool = AtomicBool::new(true);
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static COLORE: Mutex<(u32, Option<Rgb>)> = Mutex::new((0, None));
 
@@ -18,24 +18,20 @@ const TASTO: usize = 0xc3a0;
 const DISEGNA: usize = 0xc1e40;
 const SITI: [usize; 10] = [0x146cc, 0x1470a, 0x1472c, 0x1474e, 0x15697, 0x156df, 0x15982, 0x159ae, 0x159e7, 0x173f3];
 
-fn da_pc(t: &CStr) -> Option<&'static CStr> {
-    Some(match t.to_bytes() {
-        b"A" => c"F",
-        b"B" => c"Q",
-        b"X" => c"F7",
-        b"Y" => c"F8",
-        b"LB" => c"F1",
-        b"RB" => c"F2",
-        b"LB RB" => c"F1 F2",
-        b"LT RT" => c"PagSu PagGiu",
-        _ => return None,
-    })
-}
 type Tasto = unsafe extern "system" fn(usize, usize, f32, *const i8, *const i8);
+/// `c`: variabili prese in prestito dal pannello, altezza della scritta a +0 e disegno a +0x10; `x`: punto da cui scrivere, che va avanti.
 unsafe extern "system" fn tasto(c: usize, x: usize, y: f32, nome: *const i8, testo: *const i8) {
-    let nome = if TASTIERA.load(SeqCst) { da_pc(CStr::from_ptr(nome)).map_or(nome, |t| t.as_ptr()) } else { nome };
-    let p = BASE.load(SeqCst) + TASTO;
-    std::mem::transmute::<usize, Tasto>(p)(c, x, y, nome, testo)
+    let base = BASE.load(SeqCst);
+    let originale = std::mem::transmute::<usize, Tasto>(base + TASTO);
+    let s = f32::from_bits(leggi(leggi(c)) as u32);
+    let lista = leggi(leggi(leggi(c + 0x10)));
+    let numeri = icone::numeri(CStr::from_ptr(nome).to_bytes(), TASTIERA.load(SeqCst));
+    let fatto = match numeri {
+        Some(n) if lista != 0 && s > 1. && s < 400. => icone::disegna(base, lista, &mut *(x as *mut f32), y, s, n),
+        _ => false,
+    };
+    // senza nome il pannello aggiunge solo la scritta
+    originale(c, x, y, if fatto { c"".as_ptr() } else { nome }, testo)
 }
 type Disegna = unsafe extern "system" fn(usize, usize);
 /// Prima di mandare il disegno alla scheda video: `d` e' l'ImDrawData del pannello.
@@ -168,12 +164,6 @@ pub fn installa(p: usize) -> Result<(), String> {
 #[cfg(test)]
 mod prove {
     use super::*;
-    #[test]
-    fn tasti_del_pannello() {
-        for (a, z) in [(c"A", Some(c"F")), (c"LT RT", Some(c"PagSu PagGiu")), (c"LB RB", Some(c"F1 F2")), (c"?", None)] {
-            assert_eq!(da_pc(a), z);
-        }
-    }
     #[test]
     fn colora_i_vertici() {
         let mut v = [0u8; 60];

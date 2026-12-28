@@ -5,7 +5,7 @@
 use crate::{gioco::*, scena::Pezzo, scrivi};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::OnceLock,
+    sync::{atomic::{AtomicUsize, Ordering::SeqCst}, OnceLock},
 };
 
 const PROFONDO: u32 = 100;
@@ -90,6 +90,31 @@ unsafe extern "system" fn dettagli(riquadro: usize, voce: usize) -> usize {
     }
     r
 }
+/// La schermata delle spedizioni nascosta mentre c'e' l'arena; 0 = nessuna. Resta aperta: il gioco non deve ricaricarla.
+static NASCOSTA: AtomicUsize = AtomicUsize::new(0);
+/// La lista e, se si riconosce, la schermata che la contiene, con titolo e schede.
+unsafe fn si_vede(d: usize, si: bool) {
+    let sopra = leggi(leggi(d + 0xfc0) + 8);
+    for s in [d, sopra] {
+        if [0x2c5e408, 0x2c60178].contains(&leggi(s).wrapping_sub(rva(0))) && leggi(s + 0x120) == rva(0x2be4990) {
+            f::<unsafe extern "system" fn(usize, bool)>(0x777770)(s + 0x120, si);
+        }
+    }
+}
+/// Rimette in vista la schermata. Si chiama appena si preme indietro, quando c'e' ancora di sicuro.
+pub unsafe fn rivela() {
+    let d = NASCOSTA.swap(0, SeqCst);
+    if d != 0 {
+        si_vede(d, true);
+    }
+}
+/// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
+unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
+    if NASCOSTA.load(SeqCst) == d && !crate::arena::viva() {
+        rivela();
+    }
+    f::<unsafe extern "system" fn(usize, f32, usize) -> usize>(0x9e81d0)(d, dt, x)
+}
 /// OK, o clic, sulla lista.
 unsafe extern "system" fn ok(d: usize) {
     let aperta = catch_unwind(AssertUnwindSafe(|| {
@@ -105,7 +130,10 @@ unsafe extern "system" fn ok(d: usize) {
         }
         if !crate::ripetuto() {
             crate::ui::prepara_fogli();
-            crate::arena::apri(d);
+            if crate::arena::apri(d) {
+                NASCOSTA.store(d, SeqCst);
+                si_vede(d, false);
+            }
         }
         true
     }));
@@ -118,9 +146,14 @@ pub fn installa() -> Result<(), String> {
     if leggi(posto) != rva(0x8db570) {
         return Err("lista delle spedizioni diversa dal previsto".into());
     }
+    let giro = rva(0x2c5e408 + 0x78);
+    if leggi(giro) != rva(0x9e81d0) {
+        return Err("schermata delle spedizioni diversa dal previsto".into());
+    }
     controlla(0x9e77c0, &[0x4c, 0x8b, 0xc2, 0x48])?;
     // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
     scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
+    scrivi_memoria(giro, &(aggiorna as *const () as usize).to_le_bytes())?;
     for sito in [0x9ef319, 0x9ea3af, 0x9ea940, 0x9e892e] {
         devia_chiamata(sito, 0x9ff3c0, dettagli as *const () as usize)?;
     }

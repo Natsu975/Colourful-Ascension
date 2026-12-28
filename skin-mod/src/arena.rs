@@ -1001,21 +1001,22 @@ impl Stato {
         }
         Some(e)
     }
+    /// I tasti in piu': OK e Indietro li scrive gia' il gioco, nella sua barra li' accanto.
     fn guida(&self) -> String {
         if self.scrive {
             return "Scrivi parte del nome   Invio: vai all'elenco   Esc: annulla".into();
         }
-        let [a, b, lb, rb, lt, rt, y] = match (self.fonte, self.ps) {
-            (Fonte::Controller, true) => ["Croce", "Cerchio", "L1", "R1", "L2", "R2", "Triangolo"],
-            (Fonte::Controller, _) => ["A", "B", "LB", "RB", "LT", "RT", "Y"],
-            _ => ["F", "Q", "F1", "F2", "1", "2", "3"],
+        let [lb, rb, lt, rt, y] = match (self.fonte, self.ps) {
+            (Fonte::Controller, true) => ["L1", "R1", "L2", "R2", "Triangolo"],
+            (Fonte::Controller, _) => ["LB", "RB", "LT", "RT", "Y"],
+            _ => ["F1", "F2", "1", "2", "3"],
         };
         let gira = match self.menu {
             Some(0) => format!("   {lt} {rt}: categoria"),
             Some(2) if self.s.modo == SCELTE => format!("   {lt} {rt}: {}", if self.effetti { "categoria" } else { "tipo" }),
             _ => String::new(),
         };
-        format!("{a}: scegli   {b}: indietro   {lb} {rb}: menu{gira}   {y}: accendi o spegni")
+        format!("{lb} {rb}: menu{gira}   {y}: accendi o spegni")
     }
     pub fn vista(&self) -> Vista {
         self.vista_a(self.t)
@@ -1078,7 +1079,7 @@ impl Stato {
             let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da confermare", true) } else if self.s.attiva { ("Scelta salvata", true) } else { ("Arena spenta: parte una spedizione normale", true) };
             z.scritta(x + 26.0, 896.0, 1200.0, 20.0, grigio, t);
             z.scritta(x + 26.0, 923.0, 1200.0, 16.0, true, &Motore::dice(&self.motore));
-            z.scritta(x + 26.0, 953.0, 1400.0, 17.0, false, &self.guida());
+            z.scritta(x + 580.0, 947.0, 900.0, 17.0, true, &self.guida());
             let r = [x + w - 24.0 - 210.0, 896.0, 210.0, 46.0];
             z.cornice(P::Bottone, r);
             if self.cambiata() && perche.is_empty() {
@@ -1126,6 +1127,8 @@ struct Aperta {
     mouse: (f32, f32),
     /// La tastiera resta nascosta al gioco finche' il tasto indietro non viene lasciato.
     nascosta: bool,
+    /// Fuori dai menu e col tasto indietro lasciato: la prossima volta che si preme si esce.
+    libera: bool,
     ridisegna: bool,
     primo: bool,
 }
@@ -1135,10 +1138,19 @@ static APERTA: Mutex<Option<Aperta>> = Mutex::new(None);
 pub fn presente() -> bool {
     cartella().is_some_and(|c| c.join("catalogo.json").is_file())
 }
-/// `d`: la finestra del gioco da cui si apre.
-pub unsafe fn apri(d: usize) {
+/// Ora dell'ultimo fotogramma: la finestra la chiude il gioco, senza dirlo.
+static ULTIMO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn adesso() -> u64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+}
+pub fn viva() -> bool {
+    adesso() < ULTIMO.load(std::sync::atomic::Ordering::SeqCst)
+}
+/// `d`: la finestra del gioco da cui si apre. Vero se si apre.
+pub unsafe fn apri(d: usize) -> bool {
     let Some(c) = leggi_file("catalogo.json").and_then(|t| Catalogo::da(&t)) else {
-        return scrivi("[arena] catalogo.json mancante o rotto");
+        scrivi("[arena] catalogo.json mancante o rotto");
+        return false;
     };
     let scelta = leggi_file("scelta.json").and_then(|t| Scelta::da(&t, &c));
     let motore = leggi_file("stato.json").and_then(|t| Motore::da(&t));
@@ -1148,23 +1160,11 @@ pub unsafe fn apri(d: usize) {
         (s.fonte, s.fuoco, s.ps) = (Fonte::Controller, Some(Az::Capo(0)), icone::playstation());
     }
     let m = mouse::leggi().map_or((0.0, 0.0), |m| (m.x, m.y));
-    *APERTA.lock().unwrap() = Some(Aperta {
-        s,
-        ultimo: Instant::now(),
-        motore: Instant::now(),
-        comandi: comando::Comando::nuovo(),
-        pad: fuoco::Tasti::nuovi(),
-        tastiera: fuoco::Tasti::nuovi(),
-        giu: vec![],
-        cancella: 0.0,
-        strada: comando::STRADA.load(std::sync::atomic::Ordering::SeqCst),
-        sinistro: true,
-        mouse: m,
-        nascosta: false,
-        ridisegna: true,
-        primo: true,
-    });
+    *APERTA.lock().unwrap() = Some(Aperta::nuova(s, m));
+    // un secondo e mezzo perche' il gioco la crei; poi vale l'ultimo fotogramma
+    ULTIMO.store(adesso() + 1500, std::sync::atomic::Ordering::SeqCst);
     crate::lista::apri_finestra(d, &FOTOGRAMMA);
+    true
 }
 fn premuto(t: i32) -> bool {
     unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(t) < 0 }
@@ -1179,6 +1179,25 @@ fn di_scrittura() -> Vec<i32> {
     [0x08, 0x0d, 0x1b, 0x20, 0x28].into_iter().chain(0x30..=0x39).chain(0x41..=0x5a).filter(|t| premuto(*t)).collect()
 }
 impl Aperta {
+    fn nuova(s: Stato, mouse: (f32, f32)) -> Self {
+        Aperta {
+            s,
+            ultimo: Instant::now(),
+            motore: Instant::now(),
+            comandi: comando::Comando::nuovo(),
+            pad: fuoco::Tasti::nuovi(),
+            tastiera: fuoco::Tasti::nuovi(),
+            giu: vec![],
+            cancella: 0.0,
+            strada: comando::STRADA.load(std::sync::atomic::Ordering::SeqCst),
+            sinistro: true,
+            mouse,
+            nascosta: false,
+            libera: false,
+            ridisegna: true,
+            primo: true,
+        }
+    }
     fn scrittura(&mut self, dt: f32) {
         let giu = di_scrittura();
         for t in giu.iter().filter(|t| !self.giu.contains(t)) {
@@ -1226,7 +1245,9 @@ impl Aperta {
         }
     }
     fn col_mouse(&mut self, m: mouse::Mouse, mosso: bool, scatti: i32) {
-        let clic = m.sinistro && !std::mem::replace(&mut self.sinistro, m.sinistro);
+        // si segna sempre com'e' il pulsante, anche quando viene lasciato: all'apertura risulta ancora premuto
+        let prima = std::mem::replace(&mut self.sinistro, m.sinistro);
+        let clic = m.sinistro && !prima;
         if !m.sinistro {
             self.s.presa = None;
         }
@@ -1312,6 +1333,11 @@ impl Aperta {
         self.col_mouse(m, mosso, scatti);
         // indietro chiude la finestra del gioco solo da fuori dai menu
         let fuori = self.s.fuori();
+        let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51) || premuto(0x1b);
+        let libera = std::mem::replace(&mut self.libera, fuori && !indietro_ora);
+        if fuori && libera && indietro_ora {
+            unsafe { crate::spedizioni::rivela() };
+        }
         indietro::giro(!fuori, leve.tasti, ora);
         self.nascosta = !fuori || (self.nascosta && [0x51, 0x1b, 0x0d].into_iter().any(premuto));
         if self.nascosta {
@@ -1322,6 +1348,7 @@ impl Aperta {
 azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usize) -> (), {
     let mut a = APERTA.lock().unwrap();
     let Some(a) = a.as_mut() else { return };
+    ULTIMO.store(adesso() + 120, std::sync::atomic::Ordering::SeqCst);
     a.giro();
     if std::mem::replace(&mut a.ridisegna, false) {
         let v = a.s.vista();
@@ -1390,6 +1417,21 @@ mod prove {
         s.scorri = scorri;
         let mancano: Vec<_> = tutte.iter().filter(|a| !viste.contains(a)).collect();
         assert!(mancano.is_empty(), "{dove}: non si arriva a {mancano:?}");
+    }
+    /// Il clic che ha aperto la finestra non conta; dopo averlo lasciato, ogni clic vale una volta.
+    #[test]
+    fn clic_del_mouse() {
+        let mut a = Aperta::nuova(pronto(None), (0.0, 0.0));
+        let r = a.s.vista().zone.iter().find(|z| z.1 == Az::Capo(0)).unwrap().0;
+        let m = |sinistro| mouse::Mouse { x: r[0] + r[2] / 2.0, y: r[1] + r[3] / 2.0, sinistro, destro: false };
+        a.col_mouse(m(true), true, 0);
+        assert_eq!(a.s.menu, None);
+        a.col_mouse(m(false), false, 0);
+        a.col_mouse(m(true), false, 0);
+        assert_eq!(a.s.menu, Some(0));
+        a.s.allarga(None);
+        a.col_mouse(m(true), false, 0);
+        assert_eq!(a.s.menu, None, "tenuto premuto non riclicca");
     }
     #[test]
     fn si_arriva_dappertutto() {

@@ -72,7 +72,7 @@ fn racconta(v: Visto) -> (&'static str, &'static str) {
     match v {
         Visto { spedizione: true, arena: true, boss: true, .. } => ("dal_boss", ""),
         Visto { spedizione: true, arena: true, .. } => ("in_viaggio", ""),
-        Visto { attiva: true, .. } => ("pronta", "Si va al Colosseo. Per ora il boss è il Cavaliere del Crogiolo"),
+        Visto { attiva: true, .. } => ("pronta", "Colosseo, boss: Cavaliere del Crogiolo"),
         _ => ("spenta", ""),
     }
 }

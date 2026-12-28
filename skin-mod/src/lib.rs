@@ -5,6 +5,7 @@ mod capelli;
 mod colore;
 mod comando;
 mod effetti;
+mod fuoco;
 mod gioco;
 mod icone;
 mod lista;

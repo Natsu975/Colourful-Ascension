@@ -124,6 +124,16 @@ unsafe fn icona(numero: u32) -> Option<Icona> {
     let dove = [a as i32, (a >> 32) as i32, b as i32, (b >> 32) as i32];
     (dove[2] > dove[0] && dove[3] > dove[1] && dove[0] >= 0 && dove[1] >= 0).then_some(Icona { foglio, dove })
 }
+/// Il gioco sta usando le icone PlayStation? Lo dice il nome del foglio da cui prende il tasto di conferma.
+pub fn playstation() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    let foglio = unsafe { icona(2002) }.map_or(String::new(), |i| i.foglio);
+    scrivi(&format!("[menu] icone del controller: {foglio}"));
+    let f = foglio.to_lowercase();
+    ["ps4", "ps5", "_ps", "dual", "sony"].iter().any(|x| f.contains(x))
+}
 /// Foglio di icone del gioco reso visibile al pannello, che ha un elenco tutto suo di texture.
 struct Foglio {
     nome: String,

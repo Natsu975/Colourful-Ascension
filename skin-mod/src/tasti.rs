@@ -103,6 +103,7 @@ unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
     if (n == 16 || n == 20) && r >= 0 && !p.is_null() {
         let [x, y] = (p as *const [i32; 2]).read_unaligned();
         crate::comando::MOUSE.fetch_add(x.unsigned_abs() + y.unsigned_abs(), SeqCst);
+        crate::comando::STRADA.fetch_add(x.unsigned_abs() + y.unsigned_abs(), SeqCst);
     }
     // mouse (DIMOUSESTATE e DIMOUSESTATE2): x, y, rotella, pulsanti
     if (n == 16 || n == 20) && r >= 0 && !p.is_null() && BLOCCO.load(SeqCst) {
@@ -165,6 +166,16 @@ fn metti_attesa(p: usize, ms: u32) {
         scrivi(&format!("[reliquie] attesa di R3 non cambiata: {x}"));
     }
 }
+static PANNELLO: AtomicUsize = AtomicUsize::new(0);
+/// Tasti premuti adesso su un controller letto da Steam, come li raccoglie il pannello (stessi numeri di `TASTI`).
+pub fn da_steam() -> u32 {
+    let p = PANNELLO.load(SeqCst);
+    if p == 0 {
+        return 0;
+    }
+    let ora = unsafe { GetTickCount64() };
+    (0..4).map(|i| p + POSTO - i * 0x18).filter(|q| leggi(*q) != 0 && ora.saturating_sub(leggi(q + 0x10) as u64) < 300).fold(0, |m, q| m | leggi(q + 8) as u32)
+}
 fn in_primo_piano() -> bool {
     unsafe {
         let mut pid = 0;
@@ -219,14 +230,8 @@ pub fn avvia() {
         }
         let mut comando = crate::comando::Comando::nuovo();
         let mut era_tastiera = None;
-        // tasti premuti adesso su un controller letto da Steam
-        let controller = || {
-            let ora = GetTickCount64();
-            (0..4).any(|i| {
-                let q = p + POSTO - i * 0x18;
-                leggi(q) != 0 && leggi(q + 8) & 0xffff_ffff != 0 && ora.saturating_sub(leggi(q + 0x10) as u64) < 300
-            })
-        };
+        PANNELLO.store(p, SeqCst);
+        let controller = || da_steam() != 0;
         let aperto = || APERTO.iter().any(|a| (*((p + a) as *const AtomicU8)).load(SeqCst) != 0);
         let tasti = &*((p + POSTO + 8) as *const AtomicU32);
         let quando = &*((p + POSTO + 0x10) as *const AtomicU64);

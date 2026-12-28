@@ -192,6 +192,9 @@ pub fn salva(t: &Trovata, id: u32, b: &Buff) -> Result<(), &'static str> {
     Err("scrittura non riuscita, rimessa com'era")
 }
 impl Trovata {
+    pub fn nessuna() -> Self {
+        Trovata { codice: 0, id: 0, b: [crate::reliquie::VUOTO; 6], originali: vec![] }
+    }
     /// Com'e' dopo averla salvata.
     pub fn cambiata(&self, id: u32, b: Buff) -> Self {
         Trovata { id, b, ..self.clone() }

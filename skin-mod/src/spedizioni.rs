@@ -97,7 +97,7 @@ static NASCOSTA: AtomicUsize = AtomicUsize::new(0);
 unsafe fn si_vede(d: usize, si: bool) {
     let sopra = leggi(leggi(d + 0xfc0) + 8);
     for s in [d, sopra] {
-        if [0x2c5e408, 0x2c60178].contains(&leggi(s).wrapping_sub(rva(0))) && leggi(s + 0x120) == rva(0x2be4990) {
+        if [0x2c5e408, 0x2c60178, 0x2c4b078, 0x2c4a6e8].contains(&leggi(s).wrapping_sub(rva(0))) && leggi(s + 0x120) == rva(0x2be4990) {
             f::<unsafe extern "system" fn(usize, bool)>(0x777770)(s + 0x120, si);
         }
     }
@@ -109,6 +109,17 @@ pub unsafe fn nascondi() {
     if d != 0 {
         NASCOSTA.store(d, SeqCst);
         si_vede(d, false);
+    }
+}
+/// Nasconde la schermata `d` finche' c'e' una nostra finestra.
+pub unsafe fn nascondi_questa(d: usize) {
+    SOTTO.store(d, SeqCst);
+    nascondi();
+}
+/// A ogni fotogramma di `d`: se la nostra finestra non c'e' piu', torna in vista.
+pub unsafe fn rivela_se(d: usize) {
+    if NASCOSTA.load(SeqCst) == d && !crate::finestra::viva() {
+        rivela();
     }
 }
 /// Rimette in vista la schermata. Si chiama appena si preme indietro, quando c'e' ancora di sicuro.
@@ -175,8 +186,7 @@ unsafe extern "system" fn ok(d: usize) {
         if !crate::ripetuto() {
             crate::ui::prepara_fogli();
             if crate::arena::apri(d) {
-                SOTTO.store(d, SeqCst);
-                nascondi();
+                nascondi_questa(d);
             }
         }
         true

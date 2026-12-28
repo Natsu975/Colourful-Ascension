@@ -18,6 +18,7 @@ mod mouse;
 mod nuove;
 mod parti;
 mod preset;
+mod reliquia;
 mod reliquia_memoria;
 mod reliquie;
 mod rotella;
@@ -77,7 +78,9 @@ fn ripetuto() -> bool {
 }
 azione!(NIENTE, niente, (_i: *mut c_void) -> (), {});
 azione!(RELIQUIE_PREMUTO, reliquie_premuto, (_i: *mut c_void) -> (), {
-    tasti::CHIEDI.store(true, SeqCst);
+    if !ripetuto() {
+        ui::apri_reliquie();
+    }
 });
 azione!(START_PREMUTO, start_premuto, (_i: *mut c_void) -> (), {
     if !ripetuto() {

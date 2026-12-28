@@ -46,7 +46,6 @@ const SOGLIA: usize = 0x10c04;
 const TIENI_R3: u32 = 2999;
 /// Con F6 il pannello si apre subito: si finge R3 per un attimo e intanto si accorcia l'attesa.
 const SUBITO: u32 = 50;
-const DURATA: u64 = 600;
 /// Dal menu delle reliquie si aspetta che venga lasciato il tasto premuto: il pannello vuole R3 da solo.
 const DURATA_MENU: u64 = 2500;
 
@@ -54,6 +53,9 @@ const POSTO: usize = 0x15dd840 + 3 * 0x18; // controller, +8 tasti, +0x10 ora de
 const APERTO: [usize; 2] = [0x15dcee0, 0x15dcedf];
 const FIRME: [(usize, u64); 3] = [(0x18908, 0x0f015c4fa11d8d48), (0x1895d, 0x48015c4eec058d48), (0x10a60, 0x15b60f00000001b8)];
 
+pub fn f6() -> bool {
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(F6) < 0 }
+}
 /// La voce nel menu delle reliquie chiede di aprire il pannello.
 pub static CHIEDI: AtomicBool = AtomicBool::new(false);
 
@@ -65,11 +67,11 @@ struct Stato {
 impl Stato {
     fn maschera(&mut self, aperto: bool, ora: u64, giu: impl Fn(i32) -> bool) -> u32 {
         let menu = CHIEDI.swap(false, SeqCst);
-        let f6 = giu(F6) || menu;
+        let f6 = menu;
         if aperto {
             self.fino = 0;
         } else if f6 && !self.f6 {
-            self.fino = ora + if menu { DURATA_MENU } else { DURATA };
+            self.fino = ora + DURATA_MENU;
         }
         self.f6 = f6;
         if aperto {
@@ -312,20 +314,13 @@ pub fn avvia() {
 mod prove {
     use super::*;
     #[test]
-    fn f6_apre_e_i_tasti_passano_solo_a_pannello_aperto() {
+    fn si_apre_su_richiesta_e_i_tasti_passano_solo_a_pannello_aperto() {
         let mut s = Stato::default();
         let (f6, f) = (|t| t == F6, |t| t == 0x46);
-        assert_eq!(s.maschera(false, 1000, f), 0);
-        assert_eq!(s.maschera(false, 1000, f6), R3);
-        assert_eq!(s.maschera(false, 1010, |_| false), R3); // tocco breve
-        assert_eq!(s.maschera(false, 1599, |_| false), R3);
-        assert_eq!(s.maschera(false, 1600, |_| false), 0);
-        assert_eq!(s.maschera(true, 1700, f), 0x100);
-        assert_eq!(s.maschera(true, 1700, f6), 0);
-        assert_eq!(s.maschera(false, 1800, f6), 0); // F6 ancora premuto dopo la chiusura: non riapre
+        // F6 apre la finestra nel gioco: il pannello di prima si apre solo se lo si chiede
+        assert_eq!((s.maschera(false, 1000, f), s.maschera(false, 1000, f6)), (0, 0));
+        assert_eq!((s.maschera(true, 1700, f), s.maschera(true, 1700, f6)), (0x100, 0));
         assert_eq!(s.maschera(true, 1900, |t| t == 0x26 || t == 0x51), 0x201);
-        // dal menu: vale di piu', per chi tiene premuto RT, e si ferma appena il pannello e' aperto
-        s.maschera(false, 2000, |_| false);
         CHIEDI.store(true, SeqCst);
         assert_eq!(s.maschera(false, 3000, |_| false), R3);
         assert_eq!(s.maschera(false, 5400, |_| false), R3);

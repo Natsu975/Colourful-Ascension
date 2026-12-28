@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, misure::*, scrivi};
+use crate::{arena_dati::*, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -566,7 +566,7 @@ impl Stato {
     fn larghezze_finali(&self) -> [f32; 3] {
         let peso = |m: usize| if self.menu == Some(m) { [3.4, 1.7, if self.s.modo == SCELTE { 4.6 } else { 2.2 }][m] } else { 1.0 };
         let tot: f32 = (0..3).map(peso).sum();
-        std::array::from_fn(|m| (FINESTRA[2] - 48.0 - 2.0 * VUOTO) * peso(m) / tot)
+        std::array::from_fn(|m| (FINESTRA[2] - 48.0 - 2.0 * SPAZIO) * peso(m) / tot)
     }
     fn larghezze(&self) -> [f32; 3] {
         let (a, k) = (self.larghezze_finali(), morbido(self.t));
@@ -746,21 +746,19 @@ impl Stato {
         Some(e)
     }
     /// I tasti in piu': OK e Indietro li scrive gia' il gioco, nella sua barra li' accanto.
-    fn guida(&self) -> String {
+    fn guida(&self) -> Vec<Guida> {
         if self.scrive {
-            return "Scrivi parte del nome   Invio: vai all'elenco   Esc: annulla".into();
+            return vec![(vec!["Invio"], "Vai all'elenco"), (vec!["Esc"], "Annulla")];
         }
-        let [lb, rb, lt, rt, y] = match (self.fonte, self.ps) {
-            (Fonte::Controller, true) => ["L1", "R1", "L2", "R2", "Triangolo"],
-            (Fonte::Controller, _) => ["LB", "RB", "LT", "RT", "Y"],
-            _ => ["F1", "F2", "1", "2", "3"],
-        };
-        let gira = match self.menu {
-            Some(0) => format!("   {lt} {rt}: categoria"),
-            Some(2) if self.s.modo == SCELTE => format!("   {lt} {rt}: {}", if self.effetti { "categoria" } else { "tipo" }),
-            _ => String::new(),
-        };
-        format!("{lb} {rb}: menu{gira}   {y}: accendi o spegni")
+        let t = nomi_tasti(self.fonte, self.ps);
+        let mut v = vec![(vec![t.lb, t.rb], "Menu")];
+        match self.menu {
+            Some(0) => v.push((vec![t.lt, t.rt], "Categoria")),
+            Some(2) if self.s.modo == SCELTE => v.push((vec![t.lt, t.rt], if self.effetti { "Categoria" } else { "Tipo" })),
+            _ => {}
+        }
+        v.push((vec![t.y], if self.s.attiva { "Spegni" } else { "Accendi" }));
+        v
     }
     fn vista_a(&self, t: f32) -> Vista {
         let mut z = Tela::nuova();
@@ -770,7 +768,7 @@ impl Stato {
         z.cornice(P::Pannello, [x, y, w, h]);
         let mut elenco = None;
         if self.nata >= 1.0 {
-            z.scritta(x + 26.0, y + 40.0, 500.0, 30.0, false, "Arena");
+            z.scritta(x + 24.0, y + 40.0, 500.0, 30.0, false, "Arena");
             let r = [x + w - 24.0 - 210.0, y + 18.0, 210.0, 42.0];
             z.cornice(P::Bottone, r);
             if self.s.attiva {
@@ -789,7 +787,7 @@ impl Stato {
                 if self.menu == Some(m) {
                     z.cornice(P::Cursore, capo);
                 }
-                z.scritta(mx + 22.0, MENU_Y[0] + 29.0, l - 40.0, 24.0, false, NOMI_MENU[m]);
+                z.scritta(mx + 20.0, MENU_Y[0] + 29.0, l - 40.0, 24.0, false, NOMI_MENU[m]);
                 z.linea(P::Linea, mx + 14.0, MENU_Y[0] + 54.0, l - 28.0);
                 z.zone.push((capo, Az::Capo(m)));
                 let interno = [mx + 20.0, MENU_Y[0] + 68.0, l - 40.0, alto - 86.0];
@@ -813,14 +811,14 @@ impl Stato {
                         _ => elenco = self.largo_armi(&mut z, interno),
                     }
                 }
-                mx += l + VUOTO;
+                mx += l + SPAZIO;
             }
             // in fondo: cosa succede adesso, il motore, i tasti e la conferma
             let perche = self.perche();
             let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da confermare", true) } else if self.s.attiva { ("Scelta salvata", true) } else { ("Arena spenta: parte una spedizione normale", true) };
-            z.scritta(x + 26.0, 896.0, 1200.0, 20.0, grigio, t);
-            z.scritta(x + 26.0, 923.0, 1200.0, 16.0, true, &Motore::dice(&self.motore));
-            z.scritta(x + 580.0, 947.0, 900.0, 17.0, true, &self.guida());
+            z.scritta(x + 24.0, 896.0, 1200.0, 20.0, grigio, t);
+            z.scritta(x + 24.0, 921.0, 540.0, 16.0, true, &Motore::dice(&self.motore));
+            z.guida(&self.guida());
             let r = [x + w - 24.0 - 210.0, 896.0, 210.0, 46.0];
             z.cornice(P::Bottone, r);
             if self.cambiata() && perche.is_empty() {
@@ -915,7 +913,7 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
 #[cfg(test)]
 mod prove {
     use super::*;
-    use crate::arena_dati::prove::catalogo;
+    use crate::{arena_dati::prove::catalogo, misure::ARENA_PEZZI};
     use std::collections::{BTreeSet, HashSet};
 
     fn pronto(motore: Option<Motore>) -> Stato {

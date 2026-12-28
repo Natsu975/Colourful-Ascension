@@ -421,7 +421,31 @@ unsafe extern "system" fn riti_base(d: usize, dt: f32, x: usize) -> usize {
     voce_riti(d);
     f::<Aggiorna>(0x916170)(d, dt, x)
 }
+/// Ultimo menu delle reliquie disegnato dal gioco, e quando.
+static RITI: Mutex<(usize, Option<std::time::Instant>)> = Mutex::new((0, None));
+/// "Modifica reliquie", dal menu o con F6.
+pub unsafe fn apri_reliquie() {
+    let (d, quando) = *RITI.lock().unwrap();
+    if d == 0 || quando.is_none_or(|t| t.elapsed().as_millis() > 200) || crate::finestra::viva() {
+        return;
+    }
+    prepara_fogli();
+    if crate::reliquia::apri(d) {
+        crate::spedizioni::nascondi_questa(d);
+    } else {
+        crate::tasti::CHIEDI.store(true, SeqCst);
+    }
+}
 unsafe fn voce_riti(d: usize) {
+    static F6: AtomicBool = AtomicBool::new(true);
+    *RITI.lock().unwrap() = (d, Some(std::time::Instant::now()));
+    crate::reliquia::se_chiusa();
+    crate::spedizioni::rivela_se(d);
+    let giu = crate::mouse::leggi().is_some() && crate::tasti::f6();
+    if giu && !F6.swap(giu, SeqCst) && !crate::ripetuto() {
+        apri_reliquie();
+    }
+    F6.store(giu, SeqCst);
     if !ha_voce(d, &crate::RELIQUIE_PREMUTO) {
         // il tasto mostrato, F6 o RT, lo sceglie `icone`
         crate::aggiungi_tasto(d, "Modifica reliquie", crate::icone::CODICE_RELIQUIE, &crate::RELIQUIE_PREMUTO);

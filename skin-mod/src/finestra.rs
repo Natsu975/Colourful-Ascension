@@ -10,7 +10,7 @@ pub const X: u32 = 0x400;
 /// Finestra intera.
 pub const FINESTRA: Riquadro = [50.0, 112.0, 1820.0, 868.0];
 pub const MENU_Y: [f32; 2] = [196.0, 872.0];
-pub const VUOTO: f32 = 14.0;
+pub const SPAZIO: f32 = 14.0;
 pub const APERTURA: f32 = 0.32;
 pub const ALLARGA: f32 = 0.22;
 pub const RIGA_ALTA: f32 = 40.0;
@@ -21,6 +21,33 @@ pub enum Fonte {
     Mouse,
     Tastiera,
     Controller,
+}
+/// Tasti e cosa fanno.
+pub type Guida = (Vec<&'static str>, &'static str);
+/// Dove comincia la fila dei nostri comandi: dopo "OK" e "Indietro", alla stessa altezza.
+const GUIDA: [f32; 2] = [630.0, 947.0];
+pub struct Nomi {
+    pub lb: &'static str,
+    pub rb: &'static str,
+    pub lt: &'static str,
+    pub rt: &'static str,
+    pub x: &'static str,
+    pub y: &'static str,
+}
+/// Quali tasti mostra il gioco nella sua barra: 0 non si sa, 1 tastiera, 2 controller.
+static MOSTRA: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Nomi dei tasti, dello stesso tipo che mostra il gioco.
+pub fn nomi_tasti(fonte: Fonte, ps: bool) -> Nomi {
+    let pad = match MOSTRA.load(std::sync::atomic::Ordering::SeqCst) {
+        0 => fonte == Fonte::Controller,
+        m => m == 2,
+    };
+    let [lb, rb, lt, rt, x, y] = match (pad, ps) {
+        (true, true) => ["L1", "R1", "L2", "R2", "Quadrato", "Triangolo"],
+        (true, false) => ["LB", "RB", "LT", "RT", "X", "Y"],
+        _ => ["F1", "F2", "1", "2", "4", "3"],
+    };
+    Nomi { lb, rb, lt, rt, x, y }
 }
 /// Elenco disegnato: riquadro, righe che ci stanno, cursore della barra.
 pub type Elenco = (Riquadro, usize, Option<Riquadro>);
@@ -161,12 +188,41 @@ impl<A: Copy + PartialEq> Tela<A> {
     pub fn scritta(&mut self, x: f32, y: f32, w: f32, px: f32, grigio: bool, t: &str) {
         let n = self.nome(if grigio { P::Grigio } else { P::Testo });
         let k = px / 20.0;
-        self.q.scala(&n, x, y - 13.0 * k, k, k).testo = Some(taglia(t, px, w));
+        // la casella di testo ha un margine di 2: senza toglierlo le scritte di misure diverse non sono allineate
+        self.q.scala(&n, x - 2.0 * k, y - 13.0 * k, k, k).testo = Some(taglia(t, px, w));
     }
     pub fn centro(&mut self, r: Riquadro, px: f32, t: &str) {
         let n = self.nome(P::Centro);
         let k = px / 18.0;
         self.q.scala(&n, r[0] + r[2] / 2.0 - 200.0 * k, r[1] + r[3] / 2.0 - 12.0 * k, k, k).testo = Some(taglia(t, px, r[2] - 10.0));
+    }
+    /// Nome che puo' andare su due righe, centrato in altezza.
+    pub fn nome_lungo(&mut self, r: Riquadro, px: f32, grigio: bool, t: &str) {
+        let y = r[1] + r[3] / 2.0;
+        if largo(t, px) <= r[2] {
+            return self.scritta(r[0], y, r[2], px, grigio, t);
+        }
+        let righe = a_capo(t, 16.0, r[2], 2);
+        let su = (righe.len() - 1) as f32 * 10.0;
+        for (i, t) in righe.iter().enumerate() {
+            self.scritta(r[0], y - su + 20.0 * i as f32, r[2], 16.0, grigio, t);
+        }
+    }
+    /// I nostri comandi in fila accanto a quelli del gioco, con i tasti disegnati allo stesso modo.
+    pub fn guida(&mut self, v: &[Guida]) {
+        let mut x = GUIDA[0];
+        for (tasti, cosa) in v {
+            for t in tasti {
+                let w = (largo(t, 17.0) + 14.0).max(30.0);
+                self.cornice(P::Casella, [x, GUIDA[1] - 15.0, w, 30.0]);
+                self.centro([x, GUIDA[1] - 15.0, w, 30.0], 17.0, t);
+                x += w + 5.0;
+            }
+            let cosa = format!(":{cosa}");
+            let w = largo(&cosa, 22.0);
+            self.scritta(x - 1.0, GUIDA[1], w + 24.0, 22.0, false, &cosa);
+            x += w + 26.0;
+        }
     }
     pub fn titolo(&mut self, x: f32, y: f32, w: f32, t: &str) {
         self.scritta(x, y + 16.0, w, 24.0, false, t);
@@ -287,6 +343,8 @@ pub trait Schermo {
     fn indietro(&mut self);
     /// Indietro chiude la finestra del gioco solo se non c'e' altro da chiudere prima.
     fn fuori(&self) -> bool;
+    /// La finestra si sta chiudendo.
+    fn chiude(&mut self) {}
     fn ogni_secondo(&mut self) -> bool {
         false
     }
@@ -384,6 +442,8 @@ pub struct Aperta<S: Schermo> {
     /// Fuori dai menu e col tasto indietro lasciato: la prossima volta che si preme si esce.
     libera: bool,
     uscita: Option<Instant>,
+    /// `chiude` e' gia' stato chiamato.
+    pub congedata: bool,
     ridisegna: bool,
     primo: bool,
 }
@@ -435,6 +495,7 @@ impl<S: Schermo> Aperta<S> {
             nascosta: false,
             libera: false,
             uscita: None,
+            congedata: false,
             ridisegna: true,
             primo: true,
         }
@@ -533,6 +594,15 @@ impl<S: Schermo> Aperta<S> {
             self.secondo = Instant::now();
             self.ridisegna |= self.s.ogni_secondo();
         }
+        if !cfg!(test) {
+            let m = if icone::gioco_con_tastiera() { 1 } else { 2 };
+            if MOSTRA.swap(m, std::sync::atomic::Ordering::SeqCst) != m || self.primo {
+                if m == 2 {
+                    *self.s.mani().ps = icone::playstation();
+                }
+                self.ridisegna = true;
+            }
+        }
         topo::ascolta();
         let scatti = topo::scatti();
         // il gioco non e' in primo piano: niente comandi
@@ -572,12 +642,16 @@ impl<S: Schermo> Aperta<S> {
         let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51);
         let libera = std::mem::replace(&mut self.libera, fuori && !indietro_ora);
         if fuori && libera && indietro_ora {
+            self.s.chiude();
+            self.congedata = true;
             unsafe { crate::spedizioni::rivela() };
             self.uscita = Some(Instant::now());
         }
         // il gioco non ha chiuso: la schermata sotto si nasconde di nuovo
         if self.uscita.is_some_and(|t| t.elapsed().as_millis() > 700) {
             self.uscita = None;
+            self.congedata = false;
+            self.ridisegna = true;
             unsafe { crate::spedizioni::nascondi() };
         }
         indietro::giro(!fuori, leve.tasti, ora);

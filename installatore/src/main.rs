@@ -12,6 +12,16 @@ const FILE: [(&str, &[u8], bool); 7] = [
     ("testi/msg/itait/item_dlc01.msgbnd.dcx", include_bytes!("../dati/item_dlc01.msgbnd.dcx"), true),
     ("testi/msg/itait/menu_dlc01.msgbnd.dcx", include_bytes!("../dati/menu_dlc01.msgbnd.dcx"), true),
 ];
+/// Salto al Colosseo comandato dal menu Arena: vale solo per la versione di Daybreak da cui e' stato fatto.
+const SALTO: [(&str, &[u8]); 4] = [
+    ("skin/mod/event/common.emevd.dcx", include_bytes!("../dati/salto/common.emevd.dcx")),
+    ("skin/mod/event/m13_20_00_00.emevd.dcx", include_bytes!("../dati/salto/m13_20_00_00.emevd.dcx")),
+    ("skin/mod/map/mapstudio/m13_20_00_00.msb.dcx", include_bytes!("../dati/salto/m13_20_00_00.msb.dcx")),
+    // per ultimo: la mod accende il motore solo se trova questo
+    ("skin/mod/event/m12_00_00_00.emevd.dcx", include_bytes!("../dati/salto/m12_00_00_00.emevd.dcx")),
+];
+/// Impronta FNV-1a di mod/event/common.emevd.dcx di Daybreak 2.1.9 Hotfix-1.
+const EVENTI_DAYBREAK: u64 = 0x5d60a5bef4e8e5cf;
 const TITOLO: &str = "# Skin, reliquie e testi in italiano (aggiunti dall'installatore)";
 const AGGIUNTA: &str = "[[packages]]
 id = 'testi'
@@ -138,6 +148,19 @@ fn scrivi(p: &Path, d: &[u8]) -> io::Result<()> {
     fs::write(&t, d)?;
     fs::rename(&t, p).inspect_err(|_| drop(fs::remove_file(&t)))
 }
+fn impronta(d: &[u8]) -> u64 {
+    d.iter().fold(0xcbf2_9ce4_8422_2325, |h, x| (h ^ *x as u64).wrapping_mul(0x100_0000_01b3))
+}
+/// Con un'altra versione di Daybreak i file del salto si tolgono: sostituirebbero i suoi eventi.
+fn salto(d: &Path) -> Result<bool, (PathBuf, io::Error)> {
+    let giusta = fs::read(d.join("mod/event/common.emevd.dcx")).is_ok_and(|t| impronta(&t) == EVENTI_DAYBREAK);
+    for (dove, dati) in SALTO {
+        let p = d.join(CASA).join(dove);
+        let r = if giusta { scrivi(&p, dati) } else if p.exists() { fs::remove_file(&p) } else { Ok(()) };
+        r.map_err(|e| (p, e))?;
+    }
+    Ok(giusta)
+}
 fn installa(d: &Path) -> Result<Vec<String>, String> {
     let da_fare: Vec<_> = profili(d).into_iter().filter_map(|p| Some((aggiorna(&fs::read_to_string(&p).ok()?)?, p))).collect();
     if da_fare.is_empty() {
@@ -150,6 +173,9 @@ fn installa(d: &Path) -> Result<Vec<String>, String> {
         if sopra || !p.exists() {
             scrivi(&p, dati).map_err(|e| male(&p, e))?;
         }
+    }
+    if !salto(d).map_err(|(p, e)| male(&p, e))? {
+        println!("Versione di Daybreak diversa dalla 2.1.9 Hotfix-1: il salto dell'arena non e' stato installato.");
     }
     let mut r = vec![];
     for (t, p) in da_fare {

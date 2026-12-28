@@ -336,6 +336,10 @@ impl Scelta {
             self.attiva, self.boss.map_or("\"casuale\"".into(), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, MODI[self.modo].0, armi.join(", "), effetti.join(",\n"))
     }
 }
+/// "Arena attiva" in un `scelta.json`; un file rotto vale spenta.
+pub fn attiva(t: &str) -> bool {
+    J::leggi(t).is_some_and(|j| j.di("attiva").si() == Some(true))
+}
 /// Lo stesso effetto, o uno della stessa famiglia, e' gia' in un altro posto?
 pub fn contrasta(c: &Catalogo, posti: &[Option<u32>], tranne: usize, e: u32) -> bool {
     let fam = |e: u32| c.effetto(e).and_then(|x| x.famiglia);
@@ -439,7 +443,7 @@ pub mod prove {
         let s = Scelta::da(&es[..es.find("```").unwrap()], &c).unwrap();
         assert_eq!((s.boss, s.modo, s.armi[1]), (Some(907920000), SCELTE, Posto::Caso));
         for t in ["", "{", "[1,", "{\"attiva\":tru", "\"\\u12", &"[".repeat(500)] {
-            assert!(J::leggi(t).is_none() && Scelta::da(t, &c).is_none() && Catalogo::da(t).is_none() && Motore::da(t).is_none());
+            assert!(!attiva(t) && J::leggi(t).is_none() && Scelta::da(t, &c).is_none() && Catalogo::da(t).is_none() && Motore::da(t).is_none());
         }
         assert_eq!(J::leggi(r#""\u00e8 \"\ud83d\ude00""#), Some(J::Testo("è \"😀".into())));
         assert_eq!(Motore::da(r#"{"fase":"pronta","messaggio":"","ospite":null}"#).unwrap().ospite, None);

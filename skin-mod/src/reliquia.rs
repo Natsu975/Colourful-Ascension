@@ -342,7 +342,7 @@ impl Stato {
             None => (VERDE, "In regola", "ID cambiato da solo per i malus".into()),
         };
         z.cornice(P::Casella, [dx, y + 2.0, largo(t, 24.0) + 66.0, 46.0]);
-        z.rombo(dx + 25.0, y + 25.0, 20.0, c);
+        z.rombo(dx + 25.0, y + 29.0, 20.0, c);
         z.colorata(dx + 46.0, y + 25.0, 300.0, 24.0, c, t);
         z.scritta(dx, y + 64.0, w - 116.0, 17.0, false, &sotto);
         let id = if self.id == self.tr.id { format!("ID {}", self.id) } else { format!("ID {} > {}", self.tr.id, self.id) };
@@ -368,7 +368,7 @@ impl Stato {
         for (i, e) in v.iter().enumerate() {
             let contro = v.iter().enumerate().any(|(k, a)| k != i && self.d.scontro(e, a));
             let c = if contro { ROSSO } else { colore_somma(e) };
-            z.rombo(x + 6.0, y + 20.0, 11.0, c);
+            z.rombo(x + 6.0, y + 22.5, 11.0, c);
             z.colorata(x + 22.0, y + 20.0, 330.0, 16.0, c, if contro { "Non si somma con un buff di questa" } else { somma(e) });
             z.scritta(x + 340.0, y + 20.0, w - 340.0, 16.0, true, &e.nome);
             y += 26.0;
@@ -433,7 +433,7 @@ impl Stato {
         let r = z.elenco([x, y, w, fondo - y], &voci, self.scorri, Az::Riga);
         if let (false, Some(Az::Riga(i))) = (malus, self.fuoco) {
             if let Some(e) = v.get(i).and_then(|e| self.d.eff(*e)) {
-                z.rombo(x + 6.0, py + ph - 24.0, 11.0, colore_somma(e));
+                z.rombo(x + 6.0, py + ph - 21.5, 11.0, colore_somma(e));
                 z.colorata(x + 22.0, py + ph - 24.0, w, 17.0, colore_somma(e), &format!("Anche su altre reliquie: {}", somma(e)));
             }
         }

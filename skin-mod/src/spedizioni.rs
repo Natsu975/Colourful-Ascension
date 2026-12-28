@@ -118,7 +118,7 @@ pub fn installa() -> Result<(), String> {
     if leggi(posto) != rva(0x8db570) {
         return Err("lista delle spedizioni diversa dal previsto".into());
     }
-    controlla(0x9e77c0, &[0x48])?;
+    controlla(0x9e77c0, &[0x4c, 0x8b, 0xc2, 0x48])?;
     // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
     scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
     for sito in [0x9ef319, 0x9ea3af, 0x9ea940, 0x9e892e] {

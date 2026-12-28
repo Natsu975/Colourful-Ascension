@@ -242,13 +242,15 @@ pub fn passo(specchio: bool, finto: Option<&str>) {
     let di_chi = |giusta: &dyn Fn(&Aspetto) -> bool| std::iter::once(&mio).chain(&altri).find(|a| giusta(a));
     let rediviva = di_chi(&|a| effetti::rediviva(a.skin.iter().map(String::as_str)));
     let suo = |a: Option<&Aspetto>, k: &str| a.and_then(|a| parti::colore_effetto(k, &a.colori));
-    effetti::porta([suo(rediviva, FIAMME), None, None], suo(rediviva, SPIRITI));
+    // le aquile hanno modello e scia in comune fra i giocatori: tutte del colore di Giocatore 1
+    let aquile = crate::ui::delle_aquile();
+    effetti::porta([suo(rediviva, FIAMME), None, None, aquile], suo(rediviva, SPIRITI));
     if specchio || !nel_mondo {
         return;
     }
     let tutte = parti::archivio();
     racconta(&tutte, &altri);
-    let n = parti::porta(tutte.into_iter().map(|t| (colore(&t, &mio, &altri), t.nome, t.gx)).collect());
+    let n = parti::porta(tutte.into_iter().map(|t| (if parti::aquila(&t.nome) { aquile.map_or(vec![], |c| vec![Some(c)]) } else { colore(&t, &mio, &altri) }, t.nome, t.gx)).collect());
     capelli_nel_mondo(&mio, &altri);
     if n > 0 {
         scrivi(&format!("[amici] nel mondo: {n} texture cambiate"));

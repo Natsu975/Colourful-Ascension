@@ -10,12 +10,15 @@ pub const SPIRITI: &str = "@spiriti";
 pub const CHIAVI: [(&str, &str); 2] = [(FIAMME, "Fiamme delle evocazioni"), (SPIRITI, "Spiriti evocati")];
 /// A chi appartiene un effetto: 0 fiamme delle evocazioni (dagli effetti 295201-295204), 1 abilita' della Rediviva, 2 abilita' e ulti
 /// del Giustiziere. Il gioco numera gli effetti di ogni eroe 6N0000; quelli della bestia stanno anche in 806000-806211.
+/// 3 la scia delle aquile che portano in partita (animazioni 69300-69400 del giocatore).
 /// Si tingono solo le luci azzurre: polvere, sangue e scintille hanno colori caldi e restano com'erano.
+const AQUILE: usize = 3;
 fn famiglia(numero: usize) -> Option<usize> {
     match numero {
         601041..=601043 | 601051..=601054 => Some(0),
         603050 | 650000..=659999 => Some(1),
         670000..=679999 | 806000..=806211 => Some(2),
+        807219..=807230 => Some(AQUILE),
         _ => None,
     }
 }
@@ -44,6 +47,15 @@ pub fn tingi(x: [f32; 3], c: Rgb, forza: f32) -> [f32; 3] {
 pub fn tingi_byte(x: Rgb, c: Rgb, forza: f32) -> Rgb {
     tingi(x.map(|v| v as f32 / 255.0), c, forza).map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)
 }
+/// Tinta di una luce. La scia delle aquile e' verde acqua tenue: si riconosce anche quando il verde supera di poco il blu, e si tinge di piu'.
+fn luce(x: [f32; 3], c: Rgb, famiglia: usize) -> [f32; 3] {
+    if famiglia != AQUILE {
+        return tingi(x, c, 1.3);
+    }
+    let acqua = x[1] > x[2] && x[2] > x[1] * 0.85 && x[0] <= x[2];
+    let t = tingi(if acqua { [x[0], x[2], x[1]] } else { x }, c, 2.0);
+    if acqua && t == [x[0], x[2], x[1]] { x } else { t }
+}
 /// Dove stanno i colori in un blocco di valori: uno fisso (4 numeri) o una sequenza (1 numero, minimo, massimo, n tempi, n colori).
 fn colori(tipo: u16, n: usize) -> Vec<usize> {
     match (tipo, n) {
@@ -55,10 +67,10 @@ fn colori(tipo: u16, n: usize) -> Vec<usize> {
         _ => vec![],
     }
 }
-fn tinti(o: &[f32], tipo: u16, c: Rgb) -> Vec<f32> {
+fn tinti(o: &[f32], tipo: u16, c: Rgb, famiglia: usize) -> Vec<f32> {
     let mut v = o.to_vec();
     for i in colori(tipo, o.len()) {
-        v[i..i + 3].copy_from_slice(&tingi([o[i], o[i + 1], o[i + 2]], c, 1.3));
+        v[i..i + 3].copy_from_slice(&luce([o[i], o[i + 1], o[i + 2]], c, famiglia));
     }
     v
 }
@@ -105,7 +117,7 @@ fn elenco((testa, n): (usize, usize)) -> Vec<Effetto> {
         let numero = w[2] & 0xffff_ffff;
         if let Some(famiglia) = famiglia(numero) {
             let dati = leggi(w[3]);
-            let luci: Vec<_> = blocchi(dati, numero).into_iter().filter(|b| byte_(b.1, 4 * b.2).is_some_and(|d| azzurro(&numeri(&d), b.0))).collect();
+            let luci: Vec<_> = blocchi(dati, numero).into_iter().filter(|b| byte_(b.1, 4 * b.2).is_some_and(|d| azzurro(&numeri(&d), b.0, famiglia))).collect();
             if !luci.is_empty() {
                 r.push(Effetto { famiglia, posto: w[3], dati, luci });
             }
@@ -117,11 +129,11 @@ fn elenco((testa, n): (usize, usize)) -> Vec<Effetto> {
 fn numeri(d: &[u8]) -> Vec<f32> {
     d.chunks(4).map(|x| f32::from_le_bytes(x.try_into().unwrap())).collect()
 }
-/// C'e' almeno un colore che `tingi` cambierebbe.
-fn azzurro(o: &[f32], tipo: u16) -> bool {
+/// C'e' almeno un colore che `luce` cambierebbe.
+fn azzurro(o: &[f32], tipo: u16, famiglia: usize) -> bool {
     colori(tipo, o.len()).into_iter().any(|i| {
         let x = [o[i], o[i + 1], o[i + 2]];
-        x.iter().all(|v| (0.0..1e4).contains(v)) && tingi(x, [255, 0, 0], 1.3) != x
+        x.iter().all(|v| (0.0..1e4).contains(v)) && luce(x, [255, 0, 0], famiglia) != x
     })
 }
 struct Effetto {
@@ -136,11 +148,11 @@ struct Stato {
     lista: Option<(usize, usize)>,
     effetti: Vec<Effetto>,
     /// ultimi colori portati a ogni famiglia
-    portati: [Option<Rgb>; 3],
+    portati: [Option<Rgb>; 4],
     /// indirizzo -> valori originali e ultimi scritti
     fatti: HashMap<usize, (Vec<u8>, Vec<u8>)>,
     giri: u32,
-    detto: Option<([usize; 3], usize)>,
+    detto: Option<([usize; 4], usize)>,
 }
 static STATO: Mutex<Option<Stato>> = Mutex::new(None);
 impl Stato {
@@ -163,7 +175,7 @@ impl Stato {
     }
 }
 /// Ogni mezzo secondo: porta luci (una per famiglia) e spiriti ai colori scelti.
-pub fn porta(luci: [Option<Rgb>; 3], spiriti: Option<Rgb>) {
+pub fn porta(luci: [Option<Rgb>; 4], spiriti: Option<Rgb>) {
     let mut s = STATO.lock().unwrap();
     let s = s.get_or_insert_with(Stato::default);
     if luci.iter().all(|x| x.is_none()) && spiriti.is_none() && s.fatti.is_empty() {
@@ -182,10 +194,10 @@ pub fn porta(luci: [Option<Rgb>; 3], spiriti: Option<Rgb>) {
         s.fatti.retain(|a, _| dentro.contains(a));
         s.effetti = ora.map_or(vec![], elenco);
         s.lista = ora;
-        s.portati = [None; 3];
+        s.portati = [None; 4];
     }
     let effetti = std::mem::take(&mut s.effetti);
-    let mut a = s.detto.map_or([0; 3], |x| x.0);
+    let mut a = s.detto.map_or([0; 4], |x| x.0);
     for (k, c) in luci.into_iter().enumerate() {
         if s.portati[k] == c {
             continue;
@@ -194,7 +206,7 @@ pub fn porta(luci: [Option<Rgb>; 3], spiriti: Option<Rgb>) {
         a[k] = 0;
         for e in effetti.iter().filter(|e| e.famiglia == k && leggi(e.posto) == e.dati) {
             for (tipo, dove, n) in &e.luci {
-                let f = |d: &[u8]| tinti(&numeri(d), *tipo, c.unwrap_or_default()).iter().flat_map(|x| x.to_le_bytes()).collect();
+                let f = |d: &[u8]| tinti(&numeri(d), *tipo, c.unwrap_or_default(), k).iter().flat_map(|x| x.to_le_bytes()).collect();
                 a[k] += s.porta(*dove, 4 * n, c.is_some().then_some(&f)) as usize;
             }
         }
@@ -210,7 +222,7 @@ pub fn porta(luci: [Option<Rgb>; 3], spiriti: Option<Rgb>) {
     }
     if s.detto != Some((a, b)) {
         s.detto = Some((a, b));
-        scrivi(&format!("[effetti] {} effetti trovati; luci cambiate: evocazioni {}, Rediviva {}, Giustiziere {}; spiriti {b}", s.effetti.len(), a[0], a[1], a[2]));
+        scrivi(&format!("[effetti] {} effetti trovati; luci cambiate: evocazioni {}, Rediviva {}, Giustiziere {}, aquile {}; spiriti {b}", s.effetti.len(), a[0], a[1], a[2], a[3]));
     }
 }
 
@@ -224,15 +236,28 @@ mod prove {
         assert_eq!(colori(0x43, 24), [1, 5, 12, 16, 20]);
         assert_eq!(colori(0x43, 29).len(), 6);
         assert!(colori(0x43, 23).is_empty() && colori(0x13, 24).is_empty());
-        let v = tinti(&o, 0x43, [255, 0, 0]);
+        let v = tinti(&o, 0x43, [255, 0, 0], 0);
         for i in colori(0x43, 24) {
             assert!(v[i] > 0.9 && v[i + 1] < 0.1 && v[i + 2] < 0.1);
         }
         // tempi e trasparenze non si toccano
         assert_eq!((v[0], &v[9..12], v[15], v[19]), (0.0, &o[9..12], 0.0, 1.0));
-        assert!(azzurro(&o, 0x43) && !azzurro(&[0.5, 0.44, 0.38, 1.0], 0x23) && !azzurro(&[f32::NAN, 0.0, 1.0, 1.0], 0x23));
-        assert_eq!([601042, 650630, 675170, 806030, 271000].map(famiglia), [Some(0), Some(1), Some(2), Some(2), None]);
-        assert_eq!(tinti(&[5.0, 5.0, 5.0, 1.0], 0x23, [255, 0, 0]), [5.0, 5.0, 5.0, 1.0]);
+        assert!(azzurro(&o, 0x43, 0) && !azzurro(&[0.5, 0.44, 0.38, 1.0], 0x23, 0) && !azzurro(&[f32::NAN, 0.0, 1.0, 1.0], 0x23, 0));
+        assert_eq!([601042, 650630, 675170, 806030, 807224, 271000].map(famiglia), [Some(0), Some(1), Some(2), Some(2), Some(AQUILE), None]);
+        assert_eq!(tinti(&[5.0, 5.0, 5.0, 1.0], 0x23, [255, 0, 0], 0), [5.0, 5.0, 5.0, 1.0]);
+    }
+    #[test]
+    fn scia_delle_aquile() {
+        // luci vere degli effetti 807224 e 807222
+        for x in [[0.53, 0.96, 0.97], [0.68, 0.83, 0.78]] {
+            let t = luce(x, [217, 31, 26], AQUILE);
+            assert!(t[0] > t[1] * 1.4 && t[0] > t[2] * 1.4, "{t:?}");
+        }
+        // bianco e colori caldi restano; gli altri effetti non riconoscono il verde
+        for x in [[1.0; 3], [1.0, 0.87, 0.62], [0.58, 0.67, 0.36]] {
+            assert_eq!(luce(x, [217, 31, 26], AQUILE), x);
+        }
+        assert_eq!(luce([0.68, 0.83, 0.78], [217, 31, 26], 2), [0.68, 0.83, 0.78]);
     }
     #[test]
     fn spiriti_e_skin() {

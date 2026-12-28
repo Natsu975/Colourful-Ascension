@@ -53,6 +53,12 @@ float4 sposta(float4 c, float3 t, float peso) {
     float3 n = v * lerp(1, puro, saturate(s * 1.15)) * (0.2 + 0.8 * tv);
     return float4(saturate(lerp(c.rgb, n, peso)), c.a);
 }
+// Luce dell'aquila: cambia la tinta e resta la forza, altrimenti brillerebbe troppo o perderebbe i riflessi delle piume.
+float4 luce_aquila(float4 c, float3 t) {
+    float v = max(c.r, max(c.g, c.b)), s = v > 0 ? 1 - min(c.r, min(c.g, c.b)) / v : 0, tv = max(t.r, max(t.g, t.b));
+    float3 puro = tv > 1e-4 ? t / tv : 1;
+    return float4(v * lerp(1, puro, saturate(0.72 + s)) * (0.35 + 0.65 * tv), c.a);
+}
 float4 dal_blu(float4 c) {
     float h = tono(c.rgb);
     return sposta(c, tinta.rgb, smoothstep(2.75, 3.15, h) * (1 - smoothstep(4.35, 4.7, h)) * tinta.a);
@@ -164,6 +170,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float h = tono(c.rgb);
             c = amico && (h < 2.75 || h > 4.7) ? dai_compagni(c) : fermo ? c : amico && colori.z ? dal_proprio(c) : dal_blu(c);
         }
+        else if (blu == 3) c = luce_aquila(c, asfloat(zone.Load4(0)).rgb);
         else {
             uint q = 0;
             [branch] if (blu == 2) {

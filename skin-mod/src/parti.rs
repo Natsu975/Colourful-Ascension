@@ -154,6 +154,16 @@ pub fn tinte_bestia(nome: &str, c: &BTreeMap<String, Rgb>) -> Tinte {
         .collect();
     if v.iter().all(|x| x.is_none()) { vec![] } else { v }
 }
+/// Aquila che porta in partita: per il gioco e' un'arma in mano al giocatore, la stessa per tutta la squadra.
+pub fn aquila(nome: &str) -> bool {
+    nome.to_lowercase().starts_with("wp_a_6000_")
+}
+/// Texture che danno il colore all'aquila: le due luci e la sfumatura delle ali. Il corpo e' grigio e va bene con tutti.
+fn luce_aquila(nome: &str) -> Option<(String, bool)> {
+    let b = nome.to_lowercase();
+    let (intero, semplice) = b.strip_suffix("_l").map_or((b.as_str(), false), |x| (x, true));
+    ["wp_a_6000_body_em", "wp_a_6000_body_grad_em", "wp_a_6000_body_grad_a"].contains(&intero).then(|| (nome[..intero.len()].to_string(), semplice))
+}
 fn di_personaggio(nome: &str) -> bool {
     let b = nome.to_lowercase();
     ["bd_", "wp_", "hd_", "fc_"].iter().any(|x| b.starts_with(x))
@@ -164,7 +174,7 @@ pub fn archivio() -> Vec<Trama> {
     let mut v = vec![];
     scorri_archivio(|nome, gx| {
         if di_personaggio(nome) || nome.to_lowercase().starts_with("c0010_") {
-            if let Some((nome, semplice)) = senza_l(nome) {
+            if let Some((nome, semplice)) = if aquila(nome) { luce_aquila(nome) } else { senza_l(nome) } {
                 v.push(Trama { nome, gx, semplice });
             }
         }
@@ -798,6 +808,8 @@ mod prove {
     #[test]
     fn modello_semplificato() {
         assert_eq!(senza_l("WP_A_0127_a_l"), Some(("WP_A_0127_a".into(), true)));
+        assert_eq!(luce_aquila("WP_A_6000_body_grad_em_l"), Some(("WP_A_6000_body_grad_em".into(), true)));
+        assert_eq!((luce_aquila("WP_A_6000_body_a"), luce_aquila("WP_A_6000_body_n_l"), aquila("WP_A_6012_a")), (None, None, false));
         assert_eq!(senza_l("BD_M_5120_a"), Some(("BD_M_5120_a".into(), false)));
         assert_eq!((senza_l("WP_A_0127_n_l"), senza_l("BD_M_5120_l"), senza_l("")), (None, None, None));
     }

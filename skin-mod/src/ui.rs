@@ -86,6 +86,14 @@ fn compagni(c: &BTreeMap<String, Rgb>) -> [Option<Rgb>; 2] {
     let auto = c.get(TUTTO).map(|t| contrasto(*t));
     std::array::from_fn(|i| c.get(COMPAGNI[i]).copied().or(auto.map(|a| a[i]).filter(|_| !c.contains_key(&ferma(COMPAGNI[i])))))
 }
+/// Colore delle aquile che portano in partita: quello di Giocatore 1, mai cosi' scuro da spegnerle. None = originale.
+pub fn delle_aquile() -> Option<Rgb> {
+    di_sezione(&parti::di(SKIN), IO).map(da_luce)
+}
+fn da_luce(c: Rgb) -> Rgb {
+    let (h, s, v) = crate::colore::in_hsv(c);
+    crate::colore::da_hsv(h, s, v.max(0.6))
+}
 /// Compagni e proprio, come li vuole il ricoloratore. "Originale" con l'interfaccia colorata = il blu del gioco.
 fn giocatori(c: &BTreeMap<String, Rgb>) -> [Option<Rgb>; 3] {
     let [a, b] = compagni(c);
@@ -504,6 +512,7 @@ mod prove {
         assert_eq!(sezione("MENU_MapTile_L0_03_03"), None);
         let s = sezioni();
         assert_eq!(s.iter().filter(|p| p.gruppo == 'N').map(|p| p.etichetta.as_str()).collect::<Vec<_>>(), ["Giocatori", "Giocatore 1 (tu)", "Giocatore 2", "Giocatore 3"]);
+        assert_eq!((da_luce([0x4e, 0, 0]), da_luce([217, 31, 26])), ([153, 0, 0], [217, 31, 26]));
         assert_eq!(giocatori(&c)[2], None);
         c.insert(IO.to_string(), [7, 8, 9]);
         assert_eq!(giocatori(&c)[2], Some([7, 8, 9]));

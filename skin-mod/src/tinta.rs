@@ -180,7 +180,7 @@ fn dati_zone(l: &Lavoro) -> (u32, Vec<u8>) {
             v[1536..].copy_from_slice(&m);
             (2, v)
         }
-        None => (0, v),
+        None => (if crate::parti::aquila(nome) { 3 } else { 0 }, v),
     }
 }
 unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {

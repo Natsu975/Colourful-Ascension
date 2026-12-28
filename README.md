@@ -35,6 +35,7 @@ Dal menu di pausa, premi **4**.
 - Un colore per tutti i menu, oppure separato per finestre, tasti, icone, mappa e schermata di gioco
 - 32 varianti pronte
 - Scheda **Giocatori**: un colore ciascuno per te e i due compagni
+- Le **aquile** che vi portano in partita, e la loro scia, prendono il colore di Giocatore 1
 
 ![Finestra dei colori dell'interfaccia](immagini/colori-interfaccia.jpg)
 

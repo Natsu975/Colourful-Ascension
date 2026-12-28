@@ -18,6 +18,7 @@ mod nuove;
 mod parti;
 mod preset;
 mod scena;
+mod spedizioni;
 mod tabelle;
 mod tasti;
 mod topo;
@@ -77,11 +78,6 @@ azione!(RELIQUIE_PREMUTO, reliquie_premuto, (_i: *mut c_void) -> (), {
 azione!(START_PREMUTO, start_premuto, (_i: *mut c_void) -> (), {
     if !ripetuto() {
         ui::premuto();
-    }
-});
-azione!(ARENA_PREMUTO, arena_premuto, (_i: *mut c_void) -> (), {
-    if !ripetuto() {
-        ui::arena_premuta();
     }
 });
 azione!(PREMUTO, premuto, (_i: *mut c_void) -> (), {
@@ -216,6 +212,9 @@ pub extern "C" fn skin_init() -> bool {
                     }
                     if let Err(x) = ui::installa() {
                         scrivi(&format!("[interfaccia] voce non aggiunta: {x}"));
+                    }
+                    if let Err(x) = spedizioni::installa() {
+                        scrivi(&format!("[arena] bottone non aggiunto: {x}"));
                     }
                     nuove::avvia(nuove::da_testo(&std::fs::read_to_string(io.with_file_name("skin_nuove.txt")).unwrap_or_default()));
                     "pronta".into()

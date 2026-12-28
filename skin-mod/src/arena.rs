@@ -6,9 +6,9 @@ use std::{ffi::c_void, sync::Mutex, time::Instant};
 const RB: u32 = 0x20;
 const LT: u32 = 0x40;
 const RT: u32 = 0x80;
-/// Finestra intera e il punto da cui si allarga: la barra dei comandi in basso, dove sta la voce "Arena".
+/// Finestra intera e il punto da cui si allarga: il bottone "Arena" in fondo alla lista delle spedizioni.
 const FINESTRA: Riquadro = [50.0, 112.0, 1820.0, 868.0];
-const NASCE: Riquadro = [50.0, 930.0, 420.0, 50.0];
+const NASCE: Riquadro = [85.0, 842.0, 470.0, 68.0];
 const MENU_Y: [f32; 2] = [196.0, 872.0];
 const VUOTO: f32 = 14.0;
 const APERTURA: f32 = 0.32;
@@ -1131,7 +1131,7 @@ struct Aperta {
 }
 static APERTA: Mutex<Option<Aperta>> = Mutex::new(None);
 
-/// La voce nel menu si aggiunge solo se il motore ha messo il suo catalogo.
+/// Il bottone si aggiunge solo se il motore ha messo il suo catalogo.
 pub fn presente() -> bool {
     cartella().is_some_and(|c| c.join("catalogo.json").is_file())
 }

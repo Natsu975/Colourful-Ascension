@@ -1,0 +1,148 @@
+//! Bottone "Arena" nella lista delle spedizioni, sotto "Profondo della notte" e con lo stesso sfondo animato.
+//! La lista del gioco (MatchingBossSelectDialog) e' fatta di voci da 0x28 byte: il numero della voce a +0x10 (100 e'
+//! Profondo della notte, e solo lui da' lo sfondo animato), la sua riga di NightBossMenuParam a +0x18, poi otto
+//! segni da un byte. La nostra e' una voce 100 con una copia privata della riga: da quella la si riconosce.
+use crate::{gioco::*, scena::Pezzo, scrivi};
+use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::OnceLock,
+};
+
+const PROFONDO: u32 = 100;
+const VOCE: usize = 0x28;
+/// Voci della finestra: elenco, griglia col cursore.
+const ELENCO: usize = 0x19a0;
+const GRIGLIA: usize = 0xff0;
+const NOME: &str = "Arena";
+const TITOLO: &str = "Arena";
+const RIGA: usize = 0x44;
+
+/// Copia della riga di Profondo della notte: il suo indirizzo e' il segno della nostra voce.
+static NOSTRA: OnceLock<Box<[u64; RIGA.div_ceil(8)]>> = OnceLock::new();
+fn segno() -> usize {
+    NOSTRA.get().map_or(0, |r| r.as_ptr() as usize)
+}
+fn e_nostra(voce: usize) -> bool {
+    segno() != 0 && voce != 0 && leggi(voce + 0x18) == segno()
+}
+/// La voce nuova, partendo dall'ultima della lista (di solito Profondo della notte).
+fn voce_da(ultima: [u8; VOCE], riga: usize) -> [u8; VOCE] {
+    let mut v = ultima;
+    v[0x10..0x14].copy_from_slice(&PROFONDO.to_le_bytes());
+    v[0x18..0x20].copy_from_slice(&riga.to_le_bytes());
+    v[0x20..].fill(0);
+    v
+}
+/// Il gioco ha appena messo in ordine la sua lista: la nostra voce va in fondo.
+unsafe extern "system" fn in_ordine(elenco: usize) -> usize {
+    let r = f::<unsafe extern "system" fn(usize) -> usize>(0x8dd320)(elenco);
+    let _ = catch_unwind(AssertUnwindSafe(|| aggiungi(elenco)));
+    r
+}
+unsafe fn aggiungi(elenco: usize) {
+    let (a, z) = (leggi(elenco + 0x10), leggi(elenco + 0x18));
+    if !crate::arena::presente() || a == 0 || z <= a || (z - a) % VOCE != 0 {
+        return;
+    }
+    if (a..z).step_by(VOCE).any(e_nostra) {
+        return;
+    }
+    let ultima = *((z - VOCE) as *const [u8; VOCE]);
+    let riga = leggi(z - VOCE + 0x18);
+    let copia = blocco(riga, RIGA.div_ceil(8));
+    if copia.is_empty() {
+        return scrivi("[arena] riga della lista spedizioni non leggibile");
+    }
+    NOSTRA.get_or_init(|| Box::new(std::array::from_fn(|i| copia[i] as u64)));
+    #[repr(align(16))]
+    struct Voce(#[allow(dead_code)] [u8; VOCE]);
+    let v = Voce(voce_da(ultima, segno()));
+    f::<unsafe extern "system" fn(usize, *const Voce) -> usize>(0x9e77c0)(elenco, &v);
+    static UNA: std::sync::Once = std::sync::Once::new();
+    UNA.call_once(|| scrivi(&format!("[arena] bottone aggiunto alla lista delle spedizioni, voci {}", (z - a) / VOCE + 1)));
+}
+/// Il gioco disegna una riga della lista. `oggetto` viene consumato: il testo si cerca prima.
+unsafe extern "system" fn disegna(voce: usize, oggetto: usize) -> usize {
+    let nostra = e_nostra(voce);
+    let testo = if nostra {
+        // sempre accesa, mai segnata come bersaglio scelto; il riquadro sulla riga (+0x24, +0x25) resta al gioco
+        for k in [0x21, 0x22, 0x23, 0x26, 0x27] {
+            *((voce + k) as *mut u8) = 0;
+        }
+        Pezzo::trova(oggetto, "Name/Text_0")
+    } else {
+        None
+    };
+    let r = f::<unsafe extern "system" fn(usize, usize) -> usize>(0x8db570)(voce, oggetto);
+    if let Some(t) = testo {
+        t.scrivi(NOME);
+    }
+    r
+}
+/// Riquadro a destra coi dettagli della riga su cui si e'.
+unsafe extern "system" fn dettagli(riquadro: usize, voce: usize) -> usize {
+    let nostra = e_nostra(voce);
+    let r = f::<unsafe extern "system" fn(usize, usize) -> usize>(0x9ff3c0)(riquadro, voce);
+    if nostra {
+        if let Some(t) = Pezzo::trova(riquadro + 0x78, "ItemList/BossName/Value_1") {
+            t.scrivi(TITOLO);
+        }
+    }
+    r
+}
+/// OK, o clic, sulla lista.
+unsafe extern "system" fn ok(d: usize) {
+    let aperta = catch_unwind(AssertUnwindSafe(|| {
+        // 1: si e' sul bottone "Avvia spedizione", non sulla lista
+        if *((d + 0xde8) as *const u8) == 1 {
+            return false;
+        }
+        let i = f::<unsafe extern "system" fn(usize) -> i32>(0x781a50)(d + GRIGLIA);
+        let (a, z) = (leggi(d + ELENCO + 0x10), leggi(d + ELENCO + 0x18));
+        let voce = a + i.max(0) as usize * VOCE;
+        if i < 0 || voce >= z || !e_nostra(voce) {
+            return false;
+        }
+        if !crate::ripetuto() {
+            crate::ui::prepara_fogli();
+            crate::arena::apri(d);
+        }
+        true
+    }));
+    if !aperta.unwrap_or(false) {
+        f::<unsafe extern "system" fn(usize)>(0x9ec550)(d);
+    }
+}
+pub fn installa() -> Result<(), String> {
+    let posto = rva(0x2c48a70 + 8);
+    if leggi(posto) != rva(0x8db570) {
+        return Err("lista delle spedizioni diversa dal previsto".into());
+    }
+    controlla(0x9e77c0, &[0x48])?;
+    // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
+    scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
+    for sito in [0x9ef319, 0x9ea3af, 0x9ea940, 0x9e892e] {
+        devia_chiamata(sito, 0x9ff3c0, dettagli as *const () as usize)?;
+    }
+    devia_salto(0x9ead24, 0x9ec550, ok as *const () as usize)?;
+    for sito in [0x9e9b01, 0x9e9d42] {
+        devia_chiamata(sito, 0x8dd320, in_ordine as *const () as usize)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    #[test]
+    fn voce_nuova() {
+        let mut u = [7u8; VOCE];
+        u[0x10..0x14].copy_from_slice(&18u32.to_le_bytes());
+        let v = voce_da(u, 0x1234_5678_9abc);
+        assert_eq!(v[..0x10], u[..0x10]);
+        assert_eq!(v[0x10..0x14], 100u32.to_le_bytes());
+        assert_eq!(v[0x14..0x18], u[0x14..0x18]);
+        assert_eq!(v[0x18..0x20], 0x1234_5678_9abcu64.to_le_bytes());
+        assert_eq!(v[0x20..], [0; 8]);
+    }
+}

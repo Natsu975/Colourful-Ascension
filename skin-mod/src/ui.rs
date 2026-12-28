@@ -402,9 +402,6 @@ unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
     let s = leggi(d + 0x2208);
     if s != 0 && !ha_voce(s, &crate::START_PREMUTO) {
         crate::aggiungi_tasto(s, "Colori interfaccia", 0xd3, &crate::START_PREMUTO);
-        if crate::arena::presente() {
-            crate::aggiungi_tasto(s, "Arena", 0xd4, &crate::ARENA_PREMUTO);
-        }
         if PROVA_TASTI {
             for c in [0xccu32, 0xcd, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0x134, 0x135, 0x136, 0x137] {
                 crate::aggiungi_tasto(s, &format!("{c:x}"), c, &crate::NIENTE);
@@ -442,13 +439,6 @@ pub unsafe fn premuto() {
     if s != 0 && ha_voce(s, &crate::START_PREMUTO) {
         prepara_fogli();
         crate::lista::apri_con(s, SKIN.into(), sezioni());
-    }
-}
-pub unsafe fn arena_premuta() {
-    let s = SCHEDA.load(SeqCst);
-    if s != 0 && ha_voce(s, &crate::ARENA_PREMUTO) {
-        prepara_fogli();
-        crate::arena::apri(s);
     }
 }
 pub fn installa() -> Result<(), String> {

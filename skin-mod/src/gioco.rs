@@ -129,7 +129,14 @@ pub fn devia_chiamata(sito: usize, prima: usize, nuova: usize) -> Result<(), Str
 }
 /// Come sopra, in una dll caricata a `base`.
 pub fn devia_chiamata_in(base: usize, sito: usize, prima: usize, nuova: usize) -> Result<(), String> {
-    let mut atteso = vec![0xe8];
+    devia(base, 0xe8, sito, prima, nuova)
+}
+/// Devia un `jmp` lungo, quello con cui una funzione finisce passando la mano a un'altra.
+pub fn devia_salto(sito: usize, prima: usize, nuova: usize) -> Result<(), String> {
+    devia(rva(0), 0xe9, sito, prima, nuova)
+}
+fn devia(base: usize, istruzione: u8, sito: usize, prima: usize, nuova: usize) -> Result<(), String> {
+    let mut atteso = vec![istruzione];
     atteso.extend((prima as i32 - (sito as i32 + 5)).to_le_bytes());
     if leggi(base + sito).to_le_bytes()[..5] != atteso[..] {
         return Err(format!("codice diverso dal previsto a {sito:#x}"));

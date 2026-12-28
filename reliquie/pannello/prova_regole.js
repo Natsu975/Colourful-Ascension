@@ -1,0 +1,7 @@
+const fs=require('fs'),cp=require('child_process');const P=(process.env.RELIQUIARIO||'.')+'/';const J=f=>JSON.parse(fs.readFileSync(P+f));const D=Object.assign({},J('data.json'),J('daybreak.json'));const ck=require(P+'checker.js').make(D);const E=4294967295;
+let s=+process.argv[2]||1;const rnd=n=>{s=(s*1103515245+12345)%2147483648;return Math.floor(s/2147483648*n);};const pick=a=>a[rnd(a.length)];
+const R=Object.keys(D.relics).map(Number).filter(r=>D.relics[r][0]!=='Unknown'),all=Object.keys(D.effects).map(Number),G=R.filter(r=>(r>=100&&r<300)||r>=2000000),L=[];
+for(let i=0;i<150000;i++){const r=rnd(10)?pick(G):pick(R),p=D.relics[r][3];let b=p.map(q=>q===-1||!D.pools[q]?(rnd(30)?E:pick(all)):rnd(25)?pick(D.pools[q][rnd(2)]):rnd(2)?E:pick(all));
+ for(let k=0;k<3;k++)if(rnd(8)&&!ck.needsCurse(b[k]))b[k+3]=E;if(rnd(3)){const q=[0,1,2].sort(()=>rnd(3)-1);b=[...q.map(k=>b[k]),...q.map(k=>b[k+3])];}L.push([r,...b]);}
+const out=cp.execFileSync('./prova_regole.exe',{input:L.map(x=>x.join(' ')).join('\n')+'\n',maxBuffer:1<<28}).toString().trim().split(/\r?\n/);let er=0,val=0;const c={};
+L.forEach((x,i)=>{const b=x.slice(1),o=ck.orderPairs(b),v=ck.check(x[0],o),q=[ck.check(x[0],b),v,v===0&&ck.strict(x[0],o,0)?1:0,...o].join(' ');let w=out[i].split(' ');if(w[1]!=='0')w[2]='0';c[v]=(c[v]||0)+1;if(v===0)val++;if(w.join(' ')!==q&&er++<5)console.log('DIVERSO',x.join(' '),'| js',q,'| c++',out[i]);});console.log('casi',L.length,'validi',val,'diversi',er,JSON.stringify(c));

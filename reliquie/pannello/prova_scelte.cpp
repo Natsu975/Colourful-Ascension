@@ -1,0 +1,6 @@
+// parte da una reliquia, applica scelte a caso come farebbe il pannello, stampa ogni risultato e quanti buff offre
+#include "regole.h"
+#include <cstdio>
+#include <cstdlib>
+int main(int,char**v){srand(atoi(v[1]));int giri=atoi(v[2]);unsigned r;Buff b;std::vector<std::pair<unsigned,Buff>> L;while(scanf("%*u %u %u %u %u %u %u %u",&r,&b[0],&b[1],&b[2],&b[3],&b[4],&b[5])==7)if(modificabile(r,b,0)){L.push_back({r,b});for(int t=1;t<quanti(b);t++){Buff c=b;for(int i=t;i<3;i++)c[i]=c[i+3]=VUOTO;if(auto s=sistema(r,c))L.push_back({s.id,s.b});}}
+ for(int g=0;g<giri;g++){auto&x=L[(rand()*32768u+rand())%L.size()];unsigned id=x.first;Buff b=x.second;for(int k=0;k<4;k++){int q=quanti(b),p=rand()%(q<3?q+1:3);if(q<3&&rand()%2)p=q;bool leg;auto o=buffPossibili(id,b,p,&leg);printf("N %u %u %u %u %u %u %u %d %d %zu\n",id,b[0],b[1],b[2],b[3],b[4],b[5],p,(int)leg,o.size());if(o.empty())break;unsigned e=o[rand()%o.size()];Buff y=b;y[p]=e;y[p+3]=VUOTO;if(vuoleMalus(e)){auto m=malusPossibili(id,b,p,e);if(m.empty()){puts("E nessun malus");break;}y[p+3]=m[rand()%m.size()];}auto s=sistema(id,y);if(!s){printf("K %d\n",(int)leg);b=y;continue;}printf("R %u %u %u %u %u %u %u %u %u\n",id,s.id,s.b[0],s.b[1],s.b[2],s.b[3],s.b[4],s.b[5],e);id=s.id;b=s.b;}}}

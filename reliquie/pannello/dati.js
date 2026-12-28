@@ -1,0 +1,11 @@
+// node dati.js -> dati.inc : effetti, reliquie e gruppi di Daybreak per il pannello
+const fs=require('fs');const P=(process.env.RELIQUIARIO||'.')+'/';const J=f=>JSON.parse(fs.readFileSync(P+f));const D=Object.assign({},J('data.json'),J('daybreak.json'));
+const K=require(P+'checker.js');const s=x=>JSON.stringify(String(x).replace(/<[^>]*>/g,'').replace(/\s+/g,' ').trim()).replace(/\?\?/g,'?');
+const J2=f=>JSON.parse(fs.readFileSync(f));const cats=D.tagdef.cats;let o='// generato da dati.js\n#define N_CAT '+cats.length+'\nstatic const char* const CAT_NOME[]={'+cats.map(c=>s(c[1])).join(',')+'};\n';
+const IR=J2('../grafica/icorel.json');const IC=J2('../grafica/icobuff.json');const NW=new Set(D.newE.map(Number)),GR=[];const som=e=>{const s=D.stack[e]||['y'],c=s[0],t=s.find(x=>typeof x==='string'&&x[0]==='=');if(c==='f'&&s[1]&&s[1][0]!=='='){if(!GR.includes(s[1]))GR.push(s[1]);return `${NW.has(e)?1:0},'f',${-1-GR.indexOf(s[1])}`;}return `${NW.has(e)?1:0},'${c}',${t?+t.slice(1):e}`;};const E=Object.keys(D.effects).map(Number).sort((a,b)=>a-b);
+o+='static const Eff EFF[]={\n'+E.map(e=>{const f=D.effects[e],t=D.tags[e]||[[],[],[],null];let m=0;(t[0]||[]).forEach(c=>{const k=cats.findIndex(x=>x[0]===c);if(k>=0)m|=1<<k;});const so=f[2]===null||f[2]===undefined||f[2]>=1e18?'SORT_INF':f[2];return `{${e}u,${f[1]},${so},${f[3]?1:0},${m},${Math.max(0,IC[e]||0)},${som(e)},${s(f[0])}}`;}).join(',\n')+'};\n';
+const R=Object.keys(D.relics).map(Number).filter(r=>D.relics[r][0]!=='Unknown').sort((a,b)=>a-b),ps=new Set();
+o+='static const Rel REL[]={\n'+R.map(r=>{const x=D.relics[r];x[3].forEach(p=>p!==-1&&ps.add(p));return `{${r}u,${x[1]},${K.UNIQ(r)?1:0},{${x[3].join(',')}},${IR[r]||0},${s(x[0])}}`;}).join(',\n')+'};\n';
+const PP=[...ps].filter(p=>D.pools[p]).sort((a,b)=>a-b);let v=[],g=[];const DE=new Set(D.deep);
+for(const p of PP){const st=new Set(D.pools[p][1]);const l=[...new Set([...D.pools[p][0],...D.pools[p][1]])].sort((a,b)=>a-b),ro=new Set(D.pools[p][0]);g.push(`{${p},${v.length},${l.length},${DE.has(p)?1:0}}`);l.forEach(e=>v.push((e*4)+(ro.has(e)?1:0)+(st.has(e)?2:0)));}
+o+='static const Pool POOL[]={'+g.join(',')+'};\nstatic const unsigned PV[]={'+v.join(',')+'};\n';fs.writeFileSync('dati.inc',o);console.log('effetti',E.length,'reliquie',R.length,'gruppi',PP.length,'voci',v.length,'max id',Math.max(...E),'KB',o.length>>10);

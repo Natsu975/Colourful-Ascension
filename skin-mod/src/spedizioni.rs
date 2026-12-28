@@ -126,7 +126,7 @@ static CLIC: Mutex<(bool, Option<Instant>)> = Mutex::new((true, None));
 unsafe fn clic(d: usize) {
     let mut c = CLIC.lock().unwrap();
     let m = crate::mouse::leggi();
-    if crate::arena::viva() || m.is_none() {
+    if crate::finestra::viva() || m.is_none() {
         *c = (true, None);
         return;
     }
@@ -160,7 +160,7 @@ unsafe fn scelta(d: usize) -> bool {
 }
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
-    if NASCOSTA.load(SeqCst) == d && !crate::arena::viva() {
+    if NASCOSTA.load(SeqCst) == d && !crate::finestra::viva() {
         rivela();
     }
     let _ = catch_unwind(AssertUnwindSafe(|| clic(d)));

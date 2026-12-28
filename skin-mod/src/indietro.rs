@@ -45,13 +45,13 @@ type Dato = unsafe extern "system" fn(usize, *mut [u8; 2], u64, u64) -> *mut [u8
 type Nome = unsafe extern "system" fn(usize, PCSTR) -> u64;
 unsafe extern "system" fn dato(o: usize, fuori: *mut [u8; 2], pad: u64, tasto: u64) -> *mut [u8; 2] {
     let r = std::mem::transmute::<usize, Dato>(STEAM.load(SeqCst))(o, fuori, pad, tasto);
-    if !r.is_null() && (adesso() || crate::arena::viva()) {
+    if !r.is_null() && (adesso() || crate::finestra::viva()) {
         // il numero del tasto si chiede solo da qui, dal thread del gioco
         if TASTO_B.load(SeqCst) == 0 {
             TASTO_B.store(std::mem::transmute::<usize, Nome>(NOME.load(SeqCst))(o, s!("pad_r_right")), SeqCst);
         }
         // B solo se va nascosto; con l'arena aperta anche tutto il resto, o il personaggio si muoverebbe
-        if tasto != 0 && if tasto == TASTO_B.load(SeqCst) { adesso() } else { crate::arena::viva() } {
+        if tasto != 0 && if tasto == TASTO_B.load(SeqCst) { adesso() } else { crate::finestra::viva() } {
             (*r)[0] = 0;
         }
     }
@@ -69,7 +69,7 @@ struct Leva {
 type DatoLeva = unsafe extern "system" fn(usize, *mut Leva, u64, u64) -> *mut Leva;
 unsafe extern "system" fn leva(o: usize, fuori: *mut Leva, pad: u64, quale: u64) -> *mut Leva {
     let r = std::mem::transmute::<usize, DatoLeva>(LEVE.load(SeqCst))(o, fuori, pad, quale);
-    if !r.is_null() && crate::arena::viva() {
+    if !r.is_null() && crate::finestra::viva() {
         (*r).dove = [0.0; 2];
     }
     r
@@ -107,7 +107,7 @@ unsafe fn senza_b(i: usize, n: u32, p: *mut c_void) -> u32 {
         let t = (p as *mut u8).add(4) as *mut u16;
         t.write_unaligned(t.read_unaligned() & !0x2000);
     }
-    if r == 0 && !p.is_null() && crate::arena::viva() {
+    if r == 0 && !p.is_null() && crate::finestra::viva() {
         let t = (p as *mut u8).add(4) as *mut u16;
         t.write_unaligned(t.read_unaligned() & 0x2000);
         // grilletti e levette
@@ -216,7 +216,7 @@ mod prove {
             assert_eq!((prova(7), prova(8), tasti()), ([0, 1], [1, 1], 0x1000));
             FINO.store(0, SeqCst);
             // con l'arena aperta passa solo B
-            crate::arena::finta(true);
+            crate::finestra::finta(true);
             assert_eq!((prova(7), prova(8), tasti()), ([1, 1], [0, 1], 0x2000));
             FINO.store(u64::MAX, SeqCst);
             assert_eq!((prova(7), tasti()), ([0, 1], 0));
@@ -233,7 +233,7 @@ mod prove {
                 (d, l.attiva)
             };
             assert_eq!(muove(), ([0.0; 2], 1));
-            crate::arena::finta(false);
+            crate::finestra::finta(false);
             assert_eq!(muove(), ([1.0, -1.0], 1));
         }
     }

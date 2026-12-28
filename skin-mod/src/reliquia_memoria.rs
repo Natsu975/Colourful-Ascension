@@ -1,0 +1,258 @@
+//! Trova nel gioco la reliquia scelta nel menu e ne cambia gli effetti. Stesso metodo e stessi controlli di
+//! `reliquie/pannello/memoria.cpp`; in piu' si sa gia' qual e' il menu aperto, quindi l'elenco si cerca prima li'.
+use crate::{gioco::*, reliquie::{dati, quanti, Buff}};
+use std::{
+    ffi::c_void,
+    sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Mutex},
+};
+use windows::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Memory::*, Threading::GetCurrentProcess};
+
+const T_GRIGLIA: usize = 0x2be4990;
+const T_ORIGINALE: usize = 0x2c321d0;
+/// Una reliquia nell'elenco del menu.
+const PASSO: usize = 0x1e8;
+const PEZZO: usize = 8 << 20;
+const CODA: usize = 0x200;
+const FILI: usize = 4;
+/// Quanto e' grande al massimo la finestra del menu delle reliquie.
+const MENU: usize = 0x6000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trovata {
+    pub codice: u32,
+    pub id: u32,
+    pub b: Buff,
+    originali: Vec<usize>,
+}
+fn copia(a: usize, d: &mut [u8]) -> usize {
+    let mut l = 0;
+    let _ = unsafe { ReadProcessMemory(GetCurrentProcess(), a as _, d.as_mut_ptr() as _, d.len(), Some(&mut l)) };
+    l
+}
+fn u32_a(d: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(d[i..i + 4].try_into().unwrap())
+}
+fn u64_a(d: &[u8], i: usize) -> usize {
+    u64::from_le_bytes(d[i..i + 8].try_into().unwrap()) as usize
+}
+fn codice_buono(c: u32) -> bool {
+    (0xc080_0000..0xc081_0000).contains(&c)
+}
+/// L'oggetto vero: codice, tipo ed effetti.
+fn originale(a: usize) -> Option<(u32, u32, Buff)> {
+    let mut d = [0u8; 80];
+    if copia(a, &mut d) != 80 || u64_a(&d, 0) != rva(T_ORIGINALE) {
+        return None;
+    }
+    let (c, i) = (u32_a(&d, 8), u32_a(&d, 12));
+    if !codice_buono(c) || i >> 31 == 0 || u32_a(&d, 16) != i {
+        return None;
+    }
+    Some((c, i & 0x7fff_ffff, std::array::from_fn(|k| u32_a(&d, if k < 3 { 24 + 4 * k } else { 52 + 4 * k }))))
+}
+/// Appunti della ricerca, in una zona nota: altrimenti si troverebbero le proprie copie.
+fn banco() -> usize {
+    static B: Mutex<usize> = Mutex::new(0);
+    let mut b = B.lock().unwrap();
+    if *b == 0 {
+        *b = unsafe { VirtualAlloc(None, FILI * (PEZZO + CODA), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as usize;
+    }
+    *b
+}
+fn zone() -> Vec<(usize, usize)> {
+    let (mut v, mut a, mio) = (vec![], 0x10000usize, banco());
+    let mut m = MEMORY_BASIC_INFORMATION::default();
+    while unsafe { VirtualQuery(Some(a as *const c_void), &mut m, size_of_val(&m)) } != 0 {
+        let b = m.BaseAddress as usize;
+        let vietata = PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE;
+        if m.AllocationBase as usize != mio && m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && m.Protect.0 & 0xff == PAGE_READWRITE.0 && m.Protect.0 & vietata.0 == 0 {
+            v.push((b, m.RegionSize));
+        }
+        a = b + m.RegionSize;
+    }
+    v
+}
+/// `f(indirizzo, dati, fin dove cercare)`: i dati vanno un po' oltre, per chi sta a cavallo di due pezzi.
+fn scorri(zone: &[(usize, usize)], f: impl Fn(usize, &[u8], usize) + Sync) {
+    let pezzi: Vec<_> = zone.iter().flat_map(|(a, n)| (0..*n).step_by(PEZZO).map(move |o| (a + o, (PEZZO + CODA).min(n - o)))).collect();
+    let (k, b) = (AtomicUsize::new(0), banco());
+    if b == 0 {
+        return;
+    }
+    std::thread::scope(|s| {
+        for i in 0..FILI {
+            let (k, f, pezzi) = (&k, &f, &pezzi);
+            s.spawn(move || {
+                let d = unsafe { std::slice::from_raw_parts_mut((b + i * (PEZZO + CODA)) as *mut u8, PEZZO + CODA) };
+                while let Some((a, n)) = pezzi.get(k.fetch_add(1, SeqCst)) {
+                    let l = copia(*a, &mut d[..*n]);
+                    if l >= 80 {
+                        f(*a, &d[..l], l.min(PEZZO));
+                    }
+                }
+            });
+        }
+    });
+}
+/// Cursori di una griglia del gioco: (indirizzo, quante voci, quale).
+fn cursori(a: usize, d: &[u8], fin: usize) -> Vec<(usize, usize, usize)> {
+    let g = rva(T_GRIGLIA);
+    ((8 - a % 8) % 8..fin).step_by(8).filter(|i| i + 0x18 <= d.len() && u32_a(d, *i) == 8 && u32_a(d, i + 4) == 5 && u64_a(d, i + 0x10) == g).filter_map(|i| {
+        let w = leggi(a + i - 8);
+        let (n, c) = (w & 0xffff_ffff, w >> 32);
+        (n > 0 && n < 5000 && c < n).then_some((a + i - 4, n, c))
+    }).collect()
+}
+/// Codice della reliquia su cui sta un cursore, se la griglia mostra proprio delle reliquie.
+fn sotto(&(a, n, c): &(usize, usize, usize)) -> Option<u32> {
+    let v = blocco(leggi(leggi(a + 0x694) + 0x1f0) + 0x18, 2);
+    if v.len() != 2 || v[1] <= v[0] || v[1] - v[0] != n * PASSO {
+        return None;
+    }
+    let w = leggi(v[0] + c * PASSO + 0x54);
+    let (id, codice) = (w as u32, (w >> 32) as u32);
+    (codice_buono(codice) && id >> 31 != 0).then_some(codice)
+}
+static UNA: Mutex<()> = Mutex::new(());
+/// `menu`: la finestra del gioco con l'elenco. Ci mette circa mezzo secondo: non va chiamata dal thread del gioco.
+pub fn cerca(menu: usize) -> Result<Trovata, String> {
+    let _una = UNA.lock().unwrap_or_else(|x| x.into_inner());
+    let mut d = vec![0u8; MENU];
+    let l = (0..MENU).step_by(0x1000).take_while(|o| copia(menu + o, &mut d[*o..o + 0x1000]) == 0x1000).count() * 0x1000;
+    let mut codici: Vec<u32> = cursori(menu, &d[..l], l).iter().filter_map(sotto).collect();
+    drop(d);
+    let tutte = zone();
+    if codici.is_empty() {
+        let trovati = Mutex::new(vec![]);
+        let piccole: Vec<_> = tutte.iter().copied().filter(|z| z.1 <= 900 << 20).collect();
+        scorri(&piccole, |a, d, fin| trovati.lock().unwrap().extend(cursori(a, d, fin).iter().filter_map(sotto)));
+        codici = trovati.into_inner().unwrap();
+    }
+    codici.sort();
+    codici.dedup();
+    let codice = match codici[..] {
+        [] => return Err("elenco delle reliquie non trovato".into()),
+        [c] => c,
+        _ => return Err("più elenchi aperti, non so quale sia quello giusto".into()),
+    };
+    // sempre tutta la memoria: gli originali potrebbero essere piu' di uno
+    let (trovati, tipo) = (Mutex::new(vec![]), rva(T_ORIGINALE));
+    scorri(&tutte, |a, d, fin| {
+        for i in ((8 - a % 8) % 8..fin.min(d.len() - 79)).step_by(8) {
+            if u64_a(d, i) == tipo && u32_a(d, i + 8) == codice {
+                if let Some((_, id, b)) = originale(a + i).filter(|o| o.0 == codice) {
+                    trovati.lock().unwrap().push((a + i, id, b));
+                }
+            }
+        }
+    });
+    let v = trovati.into_inner().unwrap();
+    let Some(&(_, id, b)) = v.first() else { return Err("originale della reliquia non trovato".into()) };
+    if v.iter().any(|x| (x.1, x.2) != (id, b)) {
+        return Err("originali diversi fra loro".into());
+    }
+    Ok(Trovata { codice, id, b, originali: v.iter().map(|x| x.0).collect() })
+}
+fn tutti(t: &Trovata, id: u32, b: &Buff) -> bool {
+    t.originali.iter().all(|a| originale(*a) == Some((t.codice, id, *b)))
+}
+/// Vero se la zona si puo' ancora scrivere: fra il controllo e la scrittura non deve sparire.
+fn metti(a: usize, id: u32, b: &Buff) -> bool {
+    use windows::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+    let scrivi = |a: usize, v: &[u32]| {
+        let mut l = 0;
+        unsafe { WriteProcessMemory(GetCurrentProcess(), a as _, v.as_ptr() as _, v.len() * 4, Some(&mut l)) }.is_ok() && l == v.len() * 4
+    };
+    let i = id | 0x8000_0000;
+    scrivi(a + 12, &[i, i]) && scrivi(a + 24, &b[..3]) && scrivi(a + 64, &b[3..])
+}
+/// Scrive solo combinazioni in regola, e solo se la reliquia e' ancora come quando e' stata letta.
+pub fn salva(t: &Trovata, id: u32, b: &Buff) -> Result<(), &'static str> {
+    let d = dati().ok_or("dati mancanti")?;
+    let (Some(v), Some(n)) = (d.rel(t.id), d.rel(id)) else { return Err("reliquia non trovata") };
+    if t.originali.is_empty() {
+        return Err("reliquia non trovata");
+    }
+    if d.modificabile(t.id, &t.b).is_err() || quanti(b) == 0 || n.unica || n.colore != v.colore || (id >= 2000000) != (t.id >= 2000000) || d.ordina(b) != *b || !d.va_bene(id, b) {
+        return Err("combinazione non legale");
+    }
+    if !tutti(t, t.id, &t.b) {
+        return Err("la reliquia è cambiata nel frattempo");
+    }
+    let mut ok = true;
+    for a in &t.originali {
+        ok &= metti(*a, id, b);
+    }
+    if ok && tutti(t, id, b) {
+        return Ok(());
+    }
+    for a in &t.originali {
+        metti(*a, t.id, &t.b);
+    }
+    Err("scrittura non riuscita, rimessa com'era")
+}
+impl Trovata {
+    /// Com'e' dopo averla salvata.
+    pub fn cambiata(&self, id: u32, b: Buff) -> Self {
+        Trovata { id, b, ..self.clone() }
+    }
+    #[cfg(test)]
+    pub fn finta(id: u32, b: Buff) -> Self {
+        Trovata { codice: 0xc080_0001, id, b, originali: vec![] }
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    use crate::reliquie::prove::finte;
+    /// Un menu finto fatto come quello del gioco, nella memoria di questo programma.
+    #[test]
+    fn trova_e_scrive() {
+        let d = dati().unwrap();
+        let rr: Vec<_> = finte().into_iter().take(40).collect();
+        let quale = rr.iter().position(|(r, b)| d.modificabile(*r, b).is_ok() && d.va_bene(*r, b) && quanti(b) == 3).unwrap();
+        let m = unsafe { VirtualAlloc(None, 0x40000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as usize;
+        let p32 = |a: usize, v: u32| unsafe { (a as *mut u32).write_unaligned(v) };
+        let p64 = |a: usize, v: usize| unsafe { (a as *mut usize).write_unaligned(v) };
+        let (griglia, elenco, veri) = (m + 0x10000, m + 0x11000, m + 0x30000);
+        let codice = |i: usize| 0xc080_0100 + i as u32;
+        // cursore dentro il menu: quante, quale, 8, 5, tipo della griglia
+        p32(m + 0x1000, rr.len() as u32);
+        p32(m + 0x1004, quale as u32);
+        p32(m + 0x1008, 8);
+        p32(m + 0x100c, 5);
+        p64(m + 0x1018, rva(T_GRIGLIA));
+        p64(m + 0x1004 + 0x694, griglia);
+        p64(griglia + 0x1f0, griglia + 0x400);
+        p64(griglia + 0x418, elenco);
+        p64(griglia + 0x420, elenco + rr.len() * PASSO);
+        for (i, (id, b)) in rr.iter().enumerate() {
+            p32(elenco + i * PASSO + 0x54, id | 0x8000_0000);
+            p32(elenco + i * PASSO + 0x58, codice(i));
+            let a = veri + i * 0x100;
+            p64(a, rva(T_ORIGINALE));
+            p32(a + 8, codice(i));
+            metti(a, *id, b);
+        }
+        let t = cerca(m).unwrap();
+        assert_eq!((t.codice, t.id, t.b, &t.originali[..]), (codice(quale), rr[quale].0, rr[quale].1, &[veri + quale * 0x100][..]));
+        // una scelta vera, salvata e riletta
+        let (v, legali) = d.buff_possibili(t.id, &t.b, 1);
+        assert!(legali);
+        let mut y = t.b;
+        (y[1], y[4]) = (*v.iter().find(|e| !d.vuole_malus(**e)).unwrap(), crate::reliquie::VUOTO);
+        let (id, b) = d.sistema(t.id, &y).unwrap();
+        salva(&t, id, &b).unwrap();
+        assert_eq!(cerca(m).unwrap(), t.cambiata(id, b));
+        for (i, (id, b)) in rr.iter().enumerate().filter(|(i, _)| *i != quale) {
+            assert_eq!(originale(veri + i * 0x100), Some((codice(i), *id, *b)), "le altre non si toccano");
+        }
+        assert_eq!(salva(&t, id, &b), Err("la reliquia è cambiata nel frattempo"));
+        let mut brutta = b;
+        brutta[0] = b[1];
+        assert_eq!(salva(&t.cambiata(id, b), id, &brutta), Err("combinazione non legale"));
+        assert_eq!(cerca(m).unwrap().b, b);
+        unsafe { VirtualFree(m as _, 0, MEM_RELEASE).unwrap() };
+    }
+}

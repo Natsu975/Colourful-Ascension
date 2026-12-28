@@ -111,7 +111,7 @@ unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
     if n == 256 {
         if r >= 0 && !p.is_null() && (BLOCCO.load(SeqCst) || si_scrive()) {
             std::ptr::write_bytes(p, 0, 256);
-        } else if r >= 0 && !p.is_null() && crate::arena::viva() {
+        } else if r >= 0 && !p.is_null() && crate::finestra::viva() {
             solo_indietro(p);
         }
     }
@@ -136,7 +136,7 @@ unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
         z.write_unaligned(0);
     }
     // arena: i clic li legge da sola, al gioco resta il movimento del puntatore
-    if (n == 16 || n == 20) && r >= 0 && !p.is_null() && crate::arena::viva() {
+    if (n == 16 || n == 20) && r >= 0 && !p.is_null() && crate::finestra::viva() {
         std::ptr::write_bytes(p.add(12), 0, n as usize - 12);
     }
     r
@@ -145,7 +145,7 @@ unsafe extern "system" fn eventi(d: usize, n: u32, p: *mut c_void, quanti: *mut 
     let r = std::mem::transmute::<usize, LeggiEventi>(EVENTI_ORIG.load(SeqCst))(d, n, p, quanti, come);
     if r >= 0 && !quanti.is_null() && (BLOCCO.load(SeqCst) || si_scrive()) {
         *quanti = 0;
-    } else if r >= 0 && !quanti.is_null() && !p.is_null() && n == 24 && crate::arena::viva() {
+    } else if r >= 0 && !quanti.is_null() && !p.is_null() && n == 24 && crate::finestra::viva() {
         // ogni evento: quale tasto, com'e', ora. 0, 4 e 8 sono i movimenti del mouse
         for i in 0..*quanti as usize {
             let e = (p as *mut u32).add(i * 6);
@@ -357,12 +357,12 @@ mod prove {
             assert_ne!(topo::ROTELLA.swap(0, SeqCst), 0);
             BLOCCO.store(false, SeqCst);
             // arena aperta: passano solo Q ed Esc, e il movimento del puntatore senza i clic
-            crate::arena::finta(true);
+            crate::finestra::finta(true);
             stato(1, 256, b.as_mut_ptr());
             assert!((0..256).all(|k| (b[k] != 0) == [0x10, 0x01].contains(&k)));
             stato(2, 20, b.as_mut_ptr());
             assert!(b[..8].iter().all(|x| *x != 0) && b[12..20].iter().all(|x| *x == 0));
-            crate::arena::finta(false);
+            crate::finestra::finta(false);
             stato(2, 20, b.as_mut_ptr());
             assert_eq!(b[19], 0x80);
             // scrivendo un codice si ferma solo la tastiera, e torna da sola

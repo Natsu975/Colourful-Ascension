@@ -1,0 +1,615 @@
+//! Quello che hanno in comune le finestre fatte coi pezzi del gruppo "Arena" di 01_071_SkinEditor: disegno, mouse,
+//! tastiera, controller, ricerca ed elenchi. Ogni finestra (`arena`, `reliquia`) dice solo cosa mostra e cosa fa.
+use crate::{comando, fuoco, gioco::*, icone, indietro, lista::{porta, Quadro, Riquadro, FUORI}, misure::*, mouse, scrivi, tasti, topo, ui};
+use std::{fmt::Debug, sync::Mutex, time::Instant};
+
+pub const RB: u32 = 0x20;
+pub const LT: u32 = 0x40;
+pub const RT: u32 = 0x80;
+pub const X: u32 = 0x400;
+/// Finestra intera.
+pub const FINESTRA: Riquadro = [50.0, 112.0, 1820.0, 868.0];
+pub const MENU_Y: [f32; 2] = [196.0, 872.0];
+pub const VUOTO: f32 = 14.0;
+pub const APERTURA: f32 = 0.32;
+pub const ALLARGA: f32 = 0.22;
+pub const RIGA_ALTA: f32 = 40.0;
+
+/// Chi comanda: col mouse il riquadro sta sotto il puntatore.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Fonte {
+    Mouse,
+    Tastiera,
+    Controller,
+}
+/// Elenco disegnato: riquadro, righe che ci stanno, cursore della barra.
+pub type Elenco = (Riquadro, usize, Option<Riquadro>);
+/// Riga di un elenco. `nota`: scritta piccola a destra.
+pub struct Voce {
+    pub testo: String,
+    pub nota: &'static str,
+    pub scelta: bool,
+    pub spenta: bool,
+}
+/// Quello che si vede: elementi da portare sullo schermo e zone da premere.
+pub struct Vista<A> {
+    pub quadro: Quadro,
+    pub zone: Vec<(Riquadro, A)>,
+    /// Elenco: riquadro, righe che ci stanno, cursore della barra.
+    pub elenco: Option<Elenco>,
+    /// Pezzi che non bastavano: deve restare 0.
+    pub mancati: usize,
+}
+
+/// Larghezza di una scritta nel carattere del gioco, come in crea_gfx.py.
+pub fn largo(t: &str, px: f32) -> f32 {
+    px * t.chars().map(|c| match c {
+        c if c.is_uppercase() => 0.62,
+        'i' | 'l' => 0.26,
+        ' ' => 0.25,
+        't' => 0.33,
+        'r' => 0.35,
+        's' => 0.37,
+        'e' | 'a' => 0.42,
+        'm' => 0.78,
+        _ => 0.49,
+    }).sum::<f32>()
+}
+pub fn taglia(t: &str, px: f32, w: f32) -> String {
+    if largo(t, px) <= w {
+        return t.into();
+    }
+    let mut r = String::new();
+    for c in t.chars() {
+        r.push(c);
+        if largo(&r, px) + largo("...", px) > w {
+            r.pop();
+            break;
+        }
+    }
+    format!("{}...", r.trim_end())
+}
+/// A capo fra le parole, al massimo `n` righe.
+pub fn a_capo(t: &str, px: f32, w: f32, n: usize) -> Vec<String> {
+    let mut v: Vec<String> = vec![String::new()];
+    for p in t.split_whitespace() {
+        let u = v.last_mut().unwrap();
+        let prova = if u.is_empty() { p.to_string() } else { format!("{u} {p}") };
+        if largo(&prova, px) <= w || u.is_empty() || v.len() == n {
+            *v.last_mut().unwrap() = prova;
+        } else {
+            v.push(p.into());
+        }
+    }
+    v.into_iter().map(|r| taglia(&r, px, w)).collect()
+}
+/// Senza accenti e maiuscole, per cercare.
+pub fn semplice(t: &str) -> String {
+    t.to_lowercase().chars().map(|c| match c {
+        'à' | 'á' => 'a',
+        'è' | 'é' => 'e',
+        'ì' | 'í' => 'i',
+        'ò' | 'ó' => 'o',
+        'ù' | 'ú' => 'u',
+        c => c,
+    }).collect()
+}
+pub fn dentro(r: Riquadro, x: f32, y: f32) -> bool {
+    x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]
+}
+pub fn misto(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+/// Parte veloce e arriva piano, come nella bozza.
+pub fn morbido(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+// ---- disegno: ogni pezzo si prende dal mucchio dei suoi, contati in crea_gfx.py ----
+pub struct Tela<A> {
+    pub q: Quadro,
+    pub usati: [usize; ARENA_PEZZI.len()],
+    pub zone: Vec<(Riquadro, A)>,
+    pub mancati: usize,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum P {
+    Pannello,
+    Casella,
+    Bottone,
+    Cursore,
+    Tenue,
+    Linea,
+    Filo,
+    Testo,
+    Grigio,
+    Centro,
+}
+impl<A: Copy + PartialEq> Tela<A> {
+    pub fn nuova() -> Self {
+        Tela { q: Quadro::default(), usati: [0; ARENA_PEZZI.len()], zone: vec![], mancati: 0 }
+    }
+    pub fn nome(&mut self, p: P) -> String {
+        let (lettera, quanti) = ARENA_PEZZI[p as usize];
+        let n = self.usati[p as usize];
+        self.usati[p as usize] += 1;
+        if n >= quanti {
+            self.mancati += 1;
+            return format!("{lettera}0");
+        }
+        format!("{lettera}{n}")
+    }
+    pub fn cornice(&mut self, p: P, r: Riquadro) {
+        let k = match p {
+            P::Pannello => PANN,
+            P::Casella => CASELLA,
+            P::Bottone => BOTTONE,
+            _ => CURSORE,
+        };
+        let n = self.nome(p);
+        self.q.cornice(&n, k, Some(r));
+    }
+    pub fn linea(&mut self, p: P, x: f32, y: f32, w: f32) {
+        let n = self.nome(p);
+        self.q.scala(&n, x, y, w / LINEA[0], 1.0);
+    }
+    pub fn filo(&mut self, x: f32, y: f32, h: f32) {
+        let n = self.nome(P::Filo);
+        self.q.scala(&n, x, y, 1.0, h / VERTICALE[1]);
+    }
+    /// Scritta a sinistra, centrata in altezza su `y`, tagliata a `w`.
+    pub fn scritta(&mut self, x: f32, y: f32, w: f32, px: f32, grigio: bool, t: &str) {
+        let n = self.nome(if grigio { P::Grigio } else { P::Testo });
+        let k = px / 20.0;
+        self.q.scala(&n, x, y - 13.0 * k, k, k).testo = Some(taglia(t, px, w));
+    }
+    pub fn centro(&mut self, r: Riquadro, px: f32, t: &str) {
+        let n = self.nome(P::Centro);
+        let k = px / 18.0;
+        self.q.scala(&n, r[0] + r[2] / 2.0 - 200.0 * k, r[1] + r[3] / 2.0 - 12.0 * k, k, k).testo = Some(taglia(t, px, r[2] - 10.0));
+    }
+    pub fn titolo(&mut self, x: f32, y: f32, w: f32, t: &str) {
+        self.scritta(x, y + 16.0, w, 24.0, false, t);
+        self.linea(P::Linea, x, y + 34.0, w);
+    }
+    pub fn tastino(&mut self, r: Riquadro, t: &str, acceso: bool, a: A) {
+        self.cornice(P::Casella, r);
+        if acceso {
+            self.cornice(P::Cursore, r);
+        }
+        self.centro(r, 17.0, t);
+        self.zone.push((r, a));
+    }
+    /// Tastini in fila, a capo quando finisce lo spazio; restituisce dove finiscono.
+    pub fn fila(&mut self, x: f32, y: f32, w: f32, v: &[(String, bool, A)]) -> f32 {
+        let (mut cx, mut cy) = (x, y);
+        for (t, acceso, a) in v {
+            let l = (largo(t, 17.0) + 26.0).min(w);
+            if cx + l > x + w + 0.5 && cx > x {
+                (cx, cy) = (x, cy + 37.0);
+            }
+            self.tastino([cx, cy, l, 30.0], t, *acceso, *a);
+            cx += l + 7.0;
+        }
+        cy + 37.0
+    }
+}
+impl<A: Copy + PartialEq> Tela<A> {
+    pub fn barra_cerca(&mut self, r: Riquadro, scrive: bool, testo: &str, cosa: &str, a: A) {
+        self.cornice(P::Casella, r);
+        if scrive {
+            self.cornice(P::Cursore, r);
+        }
+        let t = if scrive { format!("{testo}|") } else if testo.is_empty() { format!("Cerca {cosa}") } else { testo.into() };
+        self.scritta(r[0] + 12.0, r[1] + r[3] / 2.0, r[2] - 20.0, 17.0, !scrive && testo.is_empty(), &t);
+        self.zone.push((r, a));
+    }
+    pub fn elenco(&mut self, [x, y, w, h]: Riquadro, righe: &[Voce], scorri: usize, a: impl Fn(usize) -> A) -> Elenco {
+        let posti = ((h / RIGA_ALTA) as usize).max(1);
+        let alta = posti as f32 * RIGA_ALTA;
+        let da = scorri.min(righe.len().saturating_sub(posti));
+        let lunga = righe.len() > posti;
+        let l = if lunga { w - 16.0 } else { w };
+        for (k, r) in righe.iter().enumerate().skip(da).take(posti) {
+            let q = [x, y + (k - da) as f32 * RIGA_ALTA, l, RIGA_ALTA];
+            self.linea(P::Tenue, x + 8.0, q[1] + RIGA_ALTA - 3.0, l - 16.0);
+            if r.scelta {
+                self.cornice(P::Cursore, [q[0], q[1], q[2], q[3] - 3.0]);
+            }
+            let mut spazio = l - 30.0;
+            if !r.nota.is_empty() {
+                let n = largo(r.nota, 15.0) + 8.0;
+                self.scritta(x + l - 12.0 - n, q[1] + RIGA_ALTA / 2.0 - 1.0, n + 8.0, 15.0, true, r.nota);
+                spazio -= n + 10.0;
+            }
+            // un nome lungo si scrive piu' piccolo prima di tagliarlo
+            let px = if largo(&r.testo, 20.0) > spazio { 16.5 } else { 20.0 };
+            self.scritta(x + 16.0, q[1] + RIGA_ALTA / 2.0 - 1.0, spazio, px, r.spenta, &r.testo);
+            self.zone.push((q, a(k)));
+        }
+        if righe.is_empty() {
+            self.scritta(x + 16.0, y + 20.0, w - 30.0, 18.0, true, "Nessun risultato");
+        }
+        let barra = lunga.then(|| {
+            self.filo(x + w - 8.0, y, alta);
+            let h = (alta * posti as f32 / righe.len() as f32).max(34.0);
+            let b = [x + w - 8.0, y + (alta - h) * da as f32 / (righe.len() - posti) as f32, 5.0, h];
+            self.q.scala("Z0", b[0], b[1], 1.0, h / 100.0).colore = Some(chiaro());
+            b
+        });
+        ([x, y, w, alta], posti, barra)
+    }
+    /// Riquadro su `fuoco`, e fuori dallo schermo tutto quello che non serve.
+    pub fn finita(mut self, fuoco: Option<A>, coi_tasti: bool, elenco: Option<Elenco>) -> Vista<A> {
+        let anello = fuoco.and_then(|f| self.zone.iter().find(|x| x.1 == f)).map(|x| x.0);
+        let anello = anello.map(|[x, y, w, h]| if coi_tasti { [x - 2.0, y - 2.0, w + 4.0, h + 4.0] } else { [x, y, w, h] });
+        self.q.cornice("F0", ANELLO, anello);
+        if !matches!(elenco, Some((_, _, Some(_)))) {
+            self.q.metti("Z0", FUORI, 0.0).colore = Some([255; 3]);
+        }
+        for (p, (lettera, quanti)) in ARENA_PEZZI.iter().enumerate() {
+            for n in self.usati[p]..*quanti {
+                self.q.metti(&format!("{lettera}{n}"), FUORI, 0.0);
+            }
+        }
+        Vista { quadro: self.q, zone: self.zone, elenco, mancati: self.mancati }
+    }
+}
+pub fn chiaro() -> crate::colore::Rgb {
+    let c = [0xb4, 0xc4, 0xf0];
+    ui::principale().map_or(c, |t| crate::colore::dal_blu(c, t))
+}
+
+// ---- nel gioco ----
+/// Quello che la parte comune tocca di ogni finestra.
+pub struct Mani<'a, A> {
+    pub fonte: &'a mut Fonte,
+    pub fuoco: &'a mut Option<A>,
+    pub ps: &'a mut bool,
+    pub presa: &'a mut Option<f32>,
+    pub scrive: &'a mut bool,
+    pub testo: &'a mut String,
+    pub scorri: &'a mut usize,
+}
+pub trait Schermo {
+    type Az: Copy + PartialEq + Debug;
+    /// Nome nel registro.
+    const NOME: &'static str;
+    fn mani(&mut self) -> Mani<'_, Self::Az>;
+    /// Come si vede adesso e come si vedra' ad animazione finita.
+    fn vista(&self) -> Vista<Self::Az>;
+    fn finale(&self) -> Vista<Self::Az>;
+    /// Avanza le animazioni; vero se qualcosa e' cambiato.
+    fn passa(&mut self, dt: f32) -> bool;
+    fn nata(&self) -> bool;
+    fn premi(&mut self, tasti: u32);
+    fn clicca(&mut self, a: Self::Az);
+    fn indietro(&mut self);
+    /// Indietro chiude la finestra del gioco solo se non c'e' altro da chiudere prima.
+    fn fuori(&self) -> bool;
+    fn ogni_secondo(&mut self) -> bool {
+        false
+    }
+    /// Ogni fotogramma; vero se c'e' da ridisegnare.
+    fn sempre(&mut self) -> bool {
+        false
+    }
+    // ---- elenco e ricerca ----
+    fn quante_righe(&self) -> usize;
+    fn riga(i: usize) -> Self::Az;
+    fn numero_riga(a: Self::Az) -> Option<usize>;
+    fn casella_cerca() -> Self::Az;
+    /// Dove va il riquadro quando non si sa piu' dove metterlo.
+    fn inizio(&self) -> Self::Az;
+
+    fn vai(&mut self, a: Self::Az) {
+        let m = self.mani();
+        if *m.fonte != Fonte::Mouse {
+            *m.fuoco = Some(a);
+        }
+    }
+    fn muovi(&mut self, verso: u32) {
+        let v = self.finale();
+        let Some(qui) = *self.mani().fuoco else { return self.vai(self.inizio()) };
+        if let Some(i) = Self::numero_riga(qui) {
+            let nuova = match verso {
+                fuoco::GIU => Some(i + 1).filter(|i| *i < self.quante_righe()),
+                fuoco::SU => i.checked_sub(1),
+                _ => None,
+            };
+            if let (Some(n), Some((_, posti, _))) = (nuova, v.elenco) {
+                let s = self.mani().scorri;
+                *s = (*s).clamp((n + 1).saturating_sub(posti), n);
+                return self.vai(Self::riga(n));
+            }
+        }
+        let Some(k) = v.zone.iter().position(|z| z.1 == qui) else {
+            return self.vai(self.inizio());
+        };
+        let altre: Vec<_> = v.zone.iter().filter(|z| z.1 != qui).collect();
+        if let Some(j) = fuoco::vicino(v.zone[k].0, verso, altre.iter().map(|z| z.0)) {
+            self.vai(altre[j].1);
+        }
+    }
+    /// Un carattere nella ricerca; '\u{8}' cancella.
+    fn digita(&mut self, c: char) {
+        let m = self.mani();
+        match c {
+            '\u{8}' => {
+                m.testo.pop();
+            }
+            c if m.testo.chars().count() < 28 => m.testo.push(c),
+            _ => return,
+        }
+        *m.scorri = 0;
+    }
+    /// Invio o freccia giu': dalla ricerca all'elenco.
+    fn finito_di_scrivere(&mut self) {
+        let dove = if self.quante_righe() == 0 { Self::casella_cerca() } else { Self::riga(0) };
+        let m = self.mani();
+        *m.scrive = false;
+        *m.fonte = Fonte::Tastiera;
+        *m.fuoco = Some(dove);
+    }
+    fn rotella(&mut self, scatti: i32) {
+        if let Some((_, posti, _)) = self.finale().elenco {
+            let ultima = self.quante_righe().saturating_sub(posti) as i32;
+            let s = self.mani().scorri;
+            *s = (*s as i32 - scatti * 3).clamp(0, ultima) as usize;
+        }
+    }
+    /// Barra dell'elenco: `y` e' dove deve stare la cima del cursore.
+    fn trascina(&mut self, y: f32) {
+        if let Some((r, posti, Some(b))) = self.finale().elenco {
+            let ultima = self.quante_righe().saturating_sub(posti) as f32;
+            *self.mani().scorri = (((y - r[1]) / (r[3] - b[3])).clamp(0.0, 1.0) * ultima).round() as usize;
+        }
+    }
+}
+pub struct Aperta<S: Schermo> {
+    pub s: S,
+    ultimo: Instant,
+    secondo: Instant,
+    comandi: comando::Comando,
+    pad: fuoco::Tasti,
+    tastiera: fuoco::Tasti,
+    /// Tasti di scrittura gia' premuti nel fotogramma prima, e da quanto si tiene la cancellazione.
+    giu: Vec<i32>,
+    cancella: f32,
+    strada: u32,
+    sinistro: bool,
+    mouse: (f32, f32),
+    /// La tastiera resta nascosta al gioco finche' il tasto indietro non viene lasciato.
+    nascosta: bool,
+    /// Fuori dai menu e col tasto indietro lasciato: la prossima volta che si preme si esce.
+    libera: bool,
+    uscita: Option<Instant>,
+    ridisegna: bool,
+    primo: bool,
+}
+/// Ora dell'ultimo fotogramma di una nostra finestra: la chiude il gioco, senza dirlo.
+static ULTIMO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn adesso() -> u64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+}
+pub fn viva() -> bool {
+    #[cfg(test)]
+    if FINTA.get() {
+        return true;
+    }
+    adesso() < ULTIMO.load(std::sync::atomic::Ordering::SeqCst)
+}
+// Solo per le prove: ognuna vale per il thread che la fa.
+#[cfg(test)]
+thread_local!(static FINTA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(test)]
+pub fn finta(si: bool) {
+    FINTA.set(si);
+}
+fn premuto(t: i32) -> bool {
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(t) < 0 }
+}
+/// Tastiera coi numeri del controller: frecce, F o Invio, Q o Esc, F1 F2, 1 2, 3, 4.
+fn da_tastiera() -> u32 {
+    [(0x26, fuoco::SU), (0x28, fuoco::GIU), (0x25, fuoco::SINISTRA), (0x27, fuoco::DESTRA), (0x46, fuoco::A), (0x0d, fuoco::A), (0x51, fuoco::B), (0x1b, fuoco::B), (0x70, fuoco::LB), (0x71, RB), (0x31, LT), (0x32, RT), (0x33, fuoco::Y), (0x34, X)]
+        .into_iter().filter(|t| premuto(t.0)).fold(0, |m, t| m | t.1)
+}
+/// Tasti che servono a scrivere: cancella, Invio, Esc, spazio, freccia giu', numeri e lettere.
+fn di_scrittura() -> Vec<i32> {
+    [0x08, 0x0d, 0x1b, 0x20, 0x28].into_iter().chain(0x30..=0x39).chain(0x41..=0x5a).filter(|t| premuto(*t)).collect()
+}
+impl<S: Schermo> Aperta<S> {
+    pub fn nuova(s: S, mouse: (f32, f32)) -> Self {
+        Aperta {
+            s,
+            ultimo: Instant::now(),
+            secondo: Instant::now(),
+            comandi: comando::Comando::nuovo(),
+            pad: fuoco::Tasti::nuovi(),
+            tastiera: fuoco::Tasti::nuovi(),
+            giu: vec![],
+            cancella: 0.0,
+            strada: comando::STRADA.load(std::sync::atomic::Ordering::SeqCst),
+            sinistro: true,
+            mouse,
+            nascosta: false,
+            libera: false,
+            uscita: None,
+            ridisegna: true,
+            primo: true,
+        }
+    }
+    fn scrittura(&mut self, dt: f32) {
+        let giu = di_scrittura();
+        for t in giu.iter().filter(|t| !self.giu.contains(t)) {
+            match t {
+                0x08 => self.s.digita('\u{8}'),
+                0x0d | 0x28 => self.s.finito_di_scrivere(),
+                0x1b => self.s.indietro(),
+                t => self.s.digita((*t as u8 as char).to_ascii_lowercase()),
+            }
+            self.ridisegna = true;
+        }
+        // tenendo premuto si continua a cancellare
+        self.cancella = if giu.contains(&0x08) { self.cancella + dt } else { 0.0 };
+        if self.cancella > 0.45 {
+            self.cancella -= 0.05;
+            self.s.digita('\u{8}');
+            self.ridisegna = true;
+        }
+        self.giu = giu;
+        // quello che e' premuto adesso non vale come comando quando si smette di scrivere
+        self.tastiera = fuoco::Tasti::nuovi();
+    }
+    fn fai(&mut self, fonte: Fonte, tasti: u32) {
+        if tasti == 0 {
+            return;
+        }
+        let m = self.s.mani();
+        if *m.fonte != fonte {
+            scrivi(&format!("[{}] comandi: {fonte:?}", S::NOME));
+            if fonte == Fonte::Controller {
+                *m.ps = icone::playstation();
+            }
+            if *m.fonte == Fonte::Mouse {
+                *m.fuoco = None;
+            }
+            *m.fonte = fonte;
+        }
+        self.s.premi(tasti);
+        self.ridisegna = true;
+    }
+    pub fn col_mouse(&mut self, m: mouse::Mouse, mosso: bool, scatti: i32) {
+        // si segna sempre com'e' il pulsante, anche quando viene lasciato: all'apertura risulta ancora premuto
+        let prima = std::mem::replace(&mut self.sinistro, m.sinistro);
+        let clic = m.sinistro && !prima;
+        if !m.sinistro {
+            *self.s.mani().presa = None;
+        }
+        if !(mosso || clic || scatti != 0) {
+            return;
+        }
+        *self.s.mani().fonte = Fonte::Mouse;
+        if scatti != 0 {
+            self.s.rotella(scatti);
+            self.ridisegna = true;
+        }
+        let presa = *self.s.mani().presa;
+        if let Some(p) = presa {
+            self.s.trascina(m.y - p);
+            self.ridisegna = true;
+            return;
+        }
+        let v = self.s.vista();
+        if let Some((r, _, Some(b))) = v.elenco.filter(|_| clic) {
+            if dentro([b[0] - 6.0, r[1], b[2] + 14.0, r[3]], m.x, m.y) {
+                let p = if m.y >= b[1] && m.y < b[1] + b[3] { m.y - b[1] } else { b[3] / 2.0 };
+                *self.s.mani().presa = Some(p);
+                self.s.trascina(m.y - p);
+                self.ridisegna = true;
+                return;
+            }
+        }
+        let sotto = v.zone.iter().find(|z| dentro(z.0, m.x, m.y)).map(|z| z.1);
+        if sotto != *self.s.mani().fuoco {
+            *self.s.mani().fuoco = sotto;
+            self.ridisegna = true;
+        }
+        if clic {
+            if sotto != Some(S::casella_cerca()) {
+                *self.s.mani().scrive = false;
+            }
+            if let Some(a) = sotto {
+                self.s.clicca(a);
+            }
+            self.ridisegna = true;
+        }
+    }
+    fn giro(&mut self) {
+        let dt = std::mem::replace(&mut self.ultimo, Instant::now()).elapsed().as_secs_f32().min(0.1);
+        self.ridisegna |= self.s.passa(dt);
+        self.ridisegna |= self.s.sempre();
+        if self.secondo.elapsed().as_secs() >= 1 {
+            self.secondo = Instant::now();
+            self.ridisegna |= self.s.ogni_secondo();
+        }
+        topo::ascolta();
+        let scatti = topo::scatti();
+        // il gioco non e' in primo piano: niente comandi
+        let Some(m) = mouse::leggi() else { return };
+        if !self.s.nata() {
+            return;
+        }
+        let ora = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let mut leve = self.comandi.leve(ora).unwrap_or_else(|| comando::Leve { tasti: tasti::da_steam(), ..Default::default() });
+        for (g, t) in leve.grilletti.into_iter().zip([LT, RT]) {
+            if g > 0.4 {
+                leve.tasti |= t;
+            }
+        }
+        let pad = self.pad.giro(&leve, dt).tasti;
+        if *self.s.mani().scrive {
+            self.scrittura(dt);
+        } else {
+            let l = comando::Leve { tasti: da_tastiera(), ..Default::default() };
+            let t = self.tastiera.giro(&l, dt).tasti;
+            self.fai(Fonte::Tastiera, t);
+            if *self.s.mani().scrive {
+                // il tasto che ha aperto la ricerca non e' una lettera da scrivere
+                self.giu = di_scrittura();
+            }
+        }
+        self.fai(Fonte::Controller, pad);
+        // il gioco col controller sposta da solo il puntatore: conta quanto si e' mosso il mouse vero
+        let strada = comando::STRADA.load(std::sync::atomic::Ordering::SeqCst);
+        let mosso = strada.wrapping_sub(self.strada) > 3 && (m.x, m.y) != self.mouse;
+        if mosso {
+            (self.strada, self.mouse) = (strada, (m.x, m.y));
+        }
+        self.col_mouse(m, mosso, scatti);
+        // indietro chiude la finestra del gioco solo da fuori dai menu
+        let fuori = self.s.fuori();
+        let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51);
+        let libera = std::mem::replace(&mut self.libera, fuori && !indietro_ora);
+        if fuori && libera && indietro_ora {
+            unsafe { crate::spedizioni::rivela() };
+            self.uscita = Some(Instant::now());
+        }
+        // il gioco non ha chiuso: la schermata sotto si nasconde di nuovo
+        if self.uscita.is_some_and(|t| t.elapsed().as_millis() > 700) {
+            self.uscita = None;
+            unsafe { crate::spedizioni::nascondi() };
+        }
+        indietro::giro(!fuori, leve.tasti, ora);
+        self.nascosta = !fuori || (self.nascosta && [0x51, 0x1b, 0x0d].into_iter().any(premuto));
+        if self.nascosta {
+            tasti::sto_scrivendo();
+        }
+    }
+}
+/// Fa nascere la finestra sopra a `d`. `fotogramma` deve chiamare `giro_di`.
+pub unsafe fn apri<S: Schermo>(dove: &'static Mutex<Option<Aperta<S>>>, d: usize, mut s: S, fotogramma: &'static Tabella) {
+    if !crate::vesti::TASTIERA.load(std::sync::atomic::Ordering::SeqCst) {
+        let inizio = s.inizio();
+        let m = s.mani();
+        (*m.fonte, *m.fuoco, *m.ps) = (Fonte::Controller, Some(inizio), icone::playstation());
+    }
+    let m = mouse::leggi().map_or((0.0, 0.0), |m| (m.x, m.y));
+    *dove.lock().unwrap() = Some(Aperta::nuova(s, m));
+    // un secondo e mezzo perche' il gioco la crei; poi vale l'ultimo fotogramma
+    ULTIMO.store(adesso() + 1500, std::sync::atomic::Ordering::SeqCst);
+    crate::lista::apri_finestra(d, fotogramma);
+}
+pub unsafe fn giro_di<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, dialogo: usize) {
+    let mut a = dove.lock().unwrap();
+    let Some(a) = a.as_mut() else { return };
+    ULTIMO.store(adesso() + 120, std::sync::atomic::Ordering::SeqCst);
+    a.giro();
+    if std::mem::replace(&mut a.ridisegna, false) {
+        let v = a.s.vista();
+        let mancanti = porta(dialogo + 0x120, "Arena", v.quadro);
+        if std::mem::replace(&mut a.primo, false) {
+            scrivi(&format!("[{}] finestra aperta, elementi non trovati {mancanti}, in piu' {}", S::NOME, v.mancati));
+        }
+    }
+}

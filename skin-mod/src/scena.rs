@@ -25,6 +25,12 @@ impl Pezzo {
             f::<unsafe extern "system" fn(usize, f32, f32) -> usize>(0xed0cc0)(v, x, y);
         }
     }
+    /// Ingrandimento, 1 = com'e' nel file.
+    pub unsafe fn scala(&self, x: f32, y: f32) {
+        if let Some(v) = self.valore() {
+            f::<unsafe extern "system" fn(usize, *const [f32; 2]) -> usize>(0xed0f30)(v, &[x, y]);
+        }
+    }
     pub unsafe fn colora(&self, c: [u8; 3]) {
         if let Some(v) = self.valore() {
             f::<unsafe extern "system" fn(usize, u32) -> usize>(0xed0730)(v, u32::from_le_bytes([c[0], c[1], c[2], 255]));

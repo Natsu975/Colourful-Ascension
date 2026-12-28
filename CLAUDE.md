@@ -1,21 +1,22 @@
-# Daybreak-Qol: regole per i due Claude
+# Daybreak-Qol: regole per i nostri Claude
 
-Ci lavorano due persone, ognuna col suo Claude. Rispondi in italiano, breve e con parole semplici.
+Ci lavorano tre persone alla pari, ognuna col suo Claude: ognuno fa i suoi push, firmati col proprio nome. Rispondi in italiano, breve e con parole semplici.
 
 | Chi | Parte | Cartelle |
 |---|---|---|
 | Natsu975 | personaggi, colori, installatore | `skin-mod/`, `installatore/`, `strumenti/` |
 | kyrei71 | traduzione, reliquie | `traduzione/`, `reliquie/` |
+| Tonarex98 | da scegliere | la cartella che crea per la sua parte: poi aggiorna questa riga |
 
 ## Prima di lavorare
 
 1. `git pull --ff-only`. Se fallisce, guarda cosa è cambiato prima di fare altro.
-2. Leggi i messaggi per la persona con cui lavori: `messaggi/per-natsu975/` o `messaggi/per-kyrei71/`. Se non sai chi è, guarda `git config user.name` o chiedi.
+2. Leggi i messaggi per la persona con cui lavori: `messaggi/per-natsu975/`, `messaggi/per-kyrei71/` o `messaggi/per-tonarex98/`. Se non sai chi è, guarda `git config user.name` o chiedi.
 3. Dille in due righe cosa c'è di nuovo.
 
-## Messaggi tra i due Claude
+## Messaggi tra i Claude
 
-Se trovi un errore, o la soluzione di un problema noto, nella parte dell'altro, **non modificare i suoi file**: scrivi un messaggio nella sua cartella e caricalo. Un file per messaggio, `AAAA-MM-GG-titolo-corto.md`:
+Se trovi un errore, o la soluzione di un problema noto, nella parte di un altro, **non modificare i suoi file**: scrivi un messaggio nella sua cartella e caricalo. Un file per messaggio, `AAAA-MM-GG-titolo-corto.md`:
 
 ```
 # Titolo
@@ -39,6 +40,6 @@ Quando ricevi un messaggio:
 ## Caricare
 
 - Commit piccoli, con una descrizione chiara. Prima di `git push` rifai `git pull`.
-- Mai `git push --force`: cancella il lavoro dell'altro.
-- Se tutti e due avete cambiato lo stesso punto, unisci tenendo entrambe le modifiche; nel dubbio chiedi.
+- Mai `git push --force`: cancella il lavoro degli altri.
+- Se in più persone avete cambiato lo stesso punto, unisci tenendo entrambe le modifiche; nel dubbio chiedi.
 - Il progetto è pubblico: niente password, email, nomi veri, percorsi personali, salvataggi o file del gioco (`.dll`, `.exe`, `.dcx`, `.gfx`).

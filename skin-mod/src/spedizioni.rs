@@ -14,6 +14,9 @@ const VOCE: usize = 0x28;
 /// Voci della finestra: elenco, griglia col cursore.
 const ELENCO: usize = 0x19a0;
 const GRIGLIA: usize = 0xff0;
+/// La schermata con la lista, e dentro il riquadro dei dettagli a destra.
+const LISTA: usize = 0x2c5e408;
+const RIQUADRO: usize = 0x2010;
 const NOME: &str = "Arena";
 const TITOLO: &str = "Arena";
 const RIGA: usize = 0x44;
@@ -93,13 +96,22 @@ unsafe extern "system" fn dettagli(riquadro: usize, voce: usize) -> usize {
 }
 /// La schermata delle spedizioni nascosta mentre c'e' l'arena; 0 = nessuna. Resta aperta: il gioco non deve ricaricarla.
 static NASCOSTA: AtomicUsize = AtomicUsize::new(0);
-/// La lista e, se si riconosce, la schermata che la contiene, con titolo e schede.
+/// La lista e, se si riconosce, la schermata che la contiene, con titolo e schede. Il riquadro dei dettagli e' una schermata
+/// per conto suo: senza spegnerlo, la descrizione di Profondo della notte si legge dietro la nostra finestra.
 unsafe fn si_vede(d: usize, si: bool) {
+    let mostra = |pezzo: usize| {
+        if leggi(pezzo) == rva(0x2be4990) {
+            f::<unsafe extern "system" fn(usize, bool)>(0x777770)(pezzo, si);
+        }
+    };
     let sopra = leggi(leggi(d + 0xfc0) + 8);
     for s in [d, sopra] {
-        if [0x2c5e408, 0x2c60178, 0x2c4b078, 0x2c4a6e8].contains(&leggi(s).wrapping_sub(rva(0))) && leggi(s + 0x120) == rva(0x2be4990) {
-            f::<unsafe extern "system" fn(usize, bool)>(0x777770)(s + 0x120, si);
+        if [LISTA, 0x2c60178, 0x2c4b078, 0x2c4a6e8].contains(&leggi(s).wrapping_sub(rva(0))) {
+            mostra(s + 0x120);
         }
+    }
+    if leggi(d) == rva(LISTA) {
+        mostra(d + RIQUADRO + 0x78);
     }
 }
 /// L'ultima schermata da cui si e' aperta l'arena, che finche' l'arena c'e' non puo' essere stata chiusa.
@@ -293,7 +305,7 @@ pub fn installa() -> Result<(), String> {
     if leggi(posto) != rva(0x8db570) {
         return Err("lista delle spedizioni diversa dal previsto".into());
     }
-    let giro = rva(0x2c5e408 + 0x78);
+    let giro = rva(LISTA + 0x78);
     if leggi(giro) != rva(0x9e81d0) {
         return Err("schermata delle spedizioni diversa dal previsto".into());
     }

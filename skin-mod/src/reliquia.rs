@@ -74,6 +74,16 @@ fn righe(b: &Buff, libero: bool) -> Vec<(usize, bool)> {
     v.extend((0..3).find(|i| vuoto(b[*i])).filter(|_| libero).map(|i| (i, false)));
     v
 }
+fn icona_di(e: &Eff) -> String {
+    format!("MENU_StatusIcon_{:05}", e.icona)
+}
+fn colore_somma(e: &Eff) -> &'static str {
+    match e.somma {
+        'y' => VERDE,
+        'n' => ROSSO,
+        _ => ORO,
+    }
+}
 /// Eroe a cui serve un buff: "[Nome] ...".
 fn eroe(n: &str) -> Option<&str> {
     n.strip_prefix('[')?.split_once(']').map(|x| x.0)
@@ -299,38 +309,54 @@ impl Stato {
             _ => vec![],
         }
     }
+    /// Icona e nome di un effetto. Rosso se e' un malus, oro se non c'e' in `prima`.
+    fn nome_e_icona(&self, z: &mut Tela, q: Riquadro, e: u32, malus: bool, prima: &Buff) {
+        if let Some(e) = self.d.pieno(e) {
+            z.icona(q[0] + 10.0, q[1] + 6.0, 38.0, &icona_di(e));
+        }
+        let t = if vuoto(e) { "+  Aggiungi un buff".into() } else if malus { format!("Malus: {}", self.nome(e)) } else { self.nome(e).to_string() };
+        let c = if malus { Some(ROSSO) } else if vuoto(e) { Some(VERDE) } else if !prima[..3].contains(&e) { Some(ORO) } else { None };
+        z.nome_lungo([q[0] + 60.0, q[1], q[2] - 76.0, q[3]], 20.0, c, &t);
+    }
     fn a_sinistra(&self, z: &mut Tela) {
         let [px, py, pw, _] = SINISTRA;
         let (x, w) = (px + 20.0, pw - 40.0);
         let r = self.d.rel(self.id);
         z.scritta(x, py + 29.0, w - 130.0, 24.0, false, r.map_or("?", |r| &r.nome));
         if self.cambiata() {
-            z.scritta(x + w - largo("modificata", 17.0) - 4.0, py + 29.0, 120.0, 17.0, true, "modificata");
+            z.colorata(x + w - largo("modificata", 17.0) - 4.0, py + 29.0, 120.0, 17.0, ORO, "modificata");
         }
         z.linea(P::Linea, px + 14.0, py + 54.0, pw - 28.0);
         let mut y = py + 68.0;
         let perche = self.perche();
-        let (t, sotto) = match self.blocco() {
-            Some(x) => ("Non modificabile".to_string(), x.to_string()),
-            None if !perche.is_empty() => (format!("Non in regola: {perche}"), String::new()),
-            None if self.id == self.tr.id => ("In regola".into(), String::new()),
-            None if self.d.posti(self.id) > self.d.posti(self.tr.id) => ("In regola".into(), "cambiato da solo: la reliquia diventa più grande".into()),
-            None => ("In regola".into(), "cambiato da solo per i malus".into()),
+        if let Some(r) = r {
+            z.icona(x, y, 96.0, &format!("MENU_ItemIcon_{:05}", r.icona));
+        }
+        // l'indicatore: rombo e scritta, verdi se va bene e rossi se no
+        let dx = x + 116.0;
+        let (c, t, sotto) = match self.blocco() {
+            Some(x) => (ROSSO, "Non modificabile", x.to_string()),
+            None if !perche.is_empty() => (ROSSO, "Non in regola", perche.to_string()),
+            None if self.id == self.tr.id => (VERDE, "In regola", "buff, ordine e ID a posto".into()),
+            None if self.d.posti(self.id) > self.d.posti(self.tr.id) => (VERDE, "In regola", "la reliquia diventa più grande".into()),
+            None => (VERDE, "In regola", "ID cambiato da solo per i malus".into()),
         };
-        z.scritta(x, y + 14.0, w, 20.0, false, &t);
+        z.cornice(P::Casella, [dx, y + 2.0, largo(t, 24.0) + 66.0, 46.0]);
+        z.rombo(dx + 25.0, y + 25.0, 20.0, c);
+        z.colorata(dx + 46.0, y + 25.0, 300.0, 24.0, c, t);
+        z.scritta(dx, y + 64.0, w - 116.0, 17.0, false, &sotto);
         let id = if self.id == self.tr.id { format!("ID {}", self.id) } else { format!("ID {} > {}", self.tr.id, self.id) };
-        z.scritta(x, y + 40.0, w, 16.0, true, &if sotto.is_empty() { id } else { format!("{id}, {sotto}") });
-        y += 62.0;
+        z.scritta(dx, y + 86.0, w - 116.0, 16.0, true, &id);
+        y += 108.0;
         for (n, (i, malus)) in self.posti().into_iter().enumerate() {
             let e = self.b[i + if malus { 3 } else { 0 }];
             let da = if malus { 36.0 } else { 0.0 };
             let q = [x + da, y, w - da, 50.0];
             z.linea(P::Tenue, q[0] + 8.0, y + 51.0, q[2] - 16.0);
+            self.nome_e_icona(z, q, e, malus, &self.tr.b);
             if self.sch != Sch::Reliquia && (i, malus) == (self.posto, self.solo_malus) {
                 z.cornice(P::Cursore, q);
             }
-            let t = if vuoto(e) { "Aggiungi un buff".into() } else if malus { format!("Malus: {}", self.nome(e)) } else { self.nome(e).to_string() };
-            z.nome_lungo([q[0] + 16.0, y, q[2] - 32.0, 50.0], 20.0, malus || vuoto(e), &t);
             z.zone.push((q, Az::Posto(n)));
             y += 54.0;
         }
@@ -341,7 +367,9 @@ impl Stato {
         z.linea(P::Tenue, x, y + 2.0, w);
         for (i, e) in v.iter().enumerate() {
             let contro = v.iter().enumerate().any(|(k, a)| k != i && self.d.scontro(e, a));
-            z.scritta(x, y + 20.0, 330.0, 16.0, false, if contro { "Non si somma con un buff di questa" } else { somma(e) });
+            let c = if contro { ROSSO } else { colore_somma(e) };
+            z.rombo(x + 6.0, y + 20.0, 11.0, c);
+            z.colorata(x + 22.0, y + 20.0, 330.0, 16.0, c, if contro { "Non si somma con un buff di questa" } else { somma(e) });
             z.scritta(x + 340.0, y + 20.0, w - 340.0, 16.0, true, &e.nome);
             y += 26.0;
         }
@@ -365,8 +393,7 @@ impl Stato {
             }
             for (i, malus) in righe(&self.tr.b, false) {
                 let da = if malus { 36.0 } else { 0.0 };
-                let n = self.nome(self.tr.b[i + if malus { 3 } else { 0 }]);
-                z.nome_lungo([x + da, y, w - da, 50.0], 20.0, true, &if malus { format!("Malus: {n}") } else { n.into() });
+                self.nome_e_icona(z, [x + da, y, w - da, 50.0], self.tr.b[i + if malus { 3 } else { 0 }], malus, &self.tr.b);
                 z.linea(P::Tenue, x + da, y + 51.0, w - da);
                 y += 54.0;
             }
@@ -391,12 +418,13 @@ impl Stato {
         z.barra_cerca([x, y, w, 34.0], self.scrive, &self.testo, if malus { "un malus" } else { "un buff" }, Az::Cerca);
         y += 42.0;
         let voci: Vec<_> = v.iter().filter_map(|e| self.d.eff(*e)).map(|e| Voce {
+            icona: icona_di(e),
             testo: e.nome.clone(),
             nota: match (malus, e.nuovo, e.malus) {
-                (false, true, true) => "Daybreak, vuole un malus",
-                (false, true, false) => "Daybreak",
-                (false, false, true) => "vuole un malus",
-                _ => "",
+                (false, true, true) => ("Daybreak, vuole un malus", ROSSO),
+                (false, true, false) => ("Daybreak", ORO),
+                (false, false, true) => ("vuole un malus", ROSSO),
+                _ => ("", ORO),
             },
             scelta: !malus && self.b[..3].contains(&e.id) || malus && self.b[self.posto + 3] == e.id,
             spenta: false,
@@ -405,7 +433,8 @@ impl Stato {
         let r = z.elenco([x, y, w, fondo - y], &voci, self.scorri, Az::Riga);
         if let (false, Some(Az::Riga(i))) = (malus, self.fuoco) {
             if let Some(e) = v.get(i).and_then(|e| self.d.eff(*e)) {
-                z.scritta(x, py + ph - 24.0, w, 17.0, true, &format!("Anche su altre reliquie: {}", somma(e)));
+                z.rombo(x + 6.0, py + ph - 24.0, 11.0, colore_somma(e));
+                z.colorata(x + 22.0, py + ph - 24.0, w, 17.0, colore_somma(e), &format!("Anche su altre reliquie: {}", somma(e)));
             }
         }
         Some(r)
@@ -577,8 +606,11 @@ pub unsafe fn apri(d: usize) -> bool {
         return false;
     };
     let (di, da) = mpsc::channel();
+    // da che parte sta il cursore si legge subito, prima che cambi qualcosa
+    let dove = memoria::dove(d);
+    scrivi(&format!("[reliquie] cursore: {dove:x?}"));
     std::thread::spawn(move || {
-        let _ = di.send(memoria::cerca(d));
+        let _ = di.send(dove.and_then(|x| memoria::cerca(d, x)));
     });
     finestra::apri(&APERTA, d, Stato::nuovo(tutti, Fase::Cerco(da)), &FOTOGRAMMA);
     true
@@ -602,6 +634,9 @@ mod prove {
     use super::*;
     use crate::{misure::ARENA_PEZZI, reliquie::{prove::finte, quanti}};
     use std::collections::HashSet;
+    fn dati_veri() -> &'static Dati {
+        reliquie::dati().unwrap()
+    }
     fn con(r: u32, b: Buff) -> Stato {
         let mut s = Stato::nuovo(reliquie::dati().unwrap(), Fase::Pronta);
         s.nata = 1.0;
@@ -654,6 +689,46 @@ mod prove {
             assert!(!s.cambiata() && s.fuori());
         }
         assert!(malus > 5 && fatte > 50, "{malus} {fatte}");
+    }
+    /// Da una reliquia piccola, aggiungendo buff, si arriva da soli a quella grande: stesso colore, tipo e disegno.
+    #[test]
+    fn da_piccola_a_grande() {
+        let d = dati_veri();
+        let mut colori = HashSet::new();
+        // le piccole del campione, e quelle che si ottengono lasciando solo uno o due buff alle grandi
+        let mut piccole: Vec<(u32, Buff)> = buone().into_iter().filter(|(r, b)| quanti(b) < 3 && d.va_bene(*r, b)).collect();
+        for (r, b) in buone().into_iter().filter(|(_, b)| quanti(b) == 3) {
+            for resta in [1, 2] {
+                let mut y = b;
+                for i in resta..3 {
+                    (y[i], y[i + 3]) = (VUOTO, VUOTO);
+                }
+                piccole.extend(d.sistema(r, &y).filter(|x| d.posti(x.0) == resta));
+            }
+        }
+        for (r, b) in piccole.into_iter().step_by(3) {
+            let mut s = con(r, b);
+            while quanti(&s.b) < 3 {
+                let (n, id) = (quanti(&s.b), s.id);
+                let ultima = s.posti().len() - 1;
+                assert_eq!(s.posti()[ultima].0, n, "manca la riga per aggiungere");
+                s.usa(Az::Posto(ultima));
+                assert!(s.legali && s.sch == Sch::Buff, "{r}: nessun buff da aggiungere");
+                let k = s.scelte().iter().position(|e| !d.vuole_malus(*e)).unwrap_or(0);
+                s.usa(Az::Riga(k));
+                if s.sch == Sch::Malus {
+                    s.usa(Az::Riga(0));
+                }
+                assert_eq!((quanti(&s.b), s.perche()), (n + 1, ""), "{r}");
+                assert!(d.posti(s.id) == n + 1 && (d.posti(id) == n + 1 || s.id != id), "{r}: non e' cresciuta");
+                let (a, z) = (d.rel(r).unwrap(), d.rel(s.id).unwrap());
+                assert_eq!((a.colore, r >= 2000000), (z.colore, s.id >= 2000000));
+            }
+            colori.insert((d.rel(r).unwrap().colore, r >= 2000000));
+            assert!(s.fuori());
+        }
+        println!("ingrandite: {colori:?}");
+        assert_eq!(colori.len(), 8, "{colori:?}");
     }
     #[test]
     fn indietro_e_uscita() {
@@ -718,5 +793,7 @@ mod prove {
         foto(&s, "malus");
         s.usa(Az::Riga(1));
         foto(&s, "cambiata");
+        s.b[1] = s.b[0];
+        foto(&s, "rotta");
     }
 }

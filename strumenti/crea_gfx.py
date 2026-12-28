@@ -102,7 +102,7 @@ TAGLI = dict(
     CASELLA=('MENU_In_bg_10', 64, 64, 12, 12, 0), ANELLO=('MENU_In_Cursor_11', 50, 50, 14, 14, 3))
 SEMPLICI = dict(LINEA=('MENU_In_Line_00', 1220, 8), VERTICALE=('MENU_Cmn_scrollBar_00', 10, 1270), RIGA=('MENU_In_Cursor_12', 524, 86), FONDO=('MENU_Cmn_bg_01', 3840, 2160))
 # finestra dell'arena: lettera, quanti, che cosa; l'ordine e' quello di disegno
-ARENA = [('P', 4, 'PANN'), ('K', 26, 'CASELLA'), ('B', 2, 'BOTTONE'), ('C', 12, 'CURSORE'), ('L', 26, 'TENUE'), ('G', 10, 'LINEA'), ('V', 4, 'FILO'), ('T', 50, 'sinistra'), ('D', 40, 'grigia'), ('M', 34, 'centro')]
+ARENA = [('P', 4, 'PANN'), ('K', 26, 'CASELLA'), ('B', 2, 'BOTTONE'), ('C', 12, 'CURSORE'), ('L', 26, 'TENUE'), ('G', 10, 'LINEA'), ('V', 4, 'FILO'), ('T', 50, 'sinistra'), ('D', 40, 'grigia'), ('M', 34, 'centro'), ('I', 26, 'icona'), ('S', 10, 'rombo')]
 VELO = 176                                        # quanto copre lo sfondo: 0 trasparente, 255 pieno
 def largo(t, px):
     """larghezza di una scritta nel carattere del gioco"""
@@ -236,6 +236,8 @@ def schermata():
             if che == 'sinistra': scritta(1500, 32, 20, 'left', '', nome)
             elif che == 'grigia': scritta(1500, 32, 20, 'left', '', nome, (0x86, 0x89, 0x90))
             elif che == 'centro': scritta(400, 28, 18, 'center', '', nome)
+            elif che == 'icona': scritta(60, 64, 20, 'left', '', nome)   # icone del gioco: ci va un <img src='img://...'>
+            elif che == 'rombo': pezzo([([[(10, 0), (20, 10), (10, 20), (0, 10)]], (255, 255, 255, 255))], nome)
             else: img(che, nome)
     pezzo([([ret(0, 0, 5, 100, 2)], B_)], 'Z0'); img('ANELLO', 'F0')
     return F, pezzi, [(skin, 'Skin'), (insieme(), 'Arena')], J

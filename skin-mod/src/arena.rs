@@ -609,7 +609,7 @@ impl Stato {
         z.barra_cerca(r, self.scrive, &self.testo, cosa, Az::Cerca);
     }
     fn elenco(&self, z: &mut Tela, x: f32, y: f32, w: f32, fondo: f32) -> Elenco {
-        let righe: Vec<_> = self.righe().into_iter().map(|r| Voce { testo: r.testo, nota: "", scelta: r.scelta, spenta: r.spenta }).collect();
+        let righe: Vec<_> = self.righe().into_iter().map(|r| Voce { icona: String::new(), testo: r.testo, nota: ("", ORO), scelta: r.scelta, spenta: r.spenta }).collect();
         z.elenco([x, y, w, fondo - y], &righe, self.scorri, Az::Riga)
     }
     fn largo_boss(&self, z: &mut Tela, [x, y, w, h]: Riquadro) -> Option<Elenco> {

@@ -15,6 +15,7 @@ pub struct Eff {
     pub ordine: i64,
     pub malus: bool,
     pub categorie: u32,
+    pub icona: u32,
     /// Aggiunto da Daybreak.
     pub nuovo: bool,
     /// y si somma, n no, f conta il primo del gruppo, c regola sua, u non si sa.
@@ -90,6 +91,7 @@ impl Dati {
             ordine: n(v, 2)?,
             malus: n(v, 3)? != 0,
             categorie: n(v, 4)? as u32,
+            icona: n(v, 5)? as u32,
             nuovo: n(v, 6)? != 0,
             somma: v.get(7)?.chars().next()?,
             chiave: n(v, 8)?,

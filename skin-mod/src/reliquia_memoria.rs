@@ -113,15 +113,53 @@ fn sotto(&(a, n, c): &(usize, usize, usize)) -> Option<u32> {
     let (id, codice) = (w as u32, (w >> 32) as u32);
     (codice_buono(codice) && id >> 31 != 0).then_some(codice)
 }
+/// Dove sta il cursore nella schermata delle reliquie: sugli slot a sinistra o sulla lista a destra.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dove {
+    /// Codice della reliquia nello slot.
+    Slot(u32),
+    Lista,
+}
+/// Schermata dell'equipaggiamento: +0x9d68 dice da che parte si e' (0 slot, 1 lista), +0xb838 e' la griglia dei sei slot,
+/// col posto a +0xd4. Gli slot sono i posti 26-31 dell'equipaggiamento del personaggio, come in 0x91ca00.
+/// Sugli slot il cursore della lista resta fermo sulla prima reliquia: senza guardare qui si prenderebbe quella.
+pub fn dove(menu: usize) -> Result<Dove, String> {
+    if leggi(menu) != rva(0x2c4b078) {
+        return Ok(Dove::Lista);
+    }
+    match leggi(menu + 0x9d68) & 0xff {
+        1 => return Ok(Dove::Lista),
+        0 => {}
+        _ => return Err("nessuna reliquia selezionata".into()),
+    }
+    let posto = leggi(menu + 0xb838 + 0xd4) & 0xffff_ffff;
+    let chi = leggi(leggi(rva(0x3c0f0a8)) + 0x174e8);
+    if posto > 5 || leggi(leggi(chi) + 0x190) != rva(0x66c6e0) {
+        return Err("slot non leggibile".into());
+    }
+    match leggi(leggi(chi + 0x5a0) + 0x1d8 + 0x11c + 4 * posto) as u32 {
+        c if codice_buono(c) => Ok(Dove::Slot(c)),
+        _ => Err("lo slot è vuoto".into()),
+    }
+}
 static UNA: Mutex<()> = Mutex::new(());
 /// `menu`: la finestra del gioco con l'elenco. Ci mette circa mezzo secondo: non va chiamata dal thread del gioco.
-pub fn cerca(menu: usize) -> Result<Trovata, String> {
+pub fn cerca(menu: usize, dove: Dove) -> Result<Trovata, String> {
     let _una = UNA.lock().unwrap_or_else(|x| x.into_inner());
+    let tutte = zone();
+    let codice = match dove {
+        Dove::Slot(c) => c,
+        Dove::Lista => nella_lista(menu, &tutte)?,
+    };
+    // sempre tutta la memoria: gli originali potrebbero essere piu' di uno
+    originali(codice, &tutte)
+}
+/// Codice della reliquia su cui sta il cursore della lista.
+fn nella_lista(menu: usize, tutte: &[(usize, usize)]) -> Result<u32, String> {
     let mut d = vec![0u8; MENU];
     let l = (0..MENU).step_by(0x1000).take_while(|o| copia(menu + o, &mut d[*o..o + 0x1000]) == 0x1000).count() * 0x1000;
     let mut codici: Vec<u32> = cursori(menu, &d[..l], l).iter().filter_map(sotto).collect();
     drop(d);
-    let tutte = zone();
     if codici.is_empty() {
         let trovati = Mutex::new(vec![]);
         let piccole: Vec<_> = tutte.iter().copied().filter(|z| z.1 <= 900 << 20).collect();
@@ -130,14 +168,15 @@ pub fn cerca(menu: usize) -> Result<Trovata, String> {
     }
     codici.sort();
     codici.dedup();
-    let codice = match codici[..] {
-        [] => return Err("elenco delle reliquie non trovato".into()),
-        [c] => c,
-        _ => return Err("più elenchi aperti, non so quale sia quello giusto".into()),
-    };
-    // sempre tutta la memoria: gli originali potrebbero essere piu' di uno
+    match codici[..] {
+        [] => Err("elenco delle reliquie non trovato".into()),
+        [c] => Ok(c),
+        _ => Err("più elenchi aperti, non so quale sia quello giusto".into()),
+    }
+}
+fn originali(codice: u32, tutte: &[(usize, usize)]) -> Result<Trovata, String> {
     let (trovati, tipo) = (Mutex::new(vec![]), rva(T_ORIGINALE));
-    scorri(&tutte, |a, d, fin| {
+    scorri(tutte, |a, d, fin| {
         for i in ((8 - a % 8) % 8..fin.min(d.len() - 79)).step_by(8) {
             if u64_a(d, i) == tipo && u32_a(d, i + 8) == codice {
                 if let Some((_, id, b)) = originale(a + i).filter(|o| o.0 == codice) {
@@ -238,8 +277,11 @@ mod prove {
             p32(a + 8, codice(i));
             metti(a, *id, b);
         }
-        let t = cerca(m).unwrap();
+        let t = cerca(m, Dove::Lista).unwrap();
         assert_eq!((t.codice, t.id, t.b, &t.originali[..]), (codice(quale), rr[quale].0, rr[quale].1, &[veri + quale * 0x100][..]));
+        // sugli slot conta il codice dello slot, non il cursore della lista
+        let altro = (quale + 1) % rr.len();
+        assert_eq!(cerca(m, Dove::Slot(codice(altro))).unwrap().id, rr[altro].0);
         // una scelta vera, salvata e riletta
         let (v, legali) = d.buff_possibili(t.id, &t.b, 1);
         assert!(legali);
@@ -247,7 +289,7 @@ mod prove {
         (y[1], y[4]) = (*v.iter().find(|e| !d.vuole_malus(**e)).unwrap(), crate::reliquie::VUOTO);
         let (id, b) = d.sistema(t.id, &y).unwrap();
         salva(&t, id, &b).unwrap();
-        assert_eq!(cerca(m).unwrap(), t.cambiata(id, b));
+        assert_eq!(cerca(m, Dove::Lista).unwrap(), t.cambiata(id, b));
         for (i, (id, b)) in rr.iter().enumerate().filter(|(i, _)| *i != quale) {
             assert_eq!(originale(veri + i * 0x100), Some((codice(i), *id, *b)), "le altre non si toccano");
         }
@@ -255,7 +297,7 @@ mod prove {
         let mut brutta = b;
         brutta[0] = b[1];
         assert_eq!(salva(&t.cambiata(id, b), id, &brutta), Err("combinazione non legale"));
-        assert_eq!(cerca(m).unwrap().b, b);
+        assert_eq!(cerca(m, Dove::Lista).unwrap().b, b);
         unsafe { VirtualFree(m as _, 0, MEM_RELEASE).unwrap() };
     }
 }

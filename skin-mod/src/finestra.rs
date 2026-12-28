@@ -51,10 +51,11 @@ pub fn nomi_tasti(fonte: Fonte, ps: bool) -> Nomi {
 }
 /// Elenco disegnato: riquadro, righe che ci stanno, cursore della barra.
 pub type Elenco = (Riquadro, usize, Option<Riquadro>);
-/// Riga di un elenco. `nota`: scritta piccola a destra.
+/// Riga di un elenco. `nota`: scritta piccola a destra, col suo colore; `icona`: nome dell'immagine, o vuoto.
 pub struct Voce {
+    pub icona: String,
     pub testo: String,
-    pub nota: &'static str,
+    pub nota: (&'static str, &'static str),
     pub scelta: bool,
     pub spenta: bool,
 }
@@ -81,6 +82,16 @@ pub fn largo(t: &str, px: f32) -> f32 {
         'm' => 0.78,
         _ => 0.49,
     }).sum::<f32>()
+}
+pub const VERDE: &str = "#7ce38b";
+pub const ROSSO: &str = "#ff7466";
+pub const ORO: &str = "#ecca72";
+/// I testi del gioco sono html: questi segni vanno scritti cosi', altrimenti spariscono.
+fn pulito(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+fn rgb(c: &str) -> crate::colore::Rgb {
+    std::array::from_fn(|i| u8::from_str_radix(&c[1 + 2 * i..3 + 2 * i], 16).unwrap_or(255))
 }
 pub fn taglia(t: &str, px: f32, w: f32) -> String {
     if largo(t, px) <= w {
@@ -151,6 +162,8 @@ pub enum P {
     Testo,
     Grigio,
     Centro,
+    Icona,
+    Rombo,
 }
 impl<A: Copy + PartialEq> Tela<A> {
     pub fn nuova() -> Self {
@@ -189,23 +202,45 @@ impl<A: Copy + PartialEq> Tela<A> {
         let n = self.nome(if grigio { P::Grigio } else { P::Testo });
         let k = px / 20.0;
         // la casella di testo ha un margine di 2: senza toglierlo le scritte di misure diverse non sono allineate
-        self.q.scala(&n, x - 2.0 * k, y - 13.0 * k, k, k).testo = Some(taglia(t, px, w));
+        self.q.scala(&n, x - 2.0 * k, y - 13.0 * k, k, k).testo = Some(pulito(&taglia(t, px, w)));
+    }
+    pub fn colorata(&mut self, x: f32, y: f32, w: f32, px: f32, colore: &str, t: &str) {
+        let n = self.nome(P::Testo);
+        let k = px / 20.0;
+        self.q.scala(&n, x - 2.0 * k, y - 13.0 * k, k, k).testo = Some(format!("<font color='{colore}'>{}</font>", pulito(&taglia(t, px, w))));
+    }
+    /// Icona del gioco, larga e alta `lato`; `nome` come MENU_ItemIcon_19132.
+    pub fn icona(&mut self, x: f32, y: f32, lato: f32, nome: &str) {
+        let n = self.nome(P::Icona);
+        let k = lato / 40.0;
+        self.q.scala(&n, x - 2.0 * k, y - 2.0 * k, k, k).testo = Some(format!("<img src='img://{nome}' width='40' height='40' vspace='0'>"));
+    }
+    /// Rombo colorato col centro in (x, y).
+    pub fn rombo(&mut self, x: f32, y: f32, lato: f32, colore: &str) {
+        let n = self.nome(P::Rombo);
+        self.q.scala(&n, x - lato / 2.0, y - lato / 2.0, lato / 20.0, lato / 20.0).colore = Some(rgb(colore));
     }
     pub fn centro(&mut self, r: Riquadro, px: f32, t: &str) {
         let n = self.nome(P::Centro);
         let k = px / 18.0;
-        self.q.scala(&n, r[0] + r[2] / 2.0 - 200.0 * k, r[1] + r[3] / 2.0 - 12.0 * k, k, k).testo = Some(taglia(t, px, r[2] - 10.0));
+        self.q.scala(&n, r[0] + r[2] / 2.0 - 200.0 * k, r[1] + r[3] / 2.0 - 12.0 * k, k, k).testo = Some(pulito(&taglia(t, px, r[2] - 10.0)));
     }
     /// Nome che puo' andare su due righe, centrato in altezza.
-    pub fn nome_lungo(&mut self, r: Riquadro, px: f32, grigio: bool, t: &str) {
+    pub fn nome_lungo(&mut self, r: Riquadro, px: f32, colore: Option<&str>, t: &str) {
         let y = r[1] + r[3] / 2.0;
         if largo(t, px) <= r[2] {
-            return self.scritta(r[0], y, r[2], px, grigio, t);
+            return self.scritta_di(r[0], y, r[2], px, colore, t);
         }
         let righe = a_capo(t, 16.0, r[2], 2);
         let su = (righe.len() - 1) as f32 * 10.0;
         for (i, t) in righe.iter().enumerate() {
-            self.scritta(r[0], y - su + 20.0 * i as f32, r[2], 16.0, grigio, t);
+            self.scritta_di(r[0], y - su + 20.0 * i as f32, r[2], 16.0, colore, t);
+        }
+    }
+    fn scritta_di(&mut self, x: f32, y: f32, w: f32, px: f32, colore: Option<&str>, t: &str) {
+        match colore {
+            Some(c) => self.colorata(x, y, w, px, c, t),
+            None => self.scritta(x, y, w, px, false, t),
         }
     }
     /// I nostri comandi in fila accanto a quelli del gioco, con i tasti disegnati allo stesso modo.
@@ -272,15 +307,19 @@ impl<A: Copy + PartialEq> Tela<A> {
             if r.scelta {
                 self.cornice(P::Cursore, [q[0], q[1], q[2], q[3] - 3.0]);
             }
-            let mut spazio = l - 30.0;
-            if !r.nota.is_empty() {
-                let n = largo(r.nota, 15.0) + 8.0;
-                self.scritta(x + l - 12.0 - n, q[1] + RIGA_ALTA / 2.0 - 1.0, n + 8.0, 15.0, true, r.nota);
+            let da = if r.icona.is_empty() { 16.0 } else { 52.0 };
+            if da > 16.0 {
+                self.icona(x + 12.0, q[1] + 3.0, 32.0, &r.icona);
+            }
+            let mut spazio = l - 14.0 - da;
+            if !r.nota.0.is_empty() {
+                let n = largo(r.nota.0, 15.0) + 8.0;
+                self.colorata(x + l - 12.0 - n, q[1] + RIGA_ALTA / 2.0 - 1.0, n + 8.0, 15.0, r.nota.1, r.nota.0);
                 spazio -= n + 10.0;
             }
             // un nome lungo si scrive piu' piccolo prima di tagliarlo
             let px = if largo(&r.testo, 20.0) > spazio { 16.5 } else { 20.0 };
-            self.scritta(x + 16.0, q[1] + RIGA_ALTA / 2.0 - 1.0, spazio, px, r.spenta, &r.testo);
+            self.scritta(x + da, q[1] + RIGA_ALTA / 2.0 - 1.0, spazio, px, r.spenta, &r.testo);
             self.zone.push((q, a(k)));
         }
         if righe.is_empty() {

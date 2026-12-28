@@ -73,6 +73,8 @@ pub struct Stato {
     uscita: bool,
     /// Premuto Avvia, e la scelta e' salvata: la finestra si chiude e si parte.
     avvia: bool,
+    /// Gia' detto che con altri giocatori la mod serve a tutti.
+    avvisato: bool,
     ps: bool,
     /// Larghezze dei tre menu prima dell'ultimo cambio e a che punto e' il passaggio.
     da: [f32; 3],
@@ -107,6 +109,7 @@ impl Stato {
             avviso: String::new(),
             uscita: false,
             avvia: false,
+            avvisato: false,
             ps: false,
             da: [0.0; 3],
             t: 1.0,
@@ -481,6 +484,8 @@ impl Stato {
                     self.dice(p);
                 } else if a == Az::Conferma && !crate::motore::pronto() {
                     self.dice("Il salto al Colosseo non è installato: riavvia l'installatore");
+                } else if a == Az::Conferma && !crate::spedizioni::da_solo() && !std::mem::replace(&mut self.avvisato, true) {
+                    self.dice("Con altri giocatori serve la stessa mod a tutti: usa una password. Avvia di nuovo per partire");
                 } else {
                     self.avvia = a == Az::Conferma;
                     self.s.sistema(&self.c);
@@ -1186,6 +1191,7 @@ mod prove {
             s.tasti(fuoco::B);
             assert!(s.uscita && s.fuori() && s.avviso.contains("non salvate"));
             s.fuoco = Some(Az::Conferma);
+            assert!(s.tasti(fuoco::A).is_none() && s.avviso.contains("password"), "in gruppo prima avvisa");
             let x = s.tasti(fuoco::A).expect("si salva");
             s.salvato(Ok(()));
             assert!(!s.cambiata() && s.fuori() && s.parte() && !s.parte(), "si parte una volta sola");

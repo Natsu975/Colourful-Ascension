@@ -5,7 +5,7 @@
 use crate::{gioco::*, scena::Pezzo, scrivi};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
+    sync::{atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
     time::Instant,
 };
 
@@ -174,13 +174,12 @@ static PARTE: AtomicUsize = AtomicUsize::new(0);
 pub fn parti_dopo() {
     PARTE.store(SOTTO.load(SeqCst), SeqCst);
 }
-/// Come premere "Avvia spedizione" con un solo bersaglio, il primo della lista: poi al Colosseo ci porta il motore.
+/// Il bottone "Avvia spedizione" del gioco (0x9eebe0), con un solo bersaglio, il primo della lista: poi al Colosseo ci porta il motore.
 /// Le domande, l'attesa dei compagni e l'annullamento restano quelli del gioco.
 unsafe fn parti(d: usize) {
     let (a, z) = (leggi(d + ELENCO + 0x10), leggi(d + ELENCO + 0x18));
     let numero = |v: usize| *((v + 0x10) as *const u32);
-    let voci = || (a..z).step_by(VOCE);
-    let (Some(primo), Some(nostra)) = (voci().find(|v| !e_nostra(*v) && numero(*v) != PROFONDO).map(numero), voci().find(|v| e_nostra(*v))) else {
+    let Some(primo) = (a..z).step_by(VOCE).find(|v| !e_nostra(*v) && numero(*v) != PROFONDO).map(numero) else {
         return scrivi("[arena] lista delle spedizioni vuota: non si parte");
     };
     // vettore dei bersagli: inizio, fine, fine dello spazio
@@ -195,15 +194,22 @@ unsafe fn parti(d: usize) {
     } else {
         f::<unsafe extern "system" fn(usize, usize, *const u32)>(0x1ddb90)(v, leggi(v + 0x10), &primo);
     }
-    crate::motore::parte(true);
-    scrivi(&format!("[arena] avvio della spedizione, bersaglio {primo}"));
-    // si e' sul bottone, non sulla lista; e la riga su cui sta il cursore non deve sembrare Profondo della notte
-    let (dove, riga) = ((d + 0xde8) as *mut u8, (nostra + 0x10) as *mut u32);
-    let prima = dove.replace(1);
-    riga.write(primo);
-    f::<unsafe extern "system" fn(usize)>(0x9ec550)(d);
-    riga.write(PROFONDO);
-    dove.write(prima);
+    scrivi(&format!("[arena] avvio della spedizione, bersaglio {primo}, da soli {}", da_solo()));
+    NOSTRO.store(true, SeqCst);
+    f::<unsafe extern "system" fn(usize)>(0x9eebe0)(d);
+    NOSTRO.store(false, SeqCst);
+}
+/// L'avvio in corso e' quello del bottone dell'arena.
+static NOSTRO: AtomicBool = AtomicBool::new(false);
+/// Dentro "Avvia spedizione", nostro o del gioco, appena prima della domanda di conferma.
+unsafe extern "system" fn avvio(a: usize, b: usize) -> usize {
+    crate::motore::parte(NOSTRO.load(SeqCst));
+    f::<unsafe extern "system" fn(usize, usize) -> usize>(0x7e8da0)(a, b)
+}
+/// Impostazioni matchmaking su "un giocatore": il bottone del gioco dice "in solitaria".
+pub fn da_solo() -> bool {
+    let d = SOTTO.load(SeqCst);
+    d != 0 && leggi(leggi(d + 0xfc8) + 0x48) >> 8 & 0xff == 2
 }
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
@@ -232,10 +238,6 @@ unsafe extern "system" fn ok(d: usize) {
         true
     }));
     if !aperta.unwrap_or(false) {
-        // "Avvia spedizione" premuto dalla lista: e' una spedizione normale
-        if *((d + 0xde8) as *const u8) == 1 {
-            crate::motore::parte(false);
-        }
         f::<unsafe extern "system" fn(usize)>(0x9ec550)(d);
     }
 }
@@ -249,7 +251,7 @@ pub fn installa() -> Result<(), String> {
         return Err("schermata delle spedizioni diversa dal previsto".into());
     }
     controlla(0x9e77c0, &[0x4c, 0x8b, 0xc2, 0x48])?;
-    controlla(0x9ec740, &[0x48, 0x8b, 0x8b, 0xc0])?;
+    controlla(0x9eebe0, &[0x48, 0x89, 0x5c, 0x24, 0x08, 0x55, 0x56, 0x57])?;
     controlla(0x78dea0, &[0x40, 0x53, 0x48, 0x83])?;
     // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
     scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
@@ -257,6 +259,7 @@ pub fn installa() -> Result<(), String> {
     for sito in [0x9ef319, 0x9ea3af, 0x9ea940, 0x9e892e] {
         devia_chiamata(sito, 0x9ff3c0, dettagli as *const () as usize)?;
     }
+    devia_chiamata(0x9eecd8, 0x7e8da0, avvio as *const () as usize)?;
     devia_salto(0x9ead24, 0x9ec550, ok as *const () as usize)?;
     for sito in [0x9e9b01, 0x9e9d42] {
         devia_chiamata(sito, 0x8dd320, in_ordine as *const () as usize)?;

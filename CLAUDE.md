@@ -5,7 +5,7 @@ Ci lavorano tre persone alla pari, ognuna col suo Claude: ognuno fa i suoi push,
 | Chi | Parte | Cartelle |
 |---|---|---|
 | Natsu975 | personaggi, colori, installatore | `skin-mod/`, `installatore/`, `strumenti/` |
-| kyrei71 | traduzione, reliquie | `traduzione/`, `reliquie/` |
+| kyrei71 | traduzione, reliquie, motore dell'arena | `traduzione/`, `reliquie/`, `arena/` |
 | Tonarex98 | da scegliere | la cartella che crea per la sua parte: poi aggiorna questa riga |
 
 ## Prima di lavorare

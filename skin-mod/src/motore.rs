@@ -1,10 +1,10 @@
 //! Motore dell'arena: il menu accende un interruttore del gioco e gli eventi (strumenti/crea_salto_arena.py) portano
 //! il gruppo nel Colosseo col salto del giorno 3. Qui si tiene acceso l'interruttore e si scrive `stato.json`.
 use crate::{arena_dati, cartella_dll, gioco::*, scrivi};
-use std::{sync::Mutex, time::{Duration, SystemTime}};
+use std::{sync::atomic::{AtomicBool, Ordering::SeqCst}, time::Duration};
 
 const GESTORE: usize = 0x3c115a8;
-/// "Arena attiva" su questo PC. Sta da solo nel suo byte: cosi' non si tocca mai un interruttore scritto dal gioco.
+/// Acceso su questo PC quando la spedizione e' partita dal bottone dell'arena. Sta da solo nel suo byte: cosi' non si tocca mai un interruttore scritto dal gioco.
 const MENU: u32 = 7560;
 /// Lo accende chi ospita, per tutto il gruppo.
 const ARENA: u32 = 7525;
@@ -61,7 +61,8 @@ fn metti(gestore: usize, n: u32, si: bool) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Visto {
-    attiva: bool,
+    /// Premuto Avvia nell'arena.
+    partita: bool,
     arena: bool,
     spedizione: bool,
     salto: bool,
@@ -72,8 +73,7 @@ fn racconta(v: Visto) -> (&'static str, &'static str) {
     match v {
         Visto { spedizione: true, arena: true, boss: true, .. } => ("dal_boss", ""),
         Visto { spedizione: true, arena: true, .. } => ("in_viaggio", ""),
-        Visto { attiva: true, .. } => ("pronta", "Colosseo, boss: Cavaliere del Crogiolo"),
-        _ => ("spenta", ""),
+        _ => ("pronta", "Colosseo, boss: Cavaliere del Crogiolo"),
     }
 }
 fn testo(v: Visto) -> String {
@@ -86,25 +86,31 @@ fn scrivi_stato(t: &str) -> std::io::Result<()> {
     std::fs::write(&tmp, t)?;
     std::fs::rename(tmp, c.join("stato.json"))
 }
-/// La scelta salvata dal menu, riletta solo quando il file cambia.
-fn attiva() -> bool {
-    static PRIMA: Mutex<(Option<SystemTime>, bool)> = Mutex::new((None, false));
-    let mut p = PRIMA.lock().unwrap();
-    let quando = arena_dati::cartella().and_then(|c| std::fs::metadata(c.join("scelta.json")).ok()?.modified().ok());
-    if quando != p.0 {
-        *p = (quando, arena_dati::leggi_file("scelta.json").is_some_and(|t| arena_dati::attiva(&t)));
+static PARTITA: AtomicBool = AtomicBool::new(false);
+static PRONTO: AtomicBool = AtomicBool::new(false);
+/// Il salto c'e': senza, dal bottone dell'arena partirebbe una spedizione normale.
+pub fn pronto() -> bool {
+    cfg!(test) || PRONTO.load(SeqCst)
+}
+/// La spedizione che sta per partire e' quella dell'arena, o una normale.
+pub fn parte(arena: bool) {
+    if PARTITA.swap(arena, SeqCst) != arena {
+        scrivi(&format!("[motore] prossima spedizione: {}", if arena { "arena" } else { "normale" }));
     }
-    p.1
 }
 fn passo(prima: &mut Option<Visto>) {
     let g = leggi(rva(GESTORE));
-    let voluta = attiva();
+    let c = |n| g != 0 && acceso(g, n) == Some(true);
+    // vale per una spedizione sola: tornati indietro si riparte da una normale
+    if prima.is_some_and(|p| p.spedizione) && !c(SPEDIZIONE) {
+        PARTITA.store(false, SeqCst);
+    }
+    let voluta = PARTITA.load(SeqCst);
     // l'interruttore si ricontrolla sempre: il gioco li azzera fra una spedizione e l'altra
     if g != 0 && acceso(g, MENU).is_some_and(|x| x != voluta) {
         metti(g, MENU, voluta);
     }
-    let c = |n| g != 0 && acceso(g, n) == Some(true);
-    let v = Visto { attiva: voluta, arena: c(ARENA), spedizione: c(SPEDIZIONE), salto: c(SALTO), boss: c(DAL_BOSS) };
+    let v = Visto { partita: voluta, arena: c(ARENA), spedizione: c(SPEDIZIONE), salto: c(SALTO), boss: c(DAL_BOSS) };
     if *prima != Some(v) {
         scrivi(&format!("[motore] {v:?}, interruttore del menu {:?}", acceso(g, MENU)));
         if prima.is_none_or(|p| racconta(p) != racconta(v)) {
@@ -129,6 +135,7 @@ pub fn avvia() -> Result<(), String> {
             std::thread::sleep(Duration::from_millis(250));
         }
     });
+    PRONTO.store(true, SeqCst);
     scrivi("[motore] pronto: il salto al Colosseo lo comanda il menu Arena");
     Ok(())
 }
@@ -169,13 +176,13 @@ mod prove {
     }
     #[test]
     fn fasi() {
-        let v = |attiva, arena, spedizione, salto, boss| Visto { attiva, arena, spedizione, salto, boss };
+        let v = |partita, arena, spedizione, salto, boss| Visto { partita, arena, spedizione, salto, boss };
         let f = |x| arena_dati::Motore::da(&testo(x)).unwrap().fase;
-        assert_eq!(f(v(false, false, false, false, false)), "spenta");
+        assert_eq!(f(v(false, false, false, false, false)), "pronta");
         assert_eq!(f(v(true, false, false, false, false)), "pronta");
         assert_eq!(f(v(false, true, true, false, false)), "in_viaggio", "anche per chi segue chi ospita");
         assert_eq!(f(v(true, true, true, true, true)), "dal_boss");
         // giorno 3 normale: niente arena
-        assert_eq!(f(v(false, false, true, true, true)), "spenta");
+        assert_eq!(f(v(false, false, true, true, true)), "pronta");
     }
 }

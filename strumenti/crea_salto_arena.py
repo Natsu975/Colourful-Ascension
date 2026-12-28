@@ -6,8 +6,8 @@ uso: python crea_salto_arena.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA US
   ORIGINALI       m12_00_00_00.emevd.dcx preso dagli archivi del gioco
   ARENA_PROVA     cartella "arena" della prova di kyrei71 (Colosseo e boss)
   USCITA          cartella da caricare con me3
-Interruttori (nessun evento di Daybreak li usa): 7560 lo tiene la mod come "Arena attiva" sul proprio PC;
-7525 lo accende chi ospita e vale per tutto il gruppo. Senza 7525 il giorno 3 resta quello normale.
+Interruttori (nessun evento di Daybreak li usa): 7560 lo tiene la mod sul PC di chi ha premuto Avvia nell'arena;
+7525 lo accende il suo gioco e vale per tutto il gruppo. Senza 7525 il giorno 3 resta quello normale.
 """
 import ctypes as C, os, struct, sys, zlib
 
@@ -112,16 +112,24 @@ def accendi(n):
 
 SPEDIZIONE = [i(3, 41, (1, 2, 0, 0)), i(0, 0, (0, 1, 1, 0))]
 A_TERRA = [flag(9011, 1), flag(9012, 0)]  # 1111 di common: 9012 si spegne quando finisce l'arrivo in volo
-MIO_MONDO = i(3, 26, (0, 0, 0, 0))
+
+
+def qui(n, acceso):
+    """Interruttore solo su questo PC, come fa 1111 (nell'evento serve anche SOLO_QUI)."""
+    return i(2003, 66, 0, n, acceso)
+
+
+SOLO_QUI = i(2000, 2, (0, 0, 0, 0))
 COMUNI = {
-    # chi ospita e ha l'arena attiva lo dice a tutto il gruppo
-    1290: [fine_se(SALTO, 1), fine_se(FINE, 1), flag(7500, 1), flag(MENU, 1), MIO_MONDO, accendi(ARENA)],
-    # dieci secondi dopo l'atterraggio il salto del gioco; da soli l'evento 1200 non lo fa, quindi si fa qui
-    1291: [fine_se(SALTO, 1), fine_se(FINE, 1), flag(ARENA, 1), flag(7500, 1), *SPEDIZIONE, *A_TERRA, i(1001, 0, 10.0),
-           i(1003, 2, (0, 1, 0, 0), SALTO), i(1003, 12, (1, 1, 0, 0)), accendi(SALTO), i(3, 6, (2, 4, 0, 0)), i(1000, 1, (2, 0, 2, 0)), accendi(DENTRO), i(2003, 93, 12, 12002310)],
-    # riserva, come nella prova 4: se chi ospita non l'ha acceso lo accende chiunque
-    1292: [fine_se(SALTO, 1), fine_se(FINE, 1), flag(ARENA, 1), flag(7500, 1), *SPEDIZIONE, *A_TERRA, i(1001, 0, 25.0), fine_se(SALTO, 1), accendi(SALTO)],
+    # chi ha premuto Avvia nell'arena lo dice a tutto il gruppo
+    1290: [fine_se(SALTO, 1), fine_se(FINE, 1), flag(7500, 1), flag(MENU, 1), accendi(ARENA)],
+    # poi ognuno salta per conto suo, col passaggio del gioco per il giorno 3. SALTO resta su questo PC: chi non ha la
+    # mod non deve finire al giorno 3. In gruppo il resto lo fa l'evento 1200; da soli non parte, quindi si fa qui.
+    1291: [SOLO_QUI, fine_se(SALTO, 1), fine_se(FINE, 1), flag(ARENA, 1), flag(7500, 1), *SPEDIZIONE, *A_TERRA, i(1001, 0, 1.0),
+           fine_se(SALTO, 1), qui(SALTO, 1), i(3, 6, (2, 4, 0, 0)), i(1000, 1, (2, 0, 2, 0)), accendi(DENTRO), i(2003, 93, 12, 12002310)],
 }
+# in 1111, appena parte la spedizione: con l'arena il volo d'aquila si salta e risulta gia' finito
+SENZA_VOLO = [i(1003, 1, (1, 1, 0, 0), MENU), i(1003, 1, (3, 0, 0, 0), ARENA), qui(9011, 1), qui(9012, 0), i(1000, 4, (0, 0, 0, 0))]
 
 
 def crea(gioco, daybreak, originali, prova, uscita):
@@ -136,6 +144,12 @@ def crea(gioco, daybreak, originali, prova, uscita):
             assert (b, x, len(v)) in usate, (k, b, x, len(v))
         com.E[k] = [0, L, []]
         com.E[0][1].append(i(2000, 0, 0, k, 0))
+    r, L, P = com.E[1111]
+    k = [n for n, x in enumerate(L) if x == flag(7500, 1)]
+    volo = [n for n, x in enumerate(L) if x[:2] == (2003, 100)]
+    assert len(k) == 1 and volo and k[0] < min(volo) and not P and L[0] == SOLO_QUI
+    assert all((b, x, len(v)) in usate for b, x, v, _ in SENZA_VOLO)
+    L[k[0] + 1:k[0] + 1] = SENZA_VOLO
     m12, colosseo = leggi(os.path.join(originali, 'm12_00_00_00.emevd.dcx')), leggi(os.path.join(prova, 'event/m12_00_00_00.emevd.dcx'))
     r, L, P = colosseo.E[12002001]
     assert not P and not m12.E[12002001][2] and not m12.E[12002099][2]

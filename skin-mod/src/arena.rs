@@ -18,7 +18,7 @@ const SCHEDA: f32 = 140.0;
 /// Tutto quello che si puo' premere. E' anche il posto del riquadro di tastiera e controller.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Az {
-    Attiva,
+    Salva,
     Capo(usize),
     Categoria(usize),
     Cerca,
@@ -71,6 +71,8 @@ pub struct Stato {
     fonte: Fonte,
     avviso: String,
     uscita: bool,
+    /// Premuto Avvia, e la scelta e' salvata: la finestra si chiude e si parte.
+    avvia: bool,
     ps: bool,
     /// Larghezze dei tre menu prima dell'ultimo cambio e a che punto e' il passaggio.
     da: [f32; 3],
@@ -104,6 +106,7 @@ impl Stato {
             fonte: Fonte::Mouse,
             avviso: String::new(),
             uscita: false,
+            avvia: false,
             ps: false,
             da: [0.0; 3],
             t: 1.0,
@@ -138,7 +141,7 @@ impl Stato {
     }
     /// Perche' non si puo' confermare.
     fn perche(&self) -> &'static str {
-        if !self.s.attiva || self.solo_ospite() {
+        if self.solo_ospite() {
             return "";
         }
         match self.s.boss.and_then(|b| self.c.boss(b)) {
@@ -344,12 +347,6 @@ impl Stato {
                     let nome = |k: usize| self.c.difficolta[k].1.clone();
                     self.dice(format!("Questo boss non ha \"{}\": messa \"{}\"", nome(prima), nome(self.s.difficolta)));
                 }
-                if !self.s.attiva {
-                    self.s.attiva = true;
-                    if self.avviso.is_empty() {
-                        self.dice("Arena accesa");
-                    }
-                }
                 if self.coi_tasti() {
                     self.allarga(Some(1));
                 }
@@ -398,10 +395,6 @@ impl Stato {
             self.scrive = false;
         }
         match a {
-            Az::Attiva => {
-                self.s.attiva = !self.s.attiva;
-                self.dice(if self.s.attiva { "Arena accesa" } else { "Arena spenta: spedizione normale" });
-            }
             Az::Capo(m) => self.allarga(Some(m).filter(|_| self.menu != Some(m))),
             Az::Categoria(k) => self.cambia_categoria(k),
             Az::Cerca if self.fonte == Fonte::Controller => self.dice(format!("La ricerca si scrive con la tastiera: qui usa {}", if self.ps { "L2 e R2" } else { "LT e RT" })),
@@ -482,11 +475,14 @@ impl Stato {
                 let r = self.alla_scelta();
                 self.vai(Az::Riga(r));
             }
-            Az::Conferma => {
+            Az::Conferma | Az::Salva => {
                 let p = self.perche();
                 if !p.is_empty() {
                     self.dice(p);
+                } else if a == Az::Conferma && !crate::motore::pronto() {
+                    self.dice("Il salto al Colosseo non è installato: riavvia l'installatore");
                 } else {
+                    self.avvia = a == Az::Conferma;
                     self.s.sistema(&self.c);
                     return Some(self.s.clone());
                 }
@@ -507,10 +503,11 @@ impl Stato {
                 self.salvata = self.s.clone();
                 self.allarga(None);
                 self.vai(Az::Conferma);
-                self.dice(if self.s.attiva { "Scelta salvata: puoi partire" } else { "Salvato: arena spenta, spedizione normale" });
+                self.dice(if self.avvia { "Si parte" } else { "Scelta salvata" });
             }
             Err(e) => {
                 scrivi(&format!("[arena] scelta non salvata: {e}"));
+                self.avvia = false;
                 self.dice("Non riesco a salvare la scelta");
             }
         }
@@ -540,7 +537,7 @@ impl Stato {
             self.vai(Az::Capo(m));
         } else if self.cambiata() && !self.uscita {
             self.uscita = true;
-            self.dice("Modifiche non confermate. Indietro di nuovo per uscire");
+            self.dice("Modifiche non salvate. Indietro di nuovo per uscire");
         }
     }
     /// Tasti appena premuti, da tastiera o controller. Restituisce la scelta da salvare.
@@ -567,7 +564,7 @@ impl Stato {
         } else if m & fuoco::A != 0 {
             return self.fuoco.and_then(|a| self.usa(a));
         } else if m & fuoco::Y != 0 {
-            return self.usa(Az::Attiva);
+            return self.usa(Az::Salva);
         } else if m & (fuoco::LB | RB) != 0 {
             let avanti = m & RB != 0;
             self.allarga(Some(match self.menu {
@@ -853,7 +850,7 @@ impl Stato {
             Some(2) if self.s.modo == SCELTE => v.push((vec![t.lt, t.rt], if self.effetti { "Categoria" } else { "Tipo" })),
             _ => {}
         }
-        v.push((vec![t.y], if self.s.attiva { "Spegni" } else { "Accendi" }));
+        v.push((vec![t.y], "Salva"));
         v
     }
     fn vista_a(&self, t: f32) -> Vista {
@@ -867,11 +864,8 @@ impl Stato {
             z.scritta(x + 24.0, y + 40.0, 500.0, 30.0, false, "Arena");
             let r = [x + w - 24.0 - 210.0, y + 18.0, 210.0, 42.0];
             z.cornice(P::Bottone, r);
-            if self.s.attiva {
-                z.cornice(P::Cursore, r);
-            }
-            z.centro(r, 19.0, if self.s.attiva { "Arena accesa" } else { "Arena spenta" });
-            z.zone.push((r, Az::Attiva));
+            z.centro(r, 19.0, "Salva");
+            z.zone.push((r, Az::Salva));
             z.linea(P::Linea, x + 24.0, y + 70.0, w - 48.0);
             let (fine, k) = (self.larghezze_finali(), morbido(t));
             let mut mx = x + 24.0;
@@ -912,16 +906,16 @@ impl Stato {
             }
             // in fondo: cosa succede adesso, il motore, i tasti e la conferma
             let perche = self.perche();
-            let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da confermare", true) } else if self.s.attiva { ("Scelta salvata", true) } else { ("Arena spenta: parte una spedizione normale", true) };
+            let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da salvare", true) } else { ("Scelta salvata", true) };
             z.scritta(x + 24.0, 896.0, 1200.0, 20.0, grigio, t);
             z.scritta(x + 24.0, 921.0, 540.0, 16.0, true, &Motore::dice(&self.motore));
             z.guida(&self.guida());
             let r = [x + w - 24.0 - 210.0, 896.0, 210.0, 46.0];
             z.cornice(P::Bottone, r);
-            if self.cambiata() && perche.is_empty() {
+            if perche.is_empty() {
                 z.cornice(P::Cursore, r);
             }
-            z.centro(r, 20.0, "Conferma");
+            z.centro(r, 20.0, "Avvia");
             z.zone.push((r, Az::Conferma));
         }
         let coi_tasti = self.coi_tasti();
@@ -973,6 +967,9 @@ impl Schermo for Stato {
     }
     fn fuori(&self) -> bool {
         self.fuori_dai_menu()
+    }
+    fn parte(&mut self) -> bool {
+        std::mem::take(&mut self.avvia)
     }
     fn ogni_secondo(&mut self) -> bool {
         let m = leggi_file("stato.json").and_then(|t| Motore::da(&t));
@@ -1157,7 +1154,7 @@ mod prove {
             assert!(!s.fuori() && s.menu == Some(0) && s.fuoco == Some(Az::Riga(0)));
             s.tasti(fuoco::GIU);
             s.tasti(fuoco::A);
-            assert!(s.s.attiva && s.s.boss == Some(s.c.della(0)[0].0.id) && s.menu == Some(1));
+            assert!(s.s.boss == Some(s.c.della(0)[0].0.id) && s.menu == Some(1));
             s.tasti(fuoco::GIU);
             s.tasti(fuoco::A);
             assert_eq!((s.s.difficolta, s.menu, s.fuoco), (1, Some(1), Some(Az::Livello(15))));
@@ -1187,11 +1184,14 @@ mod prove {
                 assert_eq!(s.fuoco, Some(atteso));
             }
             s.tasti(fuoco::B);
-            assert!(s.uscita && s.fuori() && s.avviso.contains("non confermate"));
+            assert!(s.uscita && s.fuori() && s.avviso.contains("non salvate"));
             s.fuoco = Some(Az::Conferma);
             let x = s.tasti(fuoco::A).expect("si salva");
             s.salvato(Ok(()));
-            assert!(!s.cambiata() && s.fuori());
+            assert!(!s.cambiata() && s.fuori() && s.parte() && !s.parte(), "si parte una volta sola");
+            s.tasti(fuoco::Y);
+            s.salvato(Ok(()));
+            assert!(!s.parte(), "Salva non fa partire");
             assert_eq!(Scelta::da(&x.testo(&s.c), &s.c).unwrap(), x);
         }
     }
@@ -1257,11 +1257,8 @@ mod prove {
         (s.nata, s.t) = (1.0, 1.0);
         s.allarga(Some(0));
         s.usa(Az::Riga(1));
-        assert!(s.s.boss.is_none() && !s.s.attiva && s.avviso.contains("non è ancora pronto"));
-        s.usa(Az::Attiva);
-        assert!(s.usa(Az::Conferma).is_none() && s.avviso.contains("Nessun boss"));
-        s.usa(Az::Attiva);
-        assert!(s.usa(Az::Conferma).is_some(), "spenta si puo' sempre salvare");
+        assert!(s.s.boss.is_none() && s.avviso.contains("non è ancora pronto"));
+        assert!(s.usa(Az::Salva).is_none() && s.avviso.contains("Nessun boss"));
         let mut s = pronto(Some(Motore { fase: "pronta".into(), messaggio: String::new(), ospite: Some(false) }));
         s.allarga(Some(1));
         s.usa(Az::Diff(3));

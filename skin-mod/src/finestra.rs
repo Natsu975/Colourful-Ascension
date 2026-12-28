@@ -387,6 +387,10 @@ pub trait Schermo {
     fn fuori(&self) -> bool;
     /// La finestra si sta chiudendo.
     fn chiude(&mut self) {}
+    /// Vero una volta sola: la finestra va chiusa e la spedizione avviata.
+    fn parte(&mut self) -> bool {
+        false
+    }
     fn ogni_secondo(&mut self) -> bool {
         false
     }
@@ -717,8 +721,8 @@ pub unsafe fn apri<S: Schermo>(dove: &'static Mutex<Option<Aperta<S>>>, d: usize
     crate::lista::apri_finestra(d, fotogramma);
 }
 pub unsafe fn giro_di<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, dialogo: usize) {
-    let mut a = dove.lock().unwrap();
-    let Some(a) = a.as_mut() else { return };
+    let mut chiave = dove.lock().unwrap();
+    let Some(a) = chiave.as_mut() else { return };
     ULTIMO.store(adesso() + 120, std::sync::atomic::Ordering::SeqCst);
     a.giro();
     if std::mem::replace(&mut a.ridisegna, false) {
@@ -727,5 +731,14 @@ pub unsafe fn giro_di<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, dialogo: usiz
         if std::mem::replace(&mut a.primo, false) {
             scrivi(&format!("[{}] finestra aperta, elementi non trovati {mancanti}, in piu' {}", S::NOME, v.mancati));
         }
+    }
+    if !a.congedata && a.s.parte() {
+        a.s.chiude();
+        a.congedata = true;
+        drop(chiave);
+        crate::spedizioni::parti_dopo();
+        crate::spedizioni::rivela();
+        // come il tasto indietro (0x78dea0): esito 3, annulla
+        f::<unsafe extern "system" fn(usize)>(leggi(leggi(dialogo) + 0x80).wrapping_sub(rva(0)))(dialogo);
     }
 }

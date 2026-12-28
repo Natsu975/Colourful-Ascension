@@ -169,12 +169,52 @@ unsafe fn scelta(d: usize) -> bool {
     let voce = a + i.max(0) as usize * VOCE;
     i >= 0 && voce < z && e_nostra(voce)
 }
+/// La schermata da cui avviare la spedizione dell'arena appena la nostra finestra non c'e' piu'; 0 = nessuna.
+static PARTE: AtomicUsize = AtomicUsize::new(0);
+pub fn parti_dopo() {
+    PARTE.store(SOTTO.load(SeqCst), SeqCst);
+}
+/// Come premere "Avvia spedizione" con un solo bersaglio, il primo della lista: poi al Colosseo ci porta il motore.
+/// Le domande, l'attesa dei compagni e l'annullamento restano quelli del gioco.
+unsafe fn parti(d: usize) {
+    let (a, z) = (leggi(d + ELENCO + 0x10), leggi(d + ELENCO + 0x18));
+    let numero = |v: usize| *((v + 0x10) as *const u32);
+    let voci = || (a..z).step_by(VOCE);
+    let (Some(primo), Some(nostra)) = (voci().find(|v| !e_nostra(*v) && numero(*v) != PROFONDO).map(numero), voci().find(|v| e_nostra(*v))) else {
+        return scrivi("[arena] lista delle spedizioni vuota: non si parte");
+    };
+    // vettore dei bersagli: inizio, fine, fine dello spazio
+    let v = leggi(d + 0xfc8) + 0x50;
+    if v < 0x10000 {
+        return scrivi("[arena] bersagli della spedizione non trovati");
+    }
+    *((v + 0x10) as *mut usize) = leggi(v + 8);
+    if leggi(v + 0x18) > leggi(v + 8) {
+        *(leggi(v + 8) as *mut u32) = primo;
+        *((v + 0x10) as *mut usize) += 4;
+    } else {
+        f::<unsafe extern "system" fn(usize, usize, *const u32)>(0x1ddb90)(v, leggi(v + 0x10), &primo);
+    }
+    crate::motore::parte(true);
+    scrivi(&format!("[arena] avvio della spedizione, bersaglio {primo}"));
+    // si e' sul bottone, non sulla lista; e la riga su cui sta il cursore non deve sembrare Profondo della notte
+    let (dove, riga) = ((d + 0xde8) as *mut u8, (nostra + 0x10) as *mut u32);
+    let prima = dove.replace(1);
+    riga.write(primo);
+    f::<unsafe extern "system" fn(usize)>(0x9ec550)(d);
+    riga.write(PROFONDO);
+    dove.write(prima);
+}
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
     if NASCOSTA.load(SeqCst) == d && !crate::finestra::viva() {
         rivela();
     }
     let _ = catch_unwind(AssertUnwindSafe(|| clic(d)));
+    if PARTE.load(SeqCst) == d && !crate::finestra::viva() {
+        PARTE.store(0, SeqCst);
+        let _ = catch_unwind(AssertUnwindSafe(|| parti(d)));
+    }
     f::<unsafe extern "system" fn(usize, f32, usize) -> usize>(0x9e81d0)(d, dt, x)
 }
 /// OK, o clic, sulla lista.
@@ -192,6 +232,10 @@ unsafe extern "system" fn ok(d: usize) {
         true
     }));
     if !aperta.unwrap_or(false) {
+        // "Avvia spedizione" premuto dalla lista: e' una spedizione normale
+        if *((d + 0xde8) as *const u8) == 1 {
+            crate::motore::parte(false);
+        }
         f::<unsafe extern "system" fn(usize)>(0x9ec550)(d);
     }
 }
@@ -205,6 +249,8 @@ pub fn installa() -> Result<(), String> {
         return Err("schermata delle spedizioni diversa dal previsto".into());
     }
     controlla(0x9e77c0, &[0x4c, 0x8b, 0xc2, 0x48])?;
+    controlla(0x9ec740, &[0x48, 0x8b, 0x8b, 0xc0])?;
+    controlla(0x78dea0, &[0x40, 0x53, 0x48, 0x83])?;
     // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
     scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
     scrivi_memoria(giro, &(aggiorna as *const () as usize).to_le_bytes())?;

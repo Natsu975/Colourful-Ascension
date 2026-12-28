@@ -45,14 +45,32 @@ type Dato = unsafe extern "system" fn(usize, *mut [u8; 2], u64, u64) -> *mut [u8
 type Nome = unsafe extern "system" fn(usize, PCSTR) -> u64;
 unsafe extern "system" fn dato(o: usize, fuori: *mut [u8; 2], pad: u64, tasto: u64) -> *mut [u8; 2] {
     let r = std::mem::transmute::<usize, Dato>(STEAM.load(SeqCst))(o, fuori, pad, tasto);
-    if !r.is_null() && adesso() {
+    if !r.is_null() && (adesso() || crate::arena::viva()) {
         // il numero del tasto si chiede solo da qui, dal thread del gioco
         if TASTO_B.load(SeqCst) == 0 {
             TASTO_B.store(std::mem::transmute::<usize, Nome>(NOME.load(SeqCst))(o, s!("pad_r_right")), SeqCst);
         }
-        if tasto != 0 && tasto == TASTO_B.load(SeqCst) {
+        // B solo se va nascosto; con l'arena aperta anche tutto il resto, o il personaggio si muoverebbe
+        if tasto != 0 && if tasto == TASTO_B.load(SeqCst) { adesso() } else { crate::arena::viva() } {
             (*r)[0] = 0;
         }
+    }
+    r
+}
+/// Levette e grilletti: posto 21, GetAnalogActionData. Modo, x, y, attivo.
+const POSTO_LEVE: usize = 21;
+static LEVE: AtomicUsize = AtomicUsize::new(0);
+#[repr(C, packed)]
+struct Leva {
+    modo: i32,
+    dove: [f32; 2],
+    attiva: u8,
+}
+type DatoLeva = unsafe extern "system" fn(usize, *mut Leva, u64, u64) -> *mut Leva;
+unsafe extern "system" fn leva(o: usize, fuori: *mut Leva, pad: u64, quale: u64) -> *mut Leva {
+    let r = std::mem::transmute::<usize, DatoLeva>(LEVE.load(SeqCst))(o, fuori, pad, quale);
+    if !r.is_null() && crate::arena::viva() {
+        (*r).dove = [0.0; 2];
     }
     r
 }
@@ -67,6 +85,11 @@ unsafe fn steam(pannello: bool) -> Result<bool, String> {
     // il pannello deve aver gia' messo la sua deviazione: leggendo la tabella dopo di noi devierebbe la nostra
     if prima == 0 || (pannello && leggi(prima) & 0xff != 0xe9) {
         return Ok(false);
+    }
+    let leve = leggi(t + POSTO_LEVE * 8);
+    if leve != 0 {
+        LEVE.store(leve, SeqCst);
+        scrivi_memoria(t + POSTO_LEVE * 8, &(leva as *const () as usize).to_le_bytes())?;
     }
     STEAM.store(prima, SeqCst);
     NOME.store(n as usize, SeqCst);
@@ -83,6 +106,12 @@ unsafe fn senza_b(i: usize, n: u32, p: *mut c_void) -> u32 {
         // XINPUT_STATE: pacchetto, poi i tasti
         let t = (p as *mut u8).add(4) as *mut u16;
         t.write_unaligned(t.read_unaligned() & !0x2000);
+    }
+    if r == 0 && !p.is_null() && crate::arena::viva() {
+        let t = (p as *mut u8).add(4) as *mut u16;
+        t.write_unaligned(t.read_unaligned() & 0x2000);
+        // grilletti e levette
+        std::ptr::write_bytes((p as *mut u8).add(6), 0, 10);
     }
     r
 }
@@ -186,6 +215,26 @@ mod prove {
             FINO.store(u64::MAX, SeqCst);
             assert_eq!((prova(7), prova(8), tasti()), ([0, 1], [1, 1], 0x1000));
             FINO.store(0, SeqCst);
+            // con l'arena aperta passa solo B
+            crate::arena::finta(true);
+            assert_eq!((prova(7), prova(8), tasti()), ([1, 1], [0, 1], 0x2000));
+            FINO.store(u64::MAX, SeqCst);
+            assert_eq!((prova(7), tasti()), ([0, 1], 0));
+            FINO.store(0, SeqCst);
+            unsafe extern "system" fn piena(_: usize, r: *mut Leva, _: u64, _: u64) -> *mut Leva {
+                *r = Leva { modo: 3, dove: [1.0, -1.0], attiva: 1 };
+                r
+            }
+            LEVE.store(piena as *const () as usize, SeqCst);
+            let muove = || {
+                let mut l = Leva { modo: 0, dove: [0.0; 2], attiva: 0 };
+                leva(1, &mut l, 1, 1);
+                let d = l.dove;
+                (d, l.attiva)
+            };
+            assert_eq!(muove(), ([0.0; 2], 1));
+            crate::arena::finta(false);
+            assert_eq!(muove(), ([1.0, -1.0], 1));
         }
     }
     /// Con la dll vera del pannello, copiata altrove: PANNELLO_VERO = percorso, PANNELLO_PROVA = 1.

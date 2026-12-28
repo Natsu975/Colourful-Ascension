@@ -96,11 +96,20 @@ static STATO_ORIG: AtomicUsize = AtomicUsize::new(0);
 static EVENTI_ORIG: AtomicUsize = AtomicUsize::new(0);
 type LeggiStato = unsafe extern "system" fn(usize, u32, *mut u8) -> i32;
 type LeggiEventi = unsafe extern "system" fn(usize, u32, *mut c_void, *mut u32, u32) -> i32;
+/// Con l'arena aperta il personaggio si muoverebbe: al gioco arriva solo il tasto che chiude, Q o Esc.
+const CHIUDE: [usize; 2] = [0x10, 0x01];
+unsafe fn solo_indietro(p: *mut u8) {
+    for k in (0..256).filter(|k| !CHIUDE.contains(k)) {
+        *p.add(k) = 0;
+    }
+}
 unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
     let r = std::mem::transmute::<usize, LeggiStato>(STATO_ORIG.load(SeqCst))(d, n, p);
     if n == 256 {
         if r >= 0 && !p.is_null() && (BLOCCO.load(SeqCst) || si_scrive()) {
             std::ptr::write_bytes(p, 0, 256);
+        } else if r >= 0 && !p.is_null() && crate::arena::viva() {
+            solo_indietro(p);
         }
     }
     if (n == 16 || n == 20) && r >= 0 && !p.is_null() {
@@ -118,12 +127,24 @@ unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
         topo::ROTELLA.fetch_add(z.read_unaligned(), SeqCst);
         z.write_unaligned(0);
     }
+    // arena: i clic li legge da sola, al gioco resta il movimento del puntatore
+    if (n == 16 || n == 20) && r >= 0 && !p.is_null() && crate::arena::viva() {
+        std::ptr::write_bytes(p.add(12), 0, n as usize - 12);
+    }
     r
 }
 unsafe extern "system" fn eventi(d: usize, n: u32, p: *mut c_void, quanti: *mut u32, come: u32) -> i32 {
     let r = std::mem::transmute::<usize, LeggiEventi>(EVENTI_ORIG.load(SeqCst))(d, n, p, quanti, come);
     if r >= 0 && !quanti.is_null() && (BLOCCO.load(SeqCst) || si_scrive()) {
         *quanti = 0;
+    } else if r >= 0 && !quanti.is_null() && !p.is_null() && n == 24 && crate::arena::viva() {
+        // ogni evento: quale tasto, com'e', ora. 0, 4 e 8 sono i movimenti del mouse
+        for i in 0..*quanti as usize {
+            let e = (p as *mut u32).add(i * 6);
+            if ![0, 4, 8].contains(&*e) && !CHIUDE.contains(&(*e as usize)) {
+                *e.add(1) = 0;
+            }
+        }
     }
     r
 }
@@ -327,6 +348,13 @@ mod prove {
             assert!(b[..20].iter().all(|x| *x == 0));
             assert_ne!(topo::ROTELLA.swap(0, SeqCst), 0);
             BLOCCO.store(false, SeqCst);
+            // arena aperta: passano solo Q ed Esc, e il movimento del puntatore senza i clic
+            crate::arena::finta(true);
+            stato(1, 256, b.as_mut_ptr());
+            assert!((0..256).all(|k| (b[k] != 0) == [0x10, 0x01].contains(&k)));
+            stato(2, 20, b.as_mut_ptr());
+            assert!(b[..8].iter().all(|x| *x != 0) && b[12..20].iter().all(|x| *x == 0));
+            crate::arena::finta(false);
             stato(2, 20, b.as_mut_ptr());
             assert_eq!(b[19], 0x80);
             // scrivendo un codice si ferma solo la tastiera, e torna da sola

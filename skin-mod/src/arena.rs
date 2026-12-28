@@ -1144,7 +1144,18 @@ fn adesso() -> u64 {
     unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
 }
 pub fn viva() -> bool {
+    #[cfg(test)]
+    if FINTA.get() {
+        return true;
+    }
     adesso() < ULTIMO.load(std::sync::atomic::Ordering::SeqCst)
+}
+// Solo per le prove, una alla volta: ognuna vale per il thread che la fa.
+#[cfg(test)]
+thread_local!(static FINTA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(test)]
+pub fn finta(si: bool) {
+    FINTA.set(si);
 }
 /// `d`: la finestra del gioco da cui si apre. Vero se si apre.
 pub unsafe fn apri(d: usize) -> bool {

@@ -47,6 +47,8 @@ const TIENI_R3: u32 = 2999;
 /// Con F6 il pannello si apre subito: si finge R3 per un attimo e intanto si accorcia l'attesa.
 const SUBITO: u32 = 50;
 const DURATA: u64 = 600;
+/// Dal menu delle reliquie si aspetta che venga lasciato il tasto premuto: il pannello vuole R3 da solo.
+const DURATA_MENU: u64 = 2500;
 
 const POSTO: usize = 0x15dd840 + 3 * 0x18; // controller, +8 tasti, +0x10 ora dell'ultima lettura
 const APERTO: [usize; 2] = [0x15dcee0, 0x15dcedf];
@@ -62,11 +64,12 @@ struct Stato {
 }
 impl Stato {
     fn maschera(&mut self, aperto: bool, ora: u64, giu: impl Fn(i32) -> bool) -> u32 {
-        let f6 = giu(F6) || CHIEDI.swap(false, SeqCst);
+        let menu = CHIEDI.swap(false, SeqCst);
+        let f6 = giu(F6) || menu;
         if aperto {
             self.fino = 0;
         } else if f6 && !self.f6 {
-            self.fino = ora + DURATA;
+            self.fino = ora + if menu { DURATA_MENU } else { DURATA };
         }
         self.f6 = f6;
         if aperto {
@@ -103,6 +106,7 @@ unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
     if (n == 16 || n == 20) && r >= 0 && !p.is_null() {
         let [x, y] = (p as *const [i32; 2]).read_unaligned();
         crate::comando::MOUSE.fetch_add(x.unsigned_abs() + y.unsigned_abs(), SeqCst);
+        crate::comando::STRADA.fetch_add(x.unsigned_abs() + y.unsigned_abs(), SeqCst);
     }
     // mouse (DIMOUSESTATE e DIMOUSESTATE2): x, y, rotella, pulsanti
     if (n == 16 || n == 20) && r >= 0 && !p.is_null() && BLOCCO.load(SeqCst) {
@@ -165,6 +169,16 @@ fn metti_attesa(p: usize, ms: u32) {
         scrivi(&format!("[reliquie] attesa di R3 non cambiata: {x}"));
     }
 }
+static PANNELLO: AtomicUsize = AtomicUsize::new(0);
+/// Tasti premuti adesso su un controller letto da Steam, come li raccoglie il pannello (stessi numeri di `TASTI`).
+pub fn da_steam() -> u32 {
+    let p = PANNELLO.load(SeqCst);
+    if p == 0 {
+        return 0;
+    }
+    let ora = unsafe { GetTickCount64() };
+    (0..4).map(|i| p + POSTO - i * 0x18).filter(|q| leggi(*q) != 0 && ora.saturating_sub(leggi(q + 0x10) as u64) < 300).fold(0, |m, q| m | leggi(q + 8) as u32)
+}
 fn in_primo_piano() -> bool {
     unsafe {
         let mut pid = 0;
@@ -219,14 +233,8 @@ pub fn avvia() {
         }
         let mut comando = crate::comando::Comando::nuovo();
         let mut era_tastiera = None;
-        // tasti premuti adesso su un controller letto da Steam
-        let controller = || {
-            let ora = GetTickCount64();
-            (0..4).any(|i| {
-                let q = p + POSTO - i * 0x18;
-                leggi(q) != 0 && leggi(q + 8) & 0xffff_ffff != 0 && ora.saturating_sub(leggi(q + 0x10) as u64) < 300
-            })
-        };
+        PANNELLO.store(p, SeqCst);
+        let controller = || da_steam() != 0;
         let aperto = || APERTO.iter().any(|a| (*((p + a) as *const AtomicU8)).load(SeqCst) != 0);
         let tasti = &*((p + POSTO + 8) as *const AtomicU32);
         let quando = &*((p + POSTO + 0x10) as *const AtomicU64);
@@ -287,9 +295,16 @@ mod prove {
         assert_eq!(s.maschera(true, 1700, f6), 0);
         assert_eq!(s.maschera(false, 1800, f6), 0); // F6 ancora premuto dopo la chiusura: non riapre
         assert_eq!(s.maschera(true, 1900, |t| t == 0x26 || t == 0x51), 0x201);
+        // dal menu: vale di piu', per chi tiene premuto RT, e si ferma appena il pannello e' aperto
+        s.maschera(false, 2000, |_| false);
+        CHIEDI.store(true, SeqCst);
+        assert_eq!(s.maschera(false, 3000, |_| false), R3);
+        assert_eq!(s.maschera(false, 5400, |_| false), R3);
+        assert_eq!((s.maschera(true, 5410, |_| false), s.maschera(false, 5420, |_| false)), (0, 0));
     }
     #[test]
     fn blocca_la_tastiera_vera() {
+        let _una = topo::PROVA.lock().unwrap();
         unsafe {
             devia_tastiera().unwrap();
             let t = tabella_tastiera().unwrap();

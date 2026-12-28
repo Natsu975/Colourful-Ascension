@@ -11,10 +11,10 @@ use windows::{
 };
 
 /// Numeri dei tasti nella tabella di testi 209.
-pub const R3: u32 = 2017;
+pub const RT: u32 = 2015;
 pub const F6: u32 = 712406;
 const RELIQUIE: &str = "Modifica reliquie";
-const RELIQUIE_R3: &str = "Modifica reliquie (tieni premuto)";
+/// Riga 216 di KeyAssignParam: RT sul controller, libero nei menu delle reliquie (che usano X, Y, L3, R3, LB, RB e Select).
 pub const CODICE_RELIQUIE: u32 = 0xd8;
 
 /// Tasti che il pannello vuole mostrare -> numeri del gioco.
@@ -57,33 +57,30 @@ pub fn gioco_con_tastiera() -> bool {
 }
 #[repr(C, align(16))]
 struct Spazio([u8; 0x100]);
-fn scritta(r3: bool) -> usize {
-    static S: OnceLock<[usize; 2]> = OnceLock::new();
-    S.get_or_init(|| {
-        [RELIQUIE, RELIQUIE_R3].map(|t| {
-            let t: Vec<u16> = t.encode_utf16().chain([0]).collect();
-            let formato: Vec<u16> = "%s\0".encode_utf16().collect();
-            let o = Box::leak(Box::new(Spazio([0; 0x100]))) as *mut _ as usize;
-            unsafe { f::<unsafe extern "C" fn(usize, *const u16, *const u16) -> usize>(0x7ab6d0)(o, formato.as_ptr(), t.as_ptr()) };
-            o
-        })
-    })[r3 as usize]
+fn scritta() -> usize {
+    static S: OnceLock<usize> = OnceLock::new();
+    *S.get_or_init(|| {
+        let t: Vec<u16> = RELIQUIE.encode_utf16().chain([0]).collect();
+        let formato: Vec<u16> = "%s\0".encode_utf16().collect();
+        let o = Box::leak(Box::new(Spazio([0; 0x100]))) as *mut _ as usize;
+        unsafe { f::<unsafe extern "C" fn(usize, *const u16, *const u16) -> usize>(0x7ab6d0)(o, formato.as_ptr(), t.as_ptr()) };
+        o
+    })
 }
 type Voce = unsafe extern "system" fn(usize, u32, u8, usize, u8) -> usize;
-/// Il gioco prepara una voce della barra in basso: icona del tasto e scritta. La nostra ha F6 oppure R3.
+/// Il gioco prepara una voce della barra in basso: icona del tasto e scritta. La nostra ha F6 oppure RT.
 unsafe extern "system" fn voce(fuori: usize, codice: u32, x: u8, t: usize, y: u8) -> usize {
     if codice != CODICE_RELIQUIE || !testo(t).starts_with(RELIQUIE) {
         return f::<Voce>(0x79fb60)(fuori, codice, x, t, y);
     }
-    let r3 = !gioco_con_tastiera();
     let copia = f::<unsafe extern "system" fn(usize, usize) -> usize>(0x5bea10);
     let mut icona = Spazio([0; 0x100]);
     let i = &mut icona as *mut _ as usize;
-    f::<unsafe extern "system" fn(usize, u32, u32) -> usize>(0x79d060)(i, if r3 { R3 } else { F6 }, 1);
+    f::<unsafe extern "system" fn(usize, u32, u32) -> usize>(0x79d060)(i, if gioco_con_tastiera() { F6 } else { RT }, 1);
     *(fuori as *mut u32) = f::<unsafe extern "system" fn(u32) -> u32>(0x7a0730)(codice);
     copia(fuori + 8, i);
     *((fuori + 0x48) as *mut u8) = x;
-    copia(fuori + 0x50, scritta(r3));
+    copia(fuori + 0x50, scritta());
     *((fuori + 0x90) as *mut u8) = y;
     // la stringa lunga sta in memoria a parte e va restituita
     let s = i + 8;
@@ -123,6 +120,16 @@ unsafe fn icona(numero: u32) -> Option<Icona> {
     let (a, b) = (leggi(v + 0x38), leggi(v + 0x40));
     let dove = [a as i32, (a >> 32) as i32, b as i32, (b >> 32) as i32];
     (dove[2] > dove[0] && dove[3] > dove[1] && dove[0] >= 0 && dove[1] >= 0).then_some(Icona { foglio, dove })
+}
+/// Il gioco sta usando le icone PlayStation? Lo dice il nome del foglio da cui prende il tasto di conferma.
+pub fn playstation() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    let foglio = unsafe { icona(2002) }.map_or(String::new(), |i| i.foglio);
+    scrivi(&format!("[menu] icone del controller: {foglio}"));
+    let f = foglio.to_lowercase();
+    ["ps4", "ps5", "_ps", "dual", "sony"].iter().any(|x| f.contains(x))
 }
 /// Foglio di icone del gioco reso visibile al pannello, che ha un elenco tutto suo di texture.
 struct Foglio {

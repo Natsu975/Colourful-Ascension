@@ -21,6 +21,15 @@ static ASCOLTO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 pub fn ascolta() {
     ASCOLTO.store(unsafe { GetTickCount64() } + 200, SeqCst);
 }
+/// Scatti interi girati finora; quelli a meta' delle rotelle fini restano da parte.
+pub fn scatti() -> i32 {
+    let n = ROTELLA.load(SeqCst) / 120;
+    ROTELLA.fetch_sub(n * 120, SeqCst);
+    n
+}
+/// Le prove che usano la rotella vanno una alla volta.
+#[cfg(test)]
+pub static PROVA: Mutex<()> = Mutex::new(());
 pub fn in_ascolto() -> bool {
     unsafe { GetTickCount64() < ASCOLTO.load(SeqCst) }
 }
@@ -160,7 +169,10 @@ impl Topo {
         }
         if !aperto || !davanti {
             *self = Topo { giu: [sin, des], ..Default::default() };
-            ROTELLA.store(0, SeqCst);
+            // la finestra dei colori la legge una volta per fotogramma, qui si passa molto piu' spesso: non va buttata
+            if !in_ascolto() {
+                ROTELLA.store(0, SeqCst);
+            }
             return 0;
         }
         let premuto = [sin && !self.giu[0], des && !self.giu[1]];
@@ -173,12 +185,9 @@ impl Topo {
         let vista = numero(VISTA);
         let quadro = RACCOLTA.lock().ok().and_then(|r| r.as_ref().filter(|r| ora.saturating_sub(r.quando) < 250).map(|r| r.pronto.clone())).unwrap_or_default();
         let (dove, quante) = if vista == 1 { (RIGA, quadro.centri.len() as i32) } else { (VOCE, voci()) };
-        let scatti = ROTELLA.load(SeqCst) / 120;
-        if scatti != 0 {
-            ROTELLA.fetch_sub(scatti * 120, SeqCst);
-            if quante > 0 {
-                metti(dove, (numero(dove) - scatti).clamp(0, quante - 1));
-            }
+        let scatti = scatti();
+        if scatti != 0 && quante > 0 {
+            metti(dove, (numero(dove) - scatti).clamp(0, quante - 1));
         }
         let mut c = POINT::default();
         let ok = unsafe { GetCursorPos(&mut c).is_ok() && ScreenToClient(GetForegroundWindow(), &mut c).as_bool() };
@@ -225,6 +234,28 @@ mod prove {
         assert_eq!(q.centri.len(), 3);
         assert_eq!((q.sotto(400.0, 470.0), q.sotto(400.0, 540.0), q.sotto(400.0, 600.0)), (Some(0), Some(1), Some(2)));
         assert_eq!((q.sotto(400.0, 700.0), q.sotto(1200.0, 470.0), q.sotto(400.0, 300.0)), (None, None, None));
+    }
+    /// Il pannello chiuso si controlla molte volte fra un fotogramma e l'altro: lo scatto deve arrivare alla finestra dei colori.
+    #[test]
+    fn rotella_non_persa() {
+        let _una = PROVA.lock().unwrap();
+        let mut t = Topo::default();
+        ascolta();
+        ROTELLA.store(-120, SeqCst);
+        for i in 0..5 {
+            t.giro(0, false, i, true);
+        }
+        assert_eq!((scatti(), scatti()), (-1, 0));
+        // mezzi scatti
+        ROTELLA.fetch_add(60, SeqCst);
+        assert_eq!(scatti(), 0);
+        ROTELLA.fetch_add(60, SeqCst);
+        assert_eq!(scatti(), 1);
+        // senza la finestra non resta niente per dopo
+        ASCOLTO.store(0, SeqCst);
+        ROTELLA.store(120, SeqCst);
+        t.giro(0, false, 9, true);
+        assert_eq!(ROTELLA.load(SeqCst), 0);
     }
     #[test]
     fn elenco_scorso() {

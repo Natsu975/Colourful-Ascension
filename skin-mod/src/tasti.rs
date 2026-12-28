@@ -304,6 +304,7 @@ mod prove {
     }
     #[test]
     fn blocca_la_tastiera_vera() {
+        let _una = topo::PROVA.lock().unwrap();
         unsafe {
             devia_tastiera().unwrap();
             let t = tabella_tastiera().unwrap();

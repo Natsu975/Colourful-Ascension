@@ -308,8 +308,19 @@ impl Stato {
         let quante = self.voci().len().saturating_sub(self.scorri).min(self.posti());
         (0..quante).find(|k| in_riquadro(self.riga(*k), 0.0, mx, my)).map(|k| t.len() + self.scorri + k)
     }
-    fn rotella(&mut self, scatti: i32) {
+    /// Scorre la lista. Se ci sta tutta non c'e' niente da scorrere: col puntatore sopra cambia la voce scelta.
+    fn rotella(&mut self, scatti: i32, sulla_lista: bool) {
         let ultimo = self.voci().len().saturating_sub(self.posti()) as i32;
+        if ultimo == 0 && sulla_lista {
+            let (t, quante) = (self.tastini().len() as i32, self.voci().len() as i32);
+            let ora = self.voce_attiva() as i32;
+            // da una categoria si entra dalla prima voce
+            let n = if ora < t { if scatti < 0 { t } else { ora } } else { (ora - scatti).clamp(t, t + quante - 1) };
+            if quante > 0 && n != ora {
+                self.premi(n as usize);
+            }
+            return;
+        }
         let nuovo = (self.scorri as i32 - scatti).clamp(0, ultimo) as usize;
         self.ridisegna |= nuovo != std::mem::replace(&mut self.scorri, nuovo);
     }
@@ -1097,9 +1108,11 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
     }
     // rotella sulla lista
     topo::ascolta();
-    let scatti = topo::ROTELLA.swap(0, std::sync::atomic::Ordering::SeqCst) / 120;
-    if scatti != 0 && m.is_some_and(|m| m.x < fra(DIVISORE, s.t)[0]) {
-        s.rotella(scatti);
+    let scatti = topo::scatti();
+    if let Some(m) = m.filter(|_| scatti != 0) {
+        s.lascia_controller(); // anche la rotella e' mouse
+        let sulla_lista = m.x < fra(DIVISORE, s.t)[0];
+        s.rotella(scatti, sulla_lista);
     }
     if let Some(q) = s.mosso {
         s.anima(q.elapsed().as_secs_f32());
@@ -1200,7 +1213,7 @@ mod prove {
         s.mouse(m(0.0, 0.0, false, false));
         assert_eq!((nomi(&s), s.nome(s.attiva)), (vec!["p10".into(), "p11".into()], "Armatura".into()));
         s.premi(1);
-        s.rotella(-20); // in fondo, non oltre
+        s.rotella(-20, true); // in fondo, non oltre
         let fondo = 10 - s.posti();
         assert_eq!((nomi(&s).len(), s.scorri), (10, fondo));
         // chiudendo il selettore ci sono piu' righe: la lista non resta vuota in fondo
@@ -1209,7 +1222,7 @@ mod prove {
         assert!(s.posti() > 10 - fondo && s.scorri == 10usize.saturating_sub(s.posti()));
         s.aperto = true;
         s.anima(1.0);
-        s.rotella(-20);
+        s.rotella(-20, true);
         let y = s.cima();
         s.mouse(m(200.0, y + 5.0, true, false));
         s.mouse(m(0.0, 0.0, false, false));
@@ -1372,6 +1385,21 @@ mod prove {
             premi(&mut s, B);
             assert_eq!((s.passo, s.sotto), (Passo::Categorie, Some(n)));
         }
+        // la rotella: poche voci, cambia quella scelta e solo col puntatore sulla lista
+        s.lascia_controller();
+        s.premi(1);
+        let nome = |s: &Stato| s.nome(s.attiva);
+        s.rotella(1, true);
+        assert_eq!(nome(&s), "Vestiti");
+        s.rotella(-1, false);
+        assert_eq!(nome(&s), "Vestiti");
+        s.rotella(-1, true);
+        assert_eq!(nome(&s), "a");
+        s.rotella(-5, true);
+        assert_eq!(nome(&s), "b");
+        s.rotella(1, true);
+        assert_eq!(nome(&s), "a");
+        s.pad = true;
         s.parti = intere;
         s.dentro = 'V';
         s.vai(Passo::Categorie);

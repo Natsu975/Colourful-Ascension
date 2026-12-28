@@ -56,6 +56,8 @@ pub struct Voce {
     pub icona: String,
     pub testo: String,
     pub nota: (&'static str, &'static str),
+    /// Spazio lasciato libero a destra per altre caselle.
+    pub destra: f32,
     pub scelta: bool,
     pub spenta: bool,
 }
@@ -302,7 +304,7 @@ impl<A: Copy + PartialEq> Tela<A> {
         let lunga = righe.len() > posti;
         let l = if lunga { w - 16.0 } else { w };
         for (k, r) in righe.iter().enumerate().skip(da).take(posti) {
-            let q = [x, y + (k - da) as f32 * RIGA_ALTA, l, RIGA_ALTA];
+            let q = [x, y + (k - da) as f32 * RIGA_ALTA, l - r.destra, RIGA_ALTA];
             self.linea(P::Tenue, x + 8.0, q[1] + RIGA_ALTA - 3.0, l - 16.0);
             if r.scelta {
                 self.cornice(P::Cursore, [q[0], q[1], q[2], q[3] - 3.0]);
@@ -311,6 +313,7 @@ impl<A: Copy + PartialEq> Tela<A> {
             if da > 16.0 {
                 self.icona(x + 12.0, q[1] + 3.0, 32.0, &r.icona);
             }
+            let l = l - r.destra;
             let mut spazio = l - 14.0 - da;
             if !r.nota.0.is_empty() {
                 let n = largo(r.nota.0, 15.0) + 8.0;

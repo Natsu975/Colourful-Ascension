@@ -1,6 +1,6 @@
 //! Finestra "Modifica reliquie" dentro al gioco, con lo stesso aspetto delle altre. Le regole stanno in `reliquie`,
 //! la ricerca e la scrittura in `reliquia_memoria`. Chiudendo, le modifiche in regola si salvano da sole.
-use crate::{azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, reliquia_memoria::{self as memoria, Trovata}, reliquie::{self, motivo, somma, vuoto, Buff, Dati, Eff, VUOTO}, scrivi};
+use crate::{azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, reliquia_memoria::{self as memoria, Trovata}, reliquie::{self, motivo, quanti, somma, vuoto, Buff, Dati, Eff, VUOTO}, scrivi};
 use std::{
     ffi::c_void,
     sync::{mpsc, Mutex},
@@ -9,8 +9,15 @@ use std::{
 type Tela = finestra::Tela<Az>;
 type Vista = finestra::Vista<Az>;
 const NASCE: Riquadro = [560.0, 480.0, 800.0, 90.0];
-const SINISTRA: Riquadro = [74.0, MENU_Y[0], 870.0, MENU_Y[1] - MENU_Y[0]];
-const DESTRA: Riquadro = [958.0, MENU_Y[0], 888.0, MENU_Y[1] - MENU_Y[0]];
+/// A sinistra i comandi, a destra la reliquia con tutti i suoi effetti, come personaggio e colori allo specchio.
+const COMANDI: Riquadro = [74.0, MENU_Y[0], 800.0, MENU_Y[1] - MENU_Y[0]];
+const RELIQUIA: Riquadro = [906.0, MENU_Y[0], 940.0, MENU_Y[1] - MENU_Y[0]];
+/// I due pulsanti sopra la finestra, al centro.
+const SOPRA: [Riquadro; 2] = [[736.0, 54.0, 218.0, 46.0], [966.0, 54.0, 218.0, 46.0]];
+const COLORI: [&str; 4] = ["Rosso", "Blu", "Giallo", "Verde"];
+/// Nome corto e icona di ogni categoria, nell'ordine dei dati; l'ultima raccoglie i buff legati a un eroe.
+const TIPI: [(&str, u32); 14] = [("Attributi", 20293), ("Attacco", 20206), ("Arte", 20297), ("Abilità", 20296), ("Magie", 20207), ("Difesa", 20208), ("Status", 20980), ("Ripristino", 20291), ("Azioni", 20222), ("Armi", 20278), ("Oggetti", 20267), ("Ambiente", 20310), ("Squadra", 20295), ("Eroi", 20229)];
+const LARGA: f32 = 44.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Az {
@@ -19,6 +26,12 @@ pub enum Az {
     Categoria(usize),
     Cerca,
     Riga(usize),
+    /// Riga e livello: +0, +1, +2...
+    Livello(usize, usize),
+    Colore(i32),
+    Profonda(bool),
+    Controlla,
+    Crea,
     Annulla,
     Salva,
 }
@@ -27,6 +40,8 @@ enum Sch {
     Reliquia,
     Buff,
     Malus,
+    /// Esito del controllo su tutte le reliquie.
+    Controllo,
 }
 enum Fase {
     Cerco(mpsc::Receiver<Result<Trovata, String>>),
@@ -38,6 +53,13 @@ pub struct Stato {
     d: &'static Dati,
     /// Com'e' adesso nel gioco, e com'era all'apertura.
     tr: Trovata,
+    /// Se ne sta creando una da zero.
+    nuova: bool,
+    /// Quella che si stava guardando prima di crearne una.
+    lasciata: Option<Trovata>,
+    controllo: Option<mpsc::Receiver<Vec<Trovata>>>,
+    quante: usize,
+    storte: Vec<Trovata>,
     prima: (u32, Buff),
     /// Bozza: diventa vera salvando.
     id: u32,
@@ -84,6 +106,13 @@ fn colore_somma(e: &Eff) -> &'static str {
         _ => ORO,
     }
 }
+/// Nome senza livello, e il livello: "Attacco fisico +2" -> ("Attacco fisico", 2).
+fn livello(n: &str) -> (&str, u32) {
+    match n.rsplit_once(" +") {
+        Some((a, b)) if b.len() == 1 => b.parse().map_or((n, 0), |k| (a, k)),
+        _ => (n, 0),
+    }
+}
 /// Eroe a cui serve un buff: "[Nome] ...".
 fn eroe(n: &str) -> Option<&str> {
     n.strip_prefix('[')?.split_once(']').map(|x| x.0)
@@ -91,16 +120,21 @@ fn eroe(n: &str) -> Option<&str> {
 impl Stato {
     fn nuovo(d: &'static Dati, fase: Fase) -> Self {
         let niente = Trovata::nessuna();
-        Stato { fase, d, prima: (0, niente.b), id: 0, b: niente.b, tr: niente, sch: Sch::Reliquia, posto: 0, nuovo: 0, solo_malus: false, offerte: vec![], legali: true, categoria: 0, avviso: String::new(), avvisato: false, testo: String::new(), scrive: false, scorri: 0, fuoco: None, fonte: Fonte::Mouse, ps: false, nata: 0.0, presa: None }
+        Stato { fase, d, prima: (0, niente.b), id: 0, b: niente.b, tr: niente, nuova: false, lasciata: None, controllo: None, quante: 0, storte: vec![], sch: Sch::Reliquia, posto: 0, nuovo: 0, solo_malus: false, offerte: vec![], legali: true, categoria: 0, avviso: String::new(), avvisato: false, testo: String::new(), scrive: false, scorri: 0, fuoco: None, fonte: Fonte::Mouse, ps: false, nata: 0.0, presa: None }
+    }
+    /// Mostra una reliquia del gioco, buttando la bozza.
+    fn guarda(&mut self, t: Trovata) {
+        (self.id, self.b, self.prima) = (t.id, t.b, (t.id, t.b));
+        self.tr = t;
+        self.nuova = false;
+        self.fase = Fase::Pronta;
+        self.alla_reliquia(self.b[0]);
     }
     fn arrivata(&mut self, r: Result<Trovata, String>) {
         match r {
             Ok(t) => {
                 scrivi(&format!("[reliquie] trovata {:x} tipo {}", t.codice, t.id));
-                (self.id, self.b, self.prima) = (t.id, t.b, (t.id, t.b));
-                self.tr = t;
-                self.fase = Fase::Pronta;
-                self.vai(Az::Posto(0));
+                self.guarda(t);
             }
             Err(x) => {
                 scrivi(&format!("[reliquie] {x}"));
@@ -112,16 +146,19 @@ impl Stato {
         matches!(self.fase, Fase::Pronta)
     }
     fn blocco(&self) -> Option<&'static str> {
-        self.d.modificabile(self.tr.id, &self.tr.b).err()
+        if self.nuova { None } else { self.d.modificabile(self.tr.id, &self.tr.b).err() }
     }
     fn posti(&self) -> Vec<(usize, bool)> {
         righe(&self.b, self.blocco().is_none())
     }
     fn cambiata(&self) -> bool {
-        (self.id, self.b) != (self.tr.id, self.tr.b)
+        if self.nuova { quanti(&self.b) > 0 } else { (self.id, self.b) != (self.tr.id, self.tr.b) }
     }
     /// Perche' non e' in regola; vuoto se lo e'.
     fn perche(&self) -> &'static str {
+        if quanti(&self.b) == 0 {
+            return "scegli almeno un buff";
+        }
         match self.d.controlla(self.id, &self.b) {
             0 if self.d.sospetta(self.id, &self.b) => motivo(99),
             c => motivo(c),
@@ -137,7 +174,7 @@ impl Stato {
         self.fonte != Fonte::Mouse
     }
     /// Quello che si puo' scegliere, con categoria e ricerca. Cercando si guarda in tutte.
-    fn scelte(&self) -> Vec<u32> {
+    fn singole(&self) -> Vec<u32> {
         let cosa = semplice(&self.testo);
         self.offerte.iter().copied().filter(|e| {
             let Some(e) = self.d.eff(*e) else { return false };
@@ -145,12 +182,30 @@ impl Stato {
                 let n = semplice(&e.nome);
                 return cosa.split_whitespace().all(|p| n.contains(p));
             }
-            self.categoria == 0 || e.categorie >> (self.categoria - 1) & 1 != 0
+            self.del_tipo(e, self.categoria)
+        }).collect()
+    }
+    fn del_tipo(&self, e: &Eff, k: usize) -> bool {
+        k == 0 || if k == TIPI.len() { eroe(&e.nome).is_some() } else { e.categorie >> (k - 1) & 1 != 0 }
+    }
+    /// Le scelte, con i livelli dello stesso effetto insieme e in ordine.
+    fn scelte(&self) -> Vec<Vec<u32>> {
+        let mut v: Vec<(&str, Vec<u32>)> = vec![];
+        for e in self.singole() {
+            let n = livello(self.nome(e)).0;
+            match v.iter_mut().find(|x| x.0 == n) {
+                Some(x) => x.1.push(e),
+                None => v.push((n, vec![e])),
+            }
+        }
+        v.into_iter().map(|(_, mut x)| {
+            x.sort_by_key(|e| livello(self.nome(*e)).1);
+            x
         }).collect()
     }
     /// Categorie che hanno almeno un buff da scegliere; 0 = tutti.
     fn categorie(&self) -> Vec<usize> {
-        std::iter::once(0).chain((1..=self.d.categorie.len()).filter(|k| self.offerte.iter().any(|e| self.d.eff(*e).is_some_and(|e| e.categorie >> (k - 1) & 1 != 0)))).collect()
+        std::iter::once(0).chain((1..=TIPI.len()).filter(|k| self.offerte.iter().any(|e| self.d.eff(*e).is_some_and(|e| self.del_tipo(e, *k))))).collect()
     }
     fn pulisci(&mut self) {
         self.testo.clear();
@@ -162,9 +217,12 @@ impl Stato {
         self.offerte = offerte;
         self.categoria = 0;
         self.pulisci();
-        let i = if s == Sch::Malus { self.offerte.iter().position(|e| *e == self.b[self.posto + 3]).unwrap_or(0) } else { 0 };
+        let i = if s == Sch::Malus { self.riga_di(self.b[self.posto + 3]) } else { 0 };
         self.scorri = i.saturating_sub(4);
         self.vai(Az::Riga(i));
+    }
+    fn riga_di(&self, e: u32) -> usize {
+        self.scelte().iter().position(|r| r.contains(&e)).unwrap_or(0)
     }
     fn alla_reliquia(&mut self, scelto: u32) {
         self.sch = Sch::Reliquia;
@@ -218,12 +276,69 @@ impl Stato {
         self.legali = legali;
         self.mostra(Sch::Buff, v);
     }
+    fn colora(&mut self, k: i32) {
+        if let Some(x) = self.blocco() {
+            return self.dice(x);
+        }
+        let profonda = self.id >= 2000000;
+        if self.d.rel(self.id).is_some_and(|r| r.colore == k) {
+            return;
+        }
+        if !self.nuova && memoria::equipaggiate().contains(&self.tr.codice) {
+            return self.dice("È in uno slot: toglila dallo slot, poi cambiale colore");
+        }
+        let id = if quanti(&self.b) == 0 { self.d.di_partenza(k, profonda) } else { self.d.trasforma(self.id, &self.b, k, profonda) };
+        match id {
+            Some(id) => self.id = id,
+            None => self.dice(format!("Con questi effetti non esiste una reliquia di colore {}", COLORI[k as usize].to_lowercase())),
+        }
+    }
+    fn crea(&mut self) {
+        if self.nuova {
+            return;
+        }
+        if self.cambiata() {
+            return self.dice("Prima salva o annulla le modifiche a questa reliquia");
+        }
+        let profonda = self.id >= 2000000;
+        let Some(id) = self.d.di_partenza(self.d.rel(self.id).map_or(0, |r| r.colore.clamp(0, 3)), profonda) else { return };
+        self.lasciata = Some(std::mem::replace(&mut self.tr, Trovata::nessuna()));
+        (self.id, self.b, self.nuova) = (id, [VUOTO; 6], true);
+        self.alla_reliquia(VUOTO);
+    }
+    fn lascia(&mut self) {
+        if let Some(t) = self.lasciata.take() {
+            self.guarda(t);
+        }
+    }
+    fn avvia_controllo(&mut self) {
+        if self.controllo.is_some() {
+            return;
+        }
+        let (di, da) = mpsc::channel();
+        std::thread::spawn(move || di.send(memoria::tutte()));
+        self.controllo = Some(da);
+        self.dice("Controllo tutte le reliquie...");
+    }
+    fn controllate(&mut self, v: Vec<Trovata>) {
+        self.quante = v.len();
+        // le uniche e quelle senza buff non seguono queste regole
+        self.storte = v.into_iter().filter(|t| self.d.modificabile(t.id, &t.b).is_ok() && !self.d.va_bene_cosi(t.id, &t.b)).collect();
+        scrivi(&format!("[reliquie] controllate {}, non in regola {}", self.quante, self.storte.len()));
+        self.avviso.clear();
+        self.sch = Sch::Controllo;
+        self.pulisci();
+        self.vai(self.inizio());
+    }
     fn salva(&mut self) {
         if !self.cambiata() {
             return self.dice("Non hai cambiato niente");
         }
         if !self.perche().is_empty() {
             return self.dice(format!("Non la salvo: {}", self.perche()));
+        }
+        if self.nuova {
+            return self.dice("Creare reliquie nuove non è ancora collegato al gioco");
         }
         let r = memoria::salva(&self.tr, self.id, &self.b);
         scrivi(&format!("[reliquie] {:x} tipo {} -> {}, {:?} -> {:?}: {r:?}", self.tr.codice, self.tr.id, self.id, self.tr.b, self.b));
@@ -237,6 +352,9 @@ impl Stato {
     }
     /// Toglie le modifiche; se non ce ne sono, rimette la reliquia com'era all'apertura.
     fn annulla(&mut self) {
+        if self.nuova {
+            return self.lascia();
+        }
         if self.cambiata() {
             (self.id, self.b) = (self.tr.id, self.tr.b);
             self.dice("Tolte le modifiche");
@@ -268,8 +386,28 @@ impl Stato {
             }
             Az::Cerca if self.fonte == Fonte::Controller => self.dice("La ricerca si scrive con la tastiera"),
             Az::Cerca => self.scrive = true,
-            Az::Riga(i) => {
-                let Some(e) = self.scelte().get(i).copied() else { return };
+            Az::Riga(i) if self.sch == Sch::Controllo => {
+                if self.cambiata() {
+                    return self.dice("Prima salva o annulla le modifiche a questa reliquia");
+                }
+                let Some(t) = self.storte.get(i).cloned() else { return };
+                self.guarda(t);
+            }
+            Az::Colore(k) => self.colora(k),
+            Az::Profonda(si) => {
+                let k = self.d.rel(self.id).map_or(0, |r| r.colore);
+                let id = if quanti(&self.b) == 0 { self.d.di_partenza(k, si) } else { self.d.trasforma(self.id, &self.b, k, si) };
+                match id {
+                    Some(id) => self.id = id,
+                    None => self.dice("Questi effetti non vanno bene per l'altro tipo di reliquia"),
+                }
+            }
+            Az::Controlla => self.avvia_controllo(),
+            Az::Crea => self.crea(),
+            Az::Riga(_) | Az::Livello(..) => {
+                // sulla riga si prende il livello piu' alto
+                let (i, l) = if let Az::Livello(i, l) = a { (i, l) } else { (Self::numero_riga(a).unwrap(), usize::MAX) };
+                let Some(e) = self.scelte().get(i).and_then(|r| r.get(l.min(r.len() - 1)).copied()) else { return };
                 if self.sch == Sch::Buff {
                     self.scegli_malus(e);
                 } else {
@@ -302,142 +440,258 @@ impl Stato {
             return vec![(vec!["Invio"], "Vai all'elenco"), (vec!["Esc"], "Annulla")];
         }
         match self.sch {
+            Sch::Reliquia if self.nuova => vec![(vec![t.y], "Annulla"), (vec![t.x], "Crea")],
             Sch::Reliquia if self.cambiata() => vec![(vec![t.y], "Annulla modifiche"), (vec![t.x], "Salva")],
             Sch::Reliquia if (self.id, self.b) != self.prima => vec![(vec![t.y], "Rimetti com'era")],
             Sch::Buff => vec![(vec![t.lt, t.rt], "Categoria"), (vec![t.lb, t.rb], "Salta 10")],
-            Sch::Malus => vec![(vec![t.lb, t.rb], "Salta 10")],
+            Sch::Malus | Sch::Controllo => vec![(vec![t.lb, t.rb], "Salta 10")],
             _ => vec![],
         }
     }
-    /// Icona e nome di un effetto. Rosso se e' un malus, oro se non c'e' in `prima`.
-    fn nome_e_icona(&self, z: &mut Tela, q: Riquadro, e: u32, malus: bool, prima: &Buff) {
-        if let Some(e) = self.d.pieno(e) {
-            z.icona(q[0] + 10.0, q[1] + 6.0, 38.0, &icona_di(e));
+    /// Testo su una o due righe della stessa misura, centrato in altezza su `y`.
+    fn testo(z: &mut Tela, x: f32, y: f32, w: f32, px: f32, c: Option<&str>, t: &str) {
+        let v = a_capo(t, px, w, 2);
+        for (i, r) in v.iter().enumerate() {
+            let y = y + (i as f32 - (v.len() - 1) as f32 / 2.0) * px * 1.2;
+            match c {
+                Some(c) => z.colorata(x, y, w, px, c, r),
+                None => z.scritta(x, y, w, px, false, r),
+            }
         }
-        let t = if vuoto(e) { "+  Aggiungi un buff".into() } else if malus { format!("Malus: {}", self.nome(e)) } else { self.nome(e).to_string() };
-        let c = if malus { Some(ROSSO) } else if vuoto(e) { Some(VERDE) } else if !prima[..3].contains(&e) { Some(ORO) } else { None };
-        z.nome_lungo([q[0] + 60.0, q[1], q[2] - 76.0, q[3]], 20.0, c, &t);
     }
-    fn a_sinistra(&self, z: &mut Tela) {
-        let [px, py, pw, _] = SINISTRA;
-        let (x, w) = (px + 20.0, pw - 40.0);
+    /// La reliquia: immagine, stato e tutti gli effetti, da leggere senza aprire niente.
+    fn la_reliquia(&self, z: &mut Tela) {
+        let [px, py, pw, _] = RELIQUIA;
         let r = self.d.rel(self.id);
-        z.scritta(x, py + 29.0, w - 130.0, 24.0, false, r.map_or("?", |r| &r.nome));
-        if self.cambiata() {
-            z.colorata(x + w - largo("modificata", 17.0) - 4.0, py + 29.0, 120.0, 17.0, ORO, "modificata");
-        }
-        z.linea(P::Linea, px + 14.0, py + 54.0, pw - 28.0);
-        let mut y = py + 68.0;
-        let perche = self.perche();
         if let Some(r) = r {
-            z.icona(x, y, 96.0, &format!("MENU_ItemIcon_{:05}", r.icona));
+            z.icona(px + 6.0, py - 4.0, 118.0, &format!("MENU_ItemIcon_{:05}", r.icona));
         }
-        // l'indicatore: rombo e scritta, verdi se va bene e rossi se no
-        let dx = x + 116.0;
+        let x = px + 146.0;
+        z.scritta(x, py + 24.0, pw - 150.0, 29.0, false, r.map_or("?", |r| &r.nome));
+        let perche = self.perche();
         let (c, t, sotto) = match self.blocco() {
             Some(x) => (ROSSO, "Non modificabile", x.to_string()),
             None if !perche.is_empty() => (ROSSO, "Non in regola", perche.to_string()),
-            None if self.id == self.tr.id => (VERDE, "In regola", "buff, ordine e ID a posto".into()),
-            None if self.d.posti(self.id) > self.d.posti(self.tr.id) => (VERDE, "In regola", "la reliquia diventa più grande".into()),
-            None => (VERDE, "In regola", "ID cambiato da solo per i malus".into()),
+            None if self.nuova => (VERDE, "In regola", "pronta da creare".into()),
+            None if !self.cambiata() => (VERDE, "In regola", "buff, malus e ordine a posto".into()),
+            None if self.d.posti(self.id) > self.d.posti(self.tr.id) => (VERDE, "In regola", "diventa una reliquia più grande".into()),
+            None => (VERDE, "In regola", "si salva da sola quando chiudi".into()),
         };
-        z.cornice(P::Casella, [dx, y + 2.0, largo(t, 24.0) + 66.0, 46.0]);
-        z.rombo(dx + 25.0, y + 29.0, 20.0, c);
-        z.colorata(dx + 46.0, y + 25.0, 300.0, 24.0, c, t);
-        z.scritta(dx, y + 64.0, w - 116.0, 17.0, false, &sotto);
-        let id = if self.id == self.tr.id { format!("ID {}", self.id) } else { format!("ID {} > {}", self.tr.id, self.id) };
-        z.scritta(dx, y + 86.0, w - 116.0, 16.0, true, &id);
-        y += 108.0;
-        for (n, (i, malus)) in self.posti().into_iter().enumerate() {
-            let e = self.b[i + if malus { 3 } else { 0 }];
-            let da = if malus { 36.0 } else { 0.0 };
-            let q = [x + da, y, w - da, 50.0];
-            z.linea(P::Tenue, q[0] + 8.0, y + 51.0, q[2] - 16.0);
-            self.nome_e_icona(z, q, e, malus, &self.tr.b);
-            if self.sch != Sch::Reliquia && (i, malus) == (self.posto, self.solo_malus) {
+        let l = largo(t, 24.0) + 66.0;
+        z.cornice(P::Casella, [x, py + 54.0, l, 46.0]);
+        z.rombo(x + 25.0, py + 81.0, 20.0, c);
+        z.colorata(x + 46.0, py + 77.0, 300.0, 24.0, c, t);
+        z.scritta(x + l + 20.0, py + 77.0, pw - 170.0 - l, 19.0, false, &sotto);
+        let posti = self.posti();
+        for i in 0..3 {
+            let q = [px, py + 124.0 + 184.0 * i as f32, pw, 174.0];
+            z.cornice(P::Casella, q);
+            let scelto = matches!(self.sch, Sch::Buff | Sch::Malus) && self.posto == i;
+            if scelto {
                 z.cornice(P::Cursore, q);
             }
-            z.zone.push((q, Az::Posto(n)));
-            y += 54.0;
-        }
-        // in basso: cosa si somma
-        let v: Vec<&Eff> = self.b[..3].iter().filter_map(|e| self.d.pieno(*e)).collect();
-        let mut y = py + SINISTRA[3] - 30.0 - 26.0 * v.len() as f32;
-        z.scritta(x, y - 14.0, w, 17.0, false, "Se metti lo stesso buff anche su altre reliquie");
-        z.linea(P::Tenue, x, y + 2.0, w);
-        for (i, e) in v.iter().enumerate() {
-            let contro = v.iter().enumerate().any(|(k, a)| k != i && self.d.scontro(e, a));
-            let c = if contro { ROSSO } else { colore_somma(e) };
-            z.rombo(x + 6.0, y + 22.5, 11.0, c);
-            z.colorata(x + 22.0, y + 20.0, 330.0, 16.0, c, if contro { "Non si somma con un buff di questa" } else { somma(e) });
-            z.scritta(x + 340.0, y + 20.0, w - 340.0, 16.0, true, &e.nome);
-            y += 26.0;
+            let sopra = [q[0], q[1], q[2], 112.0];
+            let sotto = [q[0], q[1] + 113.0, q[2], 60.0];
+            if let Some(n) = posti.iter().position(|p| *p == (i, false)) {
+                z.zone.push((sopra, Az::Posto(n)));
+            }
+            let (e, m) = (self.b[i], self.b[i + 3]);
+            let Some(x) = self.d.pieno(e) else {
+                let libero = posti.contains(&(i, false));
+                Self::testo(z, q[0] + 28.0, q[1] + 56.0, pw - 60.0, 23.0, if libero { Some(VERDE) } else { Some("#6f6a6e") }, if libero { "+  Aggiungi un buff" } else { "Posto libero" });
+                continue;
+            };
+            z.icona(q[0] + 20.0, q[1] + 18.0, 74.0, &icona_di(x));
+            let gia = self.nuova || self.tr.b[..3].contains(&e);
+            Self::testo(z, q[0] + 114.0, q[1] + 38.0, pw - 140.0, 23.0, if gia { None } else { Some(ORO) }, &x.nome);
+            let contro = (0..3).any(|k| k != i && self.d.pieno(self.b[k]).is_some_and(|a| self.d.scontro(x, a)));
+            let c = if contro { ROSSO } else { colore_somma(x) };
+            z.rombo(q[0] + 121.0, q[1] + 91.5, 11.0, c);
+            z.colorata(q[0] + 137.0, q[1] + 89.0, pw - 170.0, 17.0, c, &if contro { "Non si somma con un altro buff di questa reliquia".to_string() } else { format!("Con altre reliquie: {}", somma(x).to_lowercase().replace(':', ",")) });
+            z.linea(P::Tenue, q[0] + 20.0, q[1] + 111.0, pw - 40.0);
+            let y = sotto[1] + 29.0;
+            if let Some(m) = self.d.pieno(m) {
+                z.icona(q[0] + 38.0, sotto[1] + 9.0, 40.0, &icona_di(m));
+                z.colorata(q[0] + 114.0, y, pw - 140.0, 20.0, ROSSO, &format!("Malus: {}", m.nome));
+                if let Some(n) = posti.iter().position(|p| *p == (i, true)) {
+                    z.zone.push((sotto, Az::Posto(n)));
+                }
+            } else if x.malus {
+                z.colorata(q[0] + 114.0, y, pw - 140.0, 20.0, ROSSO, "Manca il malus: scegli di nuovo il buff");
+            } else {
+                z.scritta(q[0] + 114.0, y, pw - 140.0, 18.0, true, "Nessun malus");
+            }
         }
     }
-    fn a_destra(&self, z: &mut Tela) -> Option<Elenco> {
-        let [px, py, pw, ph] = DESTRA;
-        let (x, w, mut y) = (px + 20.0, pw - 40.0, py + 68.0);
-        let testa = |z: &mut Tela, t: &str| {
-            z.scritta(x, py + 29.0, w - 90.0, 24.0, false, t);
-            z.linea(P::Linea, px + 14.0, py + 54.0, pw - 28.0);
-        };
-        if self.sch == Sch::Reliquia {
-            let c = self.cambiata();
-            testa(z, if c { "Com'è adesso nel gioco" } else { "Come funziona" });
-            if !c {
-                for t in ["Scegli una riga a sinistra per cambiarla.", "Vedrai solo buff e malus permessi con gli altri.", "Quando chiudi, le modifiche si salvano da sole."] {
-                    z.scritta(x, y + 14.0, w, 18.0, true, t);
-                    y += 32.0;
-                }
-                return None;
-            }
-            for (i, malus) in righe(&self.tr.b, false) {
-                let da = if malus { 36.0 } else { 0.0 };
-                self.nome_e_icona(z, [x + da, y, w - da, 50.0], self.tr.b[i + if malus { 3 } else { 0 }], malus, &self.tr.b);
-                z.linea(P::Tenue, x + da, y + 51.0, w - da);
-                y += 54.0;
-            }
-            return None;
+    fn testa(z: &mut Tela, t: &str, destra: &str) {
+        let [px, py, pw, _] = COMANDI;
+        z.scritta(px + 20.0, py + 29.0, pw - 150.0, 24.0, false, t);
+        if !destra.is_empty() {
+            z.scritta(px + pw - 24.0 - largo(destra, 18.0), py + 29.0, 120.0, 18.0, true, destra);
         }
-        let v = self.scelte();
-        let malus = self.sch == Sch::Malus;
-        testa(z, if malus { "Scegli il malus" } else { "Scegli il buff" });
-        let quante = v.len().to_string();
-        z.scritta(x + w - largo(&quante, 18.0) - 4.0, py + 29.0, 80.0, 18.0, true, &quante);
-        if malus {
-            z.scritta(x, y + 14.0, w, 17.0, true, &format!("{}{}", if self.solo_malus { "Malus per: " } else { "Questo buff vuole un malus: " }, self.nome(self.nuovo)));
-            y += 34.0;
-        } else {
-            let c: Vec<_> = self.categorie().into_iter().map(|k| (if k == 0 { "Tutti".to_string() } else { self.d.categorie[k - 1].clone() }, k == self.categoria && self.testo.trim().is_empty(), Az::Categoria(k))).collect();
-            y = z.fila(x, y, w, &c) + 4.0;
-            if !self.legali {
-                z.scritta(x, y + 12.0, w, 17.0, true, "La reliquia è già fuori regola: sistema un buff alla volta");
+        z.linea(P::Linea, px + 14.0, py + 54.0, pw - 28.0);
+    }
+    fn comandi(&self, z: &mut Tela) -> Option<Elenco> {
+        match self.sch {
+            Sch::Reliquia => {
+                self.aspetto(z);
+                None
+            }
+            Sch::Controllo => Some(self.esito(z)),
+            _ => Some(self.effetti(z)),
+        }
+    }
+    /// Colore, tipo e confronto con quella di adesso.
+    fn aspetto(&self, z: &mut Tela) {
+        let [px, py, pw, _] = COMANDI;
+        let (x, w) = (px + 20.0, pw - 40.0);
+        Self::testa(z, if self.nuova { "Nuova reliquia" } else { "Aspetto" }, &format!("ID {}", self.id));
+        let Some(r) = self.d.rel(self.id) else { return };
+        z.scritta(x, py + 82.0, w, 19.0, false, "Colore");
+        let l = (w - 36.0) / 4.0;
+        for k in 0..4 {
+            let q = [x + (l + 12.0) * k as f32, py + 102.0, l, 128.0];
+            z.cornice(P::Casella, q);
+            if r.colore == k {
+                z.cornice(P::Cursore, q);
+            }
+            let (id, n) = (self.d.di_partenza(k, self.id >= 2000000), quanti(&self.b));
+            let id = if n == 0 { id } else { self.d.trasforma(self.id, &self.b, k, self.id >= 2000000) };
+            let ico = if r.colore == k { Some(r.icona) } else { id.and_then(|i| self.d.rel(i)).map(|r| r.icona) };
+            if let Some(i) = ico {
+                z.icona(q[0] + l / 2.0 - 41.0, q[1] + 8.0, 82.0, &format!("MENU_ItemIcon_{i:05}"));
+            }
+            z.centro([q[0], q[1] + 92.0, l, 32.0], 18.0, if ico.is_some() { COLORI[k as usize] } else { "Non esiste" });
+            z.zone.push((q, Az::Colore(k)));
+        }
+        let mut y = py + 256.0;
+        if self.nuova {
+            z.scritta(x, y, w, 19.0, false, "Tipo");
+            for (i, (t, si)) in [("Normale", false), ("Profonda", true)].into_iter().enumerate() {
+                z.tastino([x + 192.0 * i as f32, y + 20.0, 180.0, 40.0], t, si == (self.id >= 2000000), Az::Profonda(si));
+            }
+            y += 96.0;
+            for t in ["Scegli colore e tipo, poi aggiungi fino a tre buff.", "La reliquia cresce da sola con i buff che metti.", "Quella che stavi guardando non viene toccata."] {
+                z.scritta(x, y + 10.0, w, 18.0, true, t);
                 y += 30.0;
             }
+            return;
+        }
+        if !self.cambiata() {
+            z.scritta(x, y, w, 19.0, false, "Effetti");
+            z.linea(P::Tenue, x, y + 18.0, w);
+            for t in ["Premi un effetto a destra per cambiarlo.", "Compaiono solo buff e malus permessi insieme agli altri.", "Le modifiche si salvano da sole quando chiudi."] {
+                z.scritta(x, y + 42.0, w, 18.0, true, t);
+                y += 30.0;
+            }
+            return;
+        }
+        z.scritta(x, y, w, 19.0, false, "Com'era prima");
+        z.linea(P::Tenue, x, y + 18.0, w);
+        y += 26.0;
+        for (i, malus) in righe(&self.tr.b, false) {
+            let da = if malus { 30.0 } else { 0.0 };
+            if let Some(e) = self.d.pieno(self.tr.b[i + if malus { 3 } else { 0 }]) {
+                z.icona(x + da, y + 6.0, 36.0, &icona_di(e));
+                z.nome_lungo([x + da + 50.0, y, w - da - 54.0, 48.0], 18.0, malus.then_some(ROSSO), &e.nome);
+            }
+            y += 54.0;
+        }
+    }
+    /// Risultato del controllo: quante sono a posto e quali no.
+    fn esito(&self, z: &mut Tela) -> Elenco {
+        let [px, py, pw, ph] = COMANDI;
+        let (x, w) = (px + 20.0, pw - 40.0);
+        Self::testa(z, "Controllo delle reliquie", &format!("{}", self.quante));
+        let (c, t) = match self.storte.len() {
+            _ if self.quante == 0 => (ROSSO, "Nessuna reliquia trovata".to_string()),
+            0 => (VERDE, "Tutte in regola".to_string()),
+            1 => (ROSSO, "1 non in regola: aprila per sistemarla".to_string()),
+            n => (ROSSO, format!("{n} non in regola: aprine una per sistemarla")),
+        };
+        z.rombo(x + 12.0, py + 90.5, 18.0, c);
+        z.colorata(x + 32.0, py + 87.0, w - 40.0, 22.0, c, &t);
+        let voci: Vec<_> = self.storte.iter().map(|t| Voce {
+            icona: self.d.rel(t.id).map_or(String::new(), |r| format!("MENU_ItemIcon_{:05}", r.icona)),
+            testo: self.d.rel(t.id).map_or("?".into(), |r| r.nome.clone()),
+            nota: (match self.d.controlla(t.id, &t.b) { 0 => motivo(99), c => motivo(c) }, ROSSO),
+            destra: 0.0,
+            scelta: t.codice == self.tr.codice,
+            spenta: false,
+        }).collect();
+        if voci.is_empty() {
+            return ([x, py + 120.0, w, RIGA_ALTA], 1, None);
+        }
+        z.elenco([x, py + 120.0, w, ph - 136.0], &voci, self.scorri, Az::Riga)
+    }
+    /// Tipi a caselle ed elenco, coi livelli accanto al nome.
+    fn effetti(&self, z: &mut Tela) -> Elenco {
+        let [px, py, pw, ph] = COMANDI;
+        let (x, w, mut y) = (px + 20.0, pw - 40.0, py + 66.0);
+        let (v, malus) = (self.scelte(), self.sch == Sch::Malus);
+        Self::testa(z, if malus { "Scegli il malus" } else { "Scegli il buff" }, &v.len().to_string());
+        if malus {
+            Self::testo(z, x, y + 22.0, w, 18.0, None, &format!("Per: {}", self.nome(self.nuovo)));
+            y += 52.0;
+        } else {
+            let ci_sono = self.categorie();
+            let l = (w - 7.0 * 6.0) / 8.0;
+            // "Tutti" e i tipi che hanno qualcosa, su due file da otto
+            for (n, k) in ci_sono.into_iter().enumerate() {
+                let q = [x + (l + 6.0) * (n % 8) as f32, y + 74.0 * (n / 8) as f32, l, 68.0];
+                z.cornice(P::Casella, q);
+                if k == self.categoria && self.testo.trim().is_empty() {
+                    z.cornice(P::Cursore, q);
+                }
+                if k == 0 {
+                    z.centro(q, 18.0, "Tutti");
+                } else {
+                    z.icona(q[0] + l / 2.0 - 19.0, q[1] + 5.0, 38.0, &format!("MENU_StatusIcon_{:05}", TIPI[k - 1].1));
+                    z.centro([q[0] - 4.0, q[1] + 45.0, l + 8.0, 20.0], 15.0, TIPI[k - 1].0);
+                }
+                z.zone.push((q, Az::Categoria(k)));
+            }
+            y += 154.0;
         }
         z.barra_cerca([x, y, w, 34.0], self.scrive, &self.testo, if malus { "un malus" } else { "un buff" }, Az::Cerca);
         y += 42.0;
-        let voci: Vec<_> = v.iter().filter_map(|e| self.d.eff(*e)).map(|e| Voce {
-            icona: icona_di(e),
-            testo: e.nome.clone(),
-            nota: match (malus, e.nuovo, e.malus) {
-                (false, true, true) => ("Daybreak, vuole un malus", ROSSO),
-                (false, true, false) => ("Daybreak", ORO),
-                (false, false, true) => ("vuole un malus", ROSSO),
-                _ => ("", ORO),
-            },
-            scelta: !malus && self.b[..3].contains(&e.id) || malus && self.b[self.posto + 3] == e.id,
-            spenta: false,
+        if !self.legali && !malus {
+            z.colorata(x, y + 10.0, w, 16.0, ORO, "La reliquia è già fuori regola: sistema un buff alla volta");
+            y += 26.0;
+        }
+        let voci: Vec<_> = v.iter().map(|r| {
+            let e = self.d.eff(*r.last().unwrap()).unwrap();
+            let uno = r.len() == 1;
+            Voce {
+                icona: icona_di(e),
+                testo: if uno { e.nome.clone() } else { livello(&e.nome).0.to_string() },
+                nota: match (malus, e.malus, e.nuovo) {
+                    (false, true, _) => ("con malus", ROSSO),
+                    (false, _, true) => ("Daybreak", ORO),
+                    _ => ("", ORO),
+                },
+                destra: if uno { 0.0 } else { r.len() as f32 * LARGA + 4.0 },
+                scelta: r.iter().any(|e| if malus { self.b[self.posto + 3] == *e } else { self.b[..3].contains(e) }),
+                spenta: false,
+            }
         }).collect();
-        let fondo = py + ph - if malus { 16.0 } else { 44.0 };
-        let r = z.elenco([x, y, w, fondo - y], &voci, self.scorri, Az::Riga);
-        if let (false, Some(Az::Riga(i))) = (malus, self.fuoco) {
-            if let Some(e) = v.get(i).and_then(|e| self.d.eff(*e)) {
-                z.rombo(x + 6.0, py + ph - 21.5, 11.0, colore_somma(e));
-                z.colorata(x + 22.0, py + ph - 24.0, w, 17.0, colore_somma(e), &format!("Anche su altre reliquie: {}", somma(e)));
+        let fondo = py + ph - if malus { 10.0 } else { 36.0 };
+        let el = z.elenco([x, y, w, fondo - y], &voci, self.scorri, Az::Riga);
+        let da = self.scorri.min(v.len().saturating_sub(el.1));
+        let fine = x + w - if v.len() > el.1 { 16.0 } else { 0.0 };
+        for (i, r) in v.iter().enumerate().skip(da).take(el.1).filter(|r| r.1.len() > 1) {
+            for (k, e) in r.iter().enumerate() {
+                let q = [fine - LARGA * (r.len() - k) as f32, y + RIGA_ALTA * (i - da) as f32 + 3.0, LARGA - 5.0, 31.0];
+                z.tastino(q, &format!("+{}", livello(self.nome(*e)).1), self.b.contains(e), Az::Livello(i, k));
             }
         }
-        Some(r)
+        if let (false, Some(Az::Riga(i) | Az::Livello(i, _))) = (malus, self.fuoco) {
+            if let Some(e) = v.get(i).and_then(|r| self.d.eff(*r.last().unwrap())) {
+                z.rombo(x + 6.0, py + ph - 16.5, 11.0, colore_somma(e));
+                z.colorata(x + 22.0, py + ph - 19.0, w, 17.0, colore_somma(e), &format!("Con altre reliquie: {}", somma(e).to_lowercase().replace(':', ",")));
+            }
+        }
+        el
     }
     /// In fondo: l'ultima cosa successa, o cosa succedera' chiudendo.
     fn in_fondo(&self) -> (String, bool) {
@@ -447,6 +701,9 @@ impl Stato {
         let mut eroi: Vec<&str> = self.b[..3].iter().filter_map(|e| eroe(self.nome(*e))).collect();
         eroi.dedup();
         if self.cambiata() {
+            if self.nuova {
+                return ("Premi Crea per aggiungerla alle tue reliquie".into(), false);
+            }
             return if self.perche().is_empty() { ("Chiudendo si salva da sola".into(), false) } else { (format!("Così non si può salvare: {}", self.perche()), false) };
         }
         if eroi.len() > 1 {
@@ -473,14 +730,21 @@ impl Schermo for Stato {
             z.linea(P::Linea, x + 24.0, y + 70.0, w - 48.0);
             match &self.fase {
                 Fase::Pronta => {
-                    z.cornice(P::Pannello, SINISTRA);
-                    z.cornice(P::Pannello, DESTRA);
-                    self.a_sinistra(&mut z);
-                    elenco = self.a_destra(&mut z);
+                    z.cornice(P::Pannello, COMANDI);
+                    self.la_reliquia(&mut z);
+                    elenco = self.comandi(&mut z);
+                    for (r, (t, a)) in SOPRA.into_iter().zip([("Valid check", Az::Controlla), ("Crea da zero", Az::Crea)]) {
+                        z.cornice(P::Bottone, r);
+                        if self.sch == Sch::Controllo && a == Az::Controlla || self.nuova && a == Az::Crea {
+                            z.cornice(P::Cursore, r);
+                        }
+                        z.centro(r, 20.0, t);
+                        z.zone.push((r, a));
+                    }
                     let (t, grigio) = self.in_fondo();
                     z.scritta(x + 24.0, 896.0, 1200.0, 20.0, grigio, &t);
                     if self.blocco().is_none() {
-                        for (n, (t, a, acceso)) in [("Salva", Az::Salva, self.cambiata() && self.perche().is_empty()), ("Annulla", Az::Annulla, false)].into_iter().enumerate() {
+                        for (n, (t, a, acceso)) in [(if self.nuova { "Crea" } else { "Salva" }, Az::Salva, self.cambiata() && self.perche().is_empty()), ("Annulla", Az::Annulla, false)].into_iter().enumerate() {
                             let r = [x + w - 24.0 - 180.0 - 194.0 * n as f32, 896.0, 180.0, 46.0];
                             z.cornice(P::Bottone, r);
                             if acceso {
@@ -514,6 +778,16 @@ impl Schermo for Stato {
         self.nata >= 1.0
     }
     fn sempre(&mut self) -> bool {
+        if let Some(v) = self.controllo.as_ref().map(|c| c.try_recv()) {
+            match v {
+                Err(mpsc::TryRecvError::Empty) => {}
+                v => {
+                    self.controllo = None;
+                    self.controllate(v.unwrap_or_default());
+                    return true;
+                }
+            }
+        }
         let r = match &self.fase {
             Fase::Cerco(c) => match c.try_recv() {
                 Ok(r) => r,
@@ -562,33 +836,40 @@ impl Schermo for Stato {
             let (v, legali) = self.d.buff_possibili(self.id, &self.b, self.posto);
             self.legali = legali;
             self.mostra(Sch::Buff, v);
-            if let Some(i) = self.offerte.iter().position(|e| *e == self.nuovo) {
-                self.scorri = i.saturating_sub(4);
-                self.vai(Az::Riga(i));
-            }
+            let i = self.riga_di(self.nuovo);
+            self.scorri = i.saturating_sub(4);
+            self.vai(Az::Riga(i));
+        } else if self.sch == Sch::Controllo {
+            self.alla_reliquia(self.b[0]);
         } else if self.sch != Sch::Reliquia {
             self.alla_reliquia(self.b[self.posto + if self.solo_malus { 3 } else { 0 }]);
+        } else if self.nuova {
+            self.lascia();
         } else if !self.fuori() {
             self.avvisato = true;
             self.dice(format!("Non si può salvare: {}. Ancora indietro per uscire senza salvare", self.perche()));
         }
     }
     fn fuori(&self) -> bool {
-        !self.pronta() || !self.scrive && self.sch == Sch::Reliquia && (!self.cambiata() || self.avvisato || self.perche().is_empty())
+        !self.pronta() || !self.nuova && !self.scrive && self.sch == Sch::Reliquia && (!self.cambiata() || self.avvisato || self.perche().is_empty())
     }
     fn chiude(&mut self) {
-        if self.pronta() && self.cambiata() && self.perche().is_empty() {
+        if self.pronta() && !self.nuova && self.cambiata() && self.perche().is_empty() {
             self.salva();
         }
     }
     fn quante_righe(&self) -> usize {
-        if self.sch == Sch::Reliquia { 0 } else { self.scelte().len() }
+        match self.sch {
+            Sch::Reliquia => 0,
+            Sch::Controllo => self.storte.len(),
+            _ => self.scelte().len(),
+        }
     }
     fn riga(i: usize) -> Az {
         Az::Riga(i)
     }
     fn numero_riga(a: Az) -> Option<usize> {
-        if let Az::Riga(i) = a { Some(i) } else { None }
+        if let Az::Riga(i) | Az::Livello(i, _) = a { Some(i) } else { None }
     }
     fn casella_cerca() -> Az {
         Az::Cerca
@@ -632,7 +913,7 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
 #[cfg(test)]
 mod prove {
     use super::*;
-    use crate::{misure::ARENA_PEZZI, reliquie::{prove::finte, quanti}};
+    use crate::{misure::ARENA_PEZZI, reliquie::prove::finte};
     use std::collections::HashSet;
     fn dati_veri() -> &'static Dati {
         reliquie::dati().unwrap()
@@ -654,7 +935,7 @@ mod prove {
         let nomi: HashSet<&str> = v.quadro.0.iter().map(|e| e.nome.as_str()).collect();
         assert_eq!((nomi.len(), nomi.len()), (v.quadro.0.len(), ARENA_PEZZI.iter().map(|p| p.1).sum::<usize>() + 3));
         for (i, (r, a)) in v.zone.iter().enumerate() {
-            assert!(r[0] >= 50.0 && r[1] >= 112.0 && r[0] + r[2] <= 1870.0 && r[1] + r[3] <= 980.0, "{a:?} fuori {r:?}");
+            assert!(r[0] >= 50.0 && r[1] >= 50.0 && r[0] + r[2] <= 1870.0 && r[1] + r[3] <= 980.0, "{a:?} fuori {r:?}");
             for (q, b) in &v.zone[i + 1..] {
                 assert!(!(r[0] + 0.5 < q[0] + q[2] && q[0] + 0.5 < r[0] + r[2] && r[1] + 0.5 < q[1] + q[3] && q[1] + 0.5 < r[1] + r[3]), "{a:?} sopra {b:?}");
             }
@@ -714,7 +995,7 @@ mod prove {
                 assert_eq!(s.posti()[ultima].0, n, "manca la riga per aggiungere");
                 s.usa(Az::Posto(ultima));
                 assert!(s.legali && s.sch == Sch::Buff, "{r}: nessun buff da aggiungere");
-                let k = s.scelte().iter().position(|e| !d.vuole_malus(*e)).unwrap_or(0);
+                let k = s.scelte().iter().position(|e| !d.vuole_malus(*e.last().unwrap())).unwrap_or(0);
                 s.usa(Az::Riga(k));
                 if s.sch == Sch::Malus {
                     s.usa(Az::Riga(0));
@@ -775,6 +1056,82 @@ mod prove {
             assert!(tutte.iter().all(|a| viste.contains(a)), "mancano {:?}", tutte.iter().filter(|a| !viste.contains(a)).collect::<Vec<_>>());
         }
     }
+    /// Cambiare colore: stessi effetti, stesso tipo, sempre in regola; e si torna indietro.
+    #[test]
+    fn cambia_colore() {
+        let d = dati_veri();
+        let (mut fatte, mut negate) = (0, 0);
+        for (r, b) in buone().into_iter().filter(|(r, b)| d.va_bene_cosi(*r, b)).step_by(2) {
+            let mio = d.rel(r).unwrap().colore;
+            for k in 0..4 {
+                let mut s = con(r, b);
+                s.usa(Az::Colore(k));
+                controlla(&s);
+                let ora = d.rel(s.id).unwrap().colore;
+                assert_eq!((s.b, s.perche(), s.id >= 2000000), (b, "", r >= 2000000));
+                if ora == k { fatte += 1 } else {
+                    negate += 1;
+                    assert!(ora == mio && !s.avviso.is_empty());
+                }
+            }
+        }
+        println!("colori: {fatte} cambiati, {negate} impossibili");
+        assert!(fatte > 200);
+    }
+    /// Da zero, per ogni colore e tipo: si aggiungono tre buff e resta sempre una reliquia vera.
+    #[test]
+    fn da_zero() {
+        let d = dati_veri();
+        let (r, b) = buone()[0];
+        for profonda in [false, true] {
+            for k in 0..4 {
+                let mut s = con(r, b);
+                s.usa(Az::Crea);
+                s.usa(Az::Profonda(profonda));
+                s.usa(Az::Colore(k));
+                controlla(&s);
+                assert!(!s.fuori() && !s.cambiata() && s.perche() == "scegli almeno un buff");
+                for n in 0..3 {
+                    s.usa(Az::Posto(s.posti().iter().position(|p| *p == (n, false)).unwrap()));
+                    controlla(&s);
+                    s.usa(Az::Riga(n * 11 % s.scelte().len()));
+                    if s.sch == Sch::Malus {
+                        s.usa(Az::Riga(0));
+                    }
+                    controlla(&s);
+                    let x = d.rel(s.id).unwrap();
+                    assert_eq!((quanti(&s.b), s.perche(), x.colore, s.id >= 2000000), (n + 1, "", k, profonda));
+                }
+                // uscendo si torna a quella di prima, senza toccarla
+                s.chiude();
+                s.indietro();
+                assert!(!s.nuova && (s.id, s.b) == (r, b) && s.fuori());
+            }
+        }
+    }
+    #[test]
+    fn controllo_e_livelli() {
+        assert_eq!((livello("Aumento attacco fisico +2"), livello("PV +10%"), livello("Vigore")), (("Aumento attacco fisico", 2), ("PV +10%", 0), ("Vigore", 0)));
+        let (r, b) = buone().into_iter().find(|(r, b)| dati_veri().va_bene_cosi(*r, b) && quanti(b) == 3).unwrap();
+        let mut s = con(r, b);
+        let mut brutta = b;
+        brutta.swap(0, 2);
+        s.controllate(vec![Trovata::finta(r, b), Trovata::finta(r, brutta)]);
+        controlla(&s);
+        assert_eq!((s.quante, s.storte.len()), (2, 1));
+        s.usa(Az::Riga(0));
+        assert!(s.sch == Sch::Reliquia && s.b == brutta && !s.perche().is_empty());
+        // ogni livello mette proprio il suo buff
+        let (r, b) = buone().into_iter().find(|(r, b)| *r >= 2000000 && quanti(b) == 3 && dati_veri().va_bene_cosi(*r, b)).unwrap();
+        let mut s = con(r, b);
+        s.usa(Az::Posto(0));
+        let i = s.scelte().iter().position(|r| r.len() > 1 && !s.d.vuole_malus(r[0])).unwrap();
+        let e = s.scelte()[i][0];
+        s.scorri = i;
+        controlla(&s);
+        s.usa(Az::Livello(i, 0));
+        assert!(s.b.contains(&e));
+    }
     #[test]
     fn anteprima_reliquie() {
         let Ok(dove) = std::env::var("ANTEPRIMA") else { return };
@@ -788,12 +1145,29 @@ mod prove {
         s.usa(Az::Posto(0));
         s.fuoco = Some(Az::Riga(3));
         foto(&s, "buff");
-        let i = s.scelte().iter().position(|e| s.d.vuole_malus(*e)).unwrap();
+        let i = s.scelte().iter().position(|e| s.d.vuole_malus(*e.last().unwrap())).unwrap();
         s.usa(Az::Riga(i));
         foto(&s, "malus");
         s.usa(Az::Riga(1));
         foto(&s, "cambiata");
         s.b[1] = s.b[0];
         foto(&s, "rotta");
+        let v = |n: usize| (0..n).map(|_| Trovata::finta(r, b)).collect::<Vec<_>>();
+        let mut s = con(r, b);
+        let mut t = v(312);
+        t[5].b.swap(0, 2);
+        t[9].b[3] = VUOTO;
+        s.controllate(t);
+        foto(&s, "controllo");
+        let mut s = con(r, b);
+        s.usa(Az::Crea);
+        s.usa(Az::Colore(2));
+        s.usa(Az::Posto(0));
+        s.categoria = 2;
+        s.usa(Az::Riga(1));
+        if s.sch == Sch::Malus {
+            s.usa(Az::Riga(0));
+        }
+        foto(&s, "crea");
     }
 }

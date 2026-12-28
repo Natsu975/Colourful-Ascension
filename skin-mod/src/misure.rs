@@ -38,4 +38,4 @@ pub const VERTICALE: [f32; 2] = [5.0, 635.0];
 pub const RIGA: [f32; 2] = [262.0, 43.0];
 pub const NOMI: [&str; 14] = ["Tutta la skin", "Vestiti", "Armatura", "Cuoio", "Pelle", "Capelli", "Accessori", "Armi", "Abilità", "Tutto", "Finestre", "Tasti e icone", "Gioco", "Giocatori"];
 /// Finestra dell'arena: lettera e quantita' di ogni mucchio di pezzi.
-pub const ARENA_PEZZI: [(&str, usize); 12] = [("P", 4), ("K", 26), ("B", 2), ("C", 12), ("L", 26), ("G", 10), ("V", 4), ("T", 50), ("D", 40), ("M", 34), ("I", 26), ("S", 10)];
+pub const ARENA_PEZZI: [(&str, usize); 12] = [("P", 4), ("K", 60), ("B", 4), ("C", 18), ("L", 26), ("G", 10), ("V", 4), ("T", 60), ("D", 40), ("M", 74), ("I", 44), ("S", 10)];

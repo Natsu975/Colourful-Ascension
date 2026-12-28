@@ -233,6 +233,10 @@ impl Dati {
         let o = self.ordina(b);
         self.controlla(id, &o) == 0 && !self.sospetta(id, &o)
     }
+    /// Come `va_bene`, ma l'ordine dei buff conta: e' cosi' com'e' nel gioco.
+    pub fn va_bene_cosi(&self, id: u32, b: &Buff) -> bool {
+        self.controlla(id, b) == 0 && !self.sospetta(id, b)
+    }
     pub fn posti(&self, id: u32) -> usize {
         self.rel(id).map_or(0, |r| r.gruppi[..3].iter().filter(|p| **p != -1).count())
     }
@@ -288,6 +292,20 @@ impl Dati {
         let mio = disegno(self.rel(id)?);
         let tipi = self.tipi(id, quanti(b));
         [true, false].into_iter().find_map(|stesso| tipi.iter().copied().find(|t| (disegno(self.rel(*t).unwrap()) == mio) == stesso && self.davvero(*t, b)))
+    }
+    /// La reliquia piu' simile di un altro colore o tipo che regge gli stessi effetti.
+    pub fn trasforma(&self, id: u32, b: &Buff, colore: i32, profonda: bool) -> Option<u32> {
+        let mio = disegno(self.rel(id)?);
+        let n = quanti(b);
+        if n == 0 || !(0..=3).contains(&colore) {
+            return None;
+        }
+        let tipi = &self.tipi[colore as usize + if profonda { 4 } else { 0 } + 8 * (n - 1)];
+        [true, false].into_iter().find_map(|stesso| tipi.iter().copied().find(|t| (disegno(self.rel(*t).unwrap()) == mio) == stesso && self.davvero(*t, b)))
+    }
+    /// Reliquia da cui partire per crearne una: un buff solo, del colore e tipo chiesti.
+    pub fn di_partenza(&self, colore: i32, profonda: bool) -> Option<u32> {
+        self.tipi[colore as usize + if profonda { 4 } else { 0 }].first().copied()
     }
     /// Reliquia giusta e buff in ordine. I malus inutili si tolgono solo se altrimenti non c'e' una reliquia adatta.
     pub fn sistema(&self, id: u32, dentro: &Buff) -> Option<(u32, Buff)> {

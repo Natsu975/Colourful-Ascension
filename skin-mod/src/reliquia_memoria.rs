@@ -142,6 +142,44 @@ pub fn dove(menu: usize) -> Result<Dove, String> {
         _ => Err("lo slot è vuoto".into()),
     }
 }
+/// Codici delle reliquie nei sei slot del personaggio; vuoto se non si leggono.
+pub fn equipaggiate() -> Vec<u32> {
+    if cfg!(test) {
+        return vec![];
+    }
+    let chi = leggi(leggi(rva(0x3c0f0a8)) + 0x174e8);
+    if leggi(leggi(chi) + 0x190) != rva(0x66c6e0) {
+        return vec![];
+    }
+    (0..6).map(|i| leggi(leggi(chi + 0x5a0) + 0x1d8 + 0x11c + 4 * i) as u32).filter(|c| codice_buono(*c)).collect()
+}
+/// Tutte le reliquie che il gioco tiene in memoria, una volta sola. Lenta come `cerca`.
+pub fn tutte() -> Vec<Trovata> {
+    let _una = UNA.lock().unwrap_or_else(|x| x.into_inner());
+    let (trovate, tipo) = (Mutex::new(vec![]), rva(T_ORIGINALE));
+    scorri(&zone(), |a, d, fin| {
+        for i in ((8 - a % 8) % 8..fin.min(d.len() - 79)).step_by(8) {
+            if u64_a(d, i) == tipo {
+                if let Some(o) = originale(a + i) {
+                    trovate.lock().unwrap().push((o, a + i));
+                }
+            }
+        }
+    });
+    let mut v: Vec<Trovata> = vec![];
+    let mut t = trovate.into_inner().unwrap();
+    t.sort();
+    for ((codice, id, b), a) in t {
+        match v.last_mut().filter(|x| x.codice == codice) {
+            Some(x) if (x.id, x.b) == (id, b) => x.originali.push(a),
+            // due originali diversi con lo stesso codice: non si sa quale valga
+            Some(x) => x.originali.clear(),
+            None => v.push(Trovata { codice, id, b, originali: vec![a] }),
+        }
+    }
+    v.retain(|x| !x.originali.is_empty());
+    v
+}
 static UNA: Mutex<()> = Mutex::new(());
 /// `menu`: la finestra del gioco con l'elenco. Ci mette circa mezzo secondo: non va chiamata dal thread del gioco.
 pub fn cerca(menu: usize, dove: Dove) -> Result<Trovata, String> {
@@ -212,8 +250,11 @@ pub fn salva(t: &Trovata, id: u32, b: &Buff) -> Result<(), &'static str> {
     if t.originali.is_empty() {
         return Err("reliquia non trovata");
     }
-    if d.modificabile(t.id, &t.b).is_err() || quanti(b) == 0 || n.unica || n.colore != v.colore || (id >= 2000000) != (t.id >= 2000000) || d.ordina(b) != *b || !d.va_bene(id, b) {
+    if d.modificabile(t.id, &t.b).is_err() || quanti(b) == 0 || n.unica || (id >= 2000000) != (t.id >= 2000000) || d.ordina(b) != *b || !d.va_bene(id, b) {
         return Err("combinazione non legale");
+    }
+    if n.colore != v.colore && equipaggiate().contains(&t.codice) {
+        return Err("è in uno slot: toglila prima di cambiarle colore");
     }
     if !tutti(t, t.id, &t.b) {
         return Err("la reliquia è cambiata nel frattempo");
@@ -281,6 +322,8 @@ mod prove {
         assert_eq!((t.codice, t.id, t.b, &t.originali[..]), (codice(quale), rr[quale].0, rr[quale].1, &[veri + quale * 0x100][..]));
         // sugli slot conta il codice dello slot, non il cursore della lista
         let altro = (quale + 1) % rr.len();
+        let insieme = tutte();
+        assert!(rr.iter().enumerate().all(|(i, (id, b))| insieme.iter().any(|t| (t.codice, t.id, t.b) == (codice(i), *id, *b))), "{}", insieme.len());
         assert_eq!(cerca(m, Dove::Slot(codice(altro))).unwrap().id, rr[altro].0);
         // una scelta vera, salvata e riletta
         let (v, legali) = d.buff_possibili(t.id, &t.b, 1);

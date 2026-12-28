@@ -156,6 +156,53 @@ pub fn equipaggiate() -> Vec<u32> {
     }
     (0..6).map(|i| leggi(leggi(chi + 0x5a0) + 0x1d8 + 0x11c + 4 * i) as u32).filter(|c| codice_buono(*c)).collect()
 }
+/// Codici delle reliquie messe in un calice o in un preset, di qualunque eroe; `None` se i calici non si leggono tutti.
+pub type Calici = Option<HashSet<u32>>;
+/// I sette calici di ogni eroe (1000-1006, 2000-2006... 10000-10006) e i quattro per tutti.
+fn calice(c: u32) -> bool {
+    (1000..=10006).contains(&c) && c % 1000 <= 6 || matches!(c, 19000..=19002 | 19010)
+}
+/// Lo stesso codice senza i bit che cambiano quando il gioco ricarica l'inventario.
+fn stabile(c: u32) -> u32 {
+    c & 0xff80_ffff
+}
+pub fn nei_calici(calici: &HashSet<u32>, codice: u32) -> bool {
+    calici.contains(&stabile(codice))
+}
+/// Cerca calici e preset: nel salvataggio sono il codice del calice e poi le sei reliquie. Non sapendo dove il gioco li
+/// tiene in memoria si cerca la stessa forma, e ci si fida solo se si trovano insieme quelli di tutti gli eroi.
+/// Lenta come `cerca`: non va chiamata dal thread del gioco.
+pub fn calici() -> Calici {
+    let _una = UNA.lock().unwrap_or_else(|x| x.into_inner());
+    let trovati = Mutex::new((vec![], HashSet::new()));
+    scorri(&zone(), |a, d, fin| {
+        let (mut dove, mut codici) = (vec![], vec![]);
+        for i in (0..fin.min(d.len() - 27)).step_by(4) {
+            let quale = u32_a(d, i);
+            if !calice(quale) {
+                continue;
+            }
+            let r: [u32; 6] = std::array::from_fn(|k| u32_a(d, i + 4 + 4 * k));
+            if r.iter().all(|c| matches!(*c, 0 | u32::MAX) || codice_buono(*c)) {
+                dove.push((a + i, quale));
+                codici.extend(r.into_iter().filter(|c| codice_buono(*c)).map(stabile));
+            }
+        }
+        let mut t = trovati.lock().unwrap();
+        t.0.extend(dove);
+        t.1.extend(codici);
+    });
+    let (mut dove, codici) = trovati.into_inner().unwrap();
+    dove.sort();
+    let interi = dove.iter().enumerate().filter(|(_, x)| x.1 == 1000).any(|(i, (a, _))| {
+        let vicini = dove[..i].iter().rev().take_while(|x| a - x.0 < 0x8000).chain(dove[i..].iter().take_while(|x| x.0 - a < 0x8000));
+        vicini.filter(|x| x.1 < 19000).map(|x| x.1).collect::<HashSet<_>>().len() == 70
+    });
+    // quelle nel calice in uso si leggono da un'altra parte: devono esserci anche qui
+    let bene = interi && equipaggiate().iter().all(|c| nei_calici(&codici, *c));
+    crate::scrivi(&format!("[reliquie] calici: {} posti, {} reliquie, tutti gli eroi {interi}, letti bene {bene}", dove.len(), codici.len()));
+    bene.then_some(codici)
+}
 /// Codici delle reliquie in un elenco dell'inventario: posti da 20 byte, il codice e' all'inizio.
 fn codici_in(d: &[u8]) -> HashSet<u32> {
     d.chunks_exact(20).map(|p| u32_a(p, 0)).filter(|c| codice_buono(*c)).collect()
@@ -267,7 +314,8 @@ fn metti(a: usize, id: u32, b: &Buff) -> bool {
     scrivi(a + 12, &[i, i]) && scrivi(a + 24, &b[..3]) && scrivi(a + 64, &b[3..])
 }
 /// Scrive solo combinazioni in regola, e solo se la reliquia e' ancora come quando e' stata letta.
-pub fn salva(t: &Trovata, id: u32, b: &Buff) -> Result<(), &'static str> {
+/// `calici`: serve solo per cambiare colore.
+pub fn salva(t: &Trovata, id: u32, b: &Buff, calici: Option<&HashSet<u32>>) -> Result<(), &'static str> {
     let d = dati().ok_or("dati mancanti")?;
     let (Some(v), Some(n)) = (d.rel(t.id), d.rel(id)) else { return Err("reliquia non trovata") };
     if t.originali.is_empty() {
@@ -276,8 +324,8 @@ pub fn salva(t: &Trovata, id: u32, b: &Buff) -> Result<(), &'static str> {
     if d.modificabile(t.id, &t.b).is_err() || quanti(b) == 0 || n.unica || (id >= 2000000) != (t.id >= 2000000) || d.ordina(b) != *b || !d.va_bene(id, b) {
         return Err("combinazione non legale");
     }
-    if n.colore != v.colore && equipaggiate().contains(&t.codice) {
-        return Err("è in uno slot: toglila prima di cambiarle colore");
+    if n.colore != v.colore && (equipaggiate().contains(&t.codice) || calici.is_none_or(|c| nei_calici(c, t.codice))) {
+        return Err("è in un calice o in un preset: toglila prima di cambiarle colore");
     }
     if !tutti(t, t.id, &t.b) {
         return Err("la reliquia è cambiata nel frattempo");
@@ -402,6 +450,31 @@ mod prove {
         d[48..52].copy_from_slice(&0xc081_0001u32.to_le_bytes());
         assert_eq!(codici_in(&d), HashSet::from([0xc081_067f]));
     }
+    /// Calici di tutti gli eroi e un preset, messi come nel salvataggio. Se ne manca uno non ci si fida.
+    #[test]
+    fn calici_e_preset() {
+        let m = unsafe { VirtualAlloc(None, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as usize;
+        let p32 = |a: usize, v: u32| unsafe { (a as *mut u32).write_unaligned(v) };
+        for h in 0..10u32 {
+            for k in 0..7u32 {
+                let a = m + 0x4b0 + (h * 7 + k) as usize * 28;
+                p32(a, (h + 1) * 1000 + k);
+                p32(a + 4, 0xc081_0300 + h * 7 + k);
+            }
+        }
+        p32(m + 0x2000 + 44, 3002);
+        p32(m + 0x2000 + 48 + 20, 0xc080_0999);
+        // con un codice che non e' di una reliquia non e' un calice
+        p32(m + 0x3000, 3003);
+        p32(m + 0x3004, 0xc080_0888);
+        p32(m + 0x3008, 77);
+        let c = calici().unwrap();
+        assert!((0..70).all(|i| nei_calici(&c, 0xc083_0300 + i)), "anche dopo altre spedizioni");
+        assert!(nei_calici(&c, 0xc080_0999) && !nei_calici(&c, 0xc080_0888) && !nei_calici(&c, 0xc080_0500));
+        p32(m + 0x4b0 + 30 * 28, 0);
+        assert_eq!(calici(), None);
+        unsafe { VirtualFree(m as _, 0, MEM_RELEASE).unwrap() };
+    }
     use crate::reliquie::prove::finte;
     /// Un menu finto fatto come quello del gioco, nella memoria di questo programma.
     #[test]
@@ -446,15 +519,15 @@ mod prove {
         let mut y = t.b;
         (y[1], y[4]) = (*v.iter().find(|e| !d.vuole_malus(**e)).unwrap(), crate::reliquie::VUOTO);
         let (id, b) = d.sistema(t.id, &y).unwrap();
-        salva(&t, id, &b).unwrap();
+        salva(&t, id, &b, None).unwrap();
         assert_eq!(cerca(m, Dove::Lista).unwrap(), t.cambiata(id, b));
         for (i, (id, b)) in rr.iter().enumerate().filter(|(i, _)| *i != quale) {
             assert_eq!(originale(veri + i * 0x100), Some((codice(i), *id, *b)), "le altre non si toccano");
         }
-        assert_eq!(salva(&t, id, &b), Err("la reliquia è cambiata nel frattempo"));
+        assert_eq!(salva(&t, id, &b, None), Err("la reliquia è cambiata nel frattempo"));
         let mut brutta = b;
         brutta[0] = b[1];
-        assert_eq!(salva(&t.cambiata(id, b), id, &brutta), Err("combinazione non legale"));
+        assert_eq!(salva(&t.cambiata(id, b), id, &brutta, None), Err("combinazione non legale"));
         assert_eq!(cerca(m, Dove::Lista).unwrap().b, b);
         unsafe { VirtualFree(m as _, 0, MEM_RELEASE).unwrap() };
     }

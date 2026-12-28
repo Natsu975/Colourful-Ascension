@@ -499,6 +499,9 @@ pub struct Aperta<S: Schermo> {
     cancella: f32,
     strada: u32,
     sinistro: bool,
+    destro: bool,
+    /// Il tasto destro, da fuori dai menu, chiede di chiudere.
+    pub chiudi: bool,
     mouse: (f32, f32),
     /// La tastiera resta nascosta al gioco finche' il tasto indietro non viene lasciato.
     nascosta: bool,
@@ -532,6 +535,24 @@ pub fn finta(si: bool) {
 fn premuto(t: i32) -> bool {
     unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(t) < 0 }
 }
+/// Chiude come farebbe Q: il gioco e la finestra lo ricevono dalla tastiera. Il rilascio parte da un altro thread, cosi'
+/// arriva anche se intanto la finestra non c'e' piu'.
+fn premi_indietro() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let q = |su: bool| {
+        let modo = if su { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+        let t = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_Q, wScan: 0x10, dwFlags: modo, ..Default::default() } } };
+        unsafe { SendInput(&[t], size_of::<INPUT>() as i32) };
+    };
+    if cfg!(test) {
+        return;
+    }
+    q(false);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(90));
+        q(true);
+    });
+}
 /// Tastiera coi numeri del controller: frecce, F o Invio, Q o Esc, F1 F2, 1 2, 3, 4.
 fn da_tastiera() -> u32 {
     [(0x26, fuoco::SU), (0x28, fuoco::GIU), (0x25, fuoco::SINISTRA), (0x27, fuoco::DESTRA), (0x46, fuoco::A), (0x0d, fuoco::A), (0x51, fuoco::B), (0x1b, fuoco::B), (0x70, fuoco::LB), (0x71, RB), (0x31, LT), (0x32, RT), (0x33, fuoco::Y), (0x34, X)]
@@ -554,6 +575,8 @@ impl<S: Schermo> Aperta<S> {
             cancella: 0.0,
             strada: comando::STRADA.load(std::sync::atomic::Ordering::SeqCst),
             sinistro: true,
+            destro: true,
+            chiudi: false,
             mouse,
             nascosta: false,
             libera: false,
@@ -585,7 +608,7 @@ impl<S: Schermo> Aperta<S> {
         // quello che e' premuto adesso non vale come comando quando si smette di scrivere
         self.tastiera = fuoco::Tasti::nuovi();
     }
-    fn fai(&mut self, fonte: Fonte, tasti: u32) {
+    pub fn fai(&mut self, fonte: Fonte, tasti: u32) {
         if tasti == 0 {
             return;
         }
@@ -595,10 +618,21 @@ impl<S: Schermo> Aperta<S> {
             if fonte == Fonte::Controller {
                 *m.ps = icone::playstation();
             }
-            if *m.fonte == Fonte::Mouse {
-                *m.fuoco = None;
+            let dal_mouse = std::mem::replace(m.fonte, fonte) == Fonte::Mouse;
+            if dal_mouse {
+                // si continua dalla casella sotto il puntatore, se c'e' ancora
+                let qui = *m.fuoco;
+                if !self.s.finale().zone.iter().any(|z| Some(z.1) == qui) {
+                    *self.s.mani().fuoco = None;
+                    // non si sa cosa si voleva premere: prima si fa vedere dove si e'
+                    if tasti & fuoco::A != 0 {
+                        let inizio = self.s.inizio();
+                        *self.s.mani().fuoco = Some(inizio);
+                        self.ridisegna = true;
+                        return;
+                    }
+                }
             }
-            *m.fonte = fonte;
         }
         self.s.premi(tasti);
         self.ridisegna = true;
@@ -609,6 +643,20 @@ impl<S: Schermo> Aperta<S> {
         let clic = m.sinistro && !prima;
         if !m.sinistro {
             *self.s.mani().presa = None;
+        }
+        let prima = std::mem::replace(&mut self.destro, m.destro);
+        let destro = m.destro && !prima;
+        if destro {
+            *self.s.mani().fonte = Fonte::Mouse;
+            if self.s.fuori() {
+                self.chiudi = true;
+            } else {
+                self.s.indietro();
+                let sotto = self.s.vista().zone.iter().find(|z| dentro(z.0, m.x, m.y)).map(|z| z.1);
+                *self.s.mani().fuoco = sotto;
+            }
+            self.ridisegna = true;
+            return;
         }
         if !(mosso || clic || scatti != 0) {
             return;
@@ -700,6 +748,9 @@ impl<S: Schermo> Aperta<S> {
             (self.strada, self.mouse) = (strada, (m.x, m.y));
         }
         self.col_mouse(m, mosso, scatti);
+        if std::mem::replace(&mut self.chiudi, false) {
+            premi_indietro();
+        }
         // indietro chiude la finestra del gioco solo da fuori dai menu
         let fuori = self.s.fuori();
         let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51);

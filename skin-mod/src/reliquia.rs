@@ -58,6 +58,9 @@ pub struct Stato {
     /// Quella che si stava guardando prima di crearne una.
     lasciata: Option<Trovata>,
     controllo: Option<mpsc::Receiver<Vec<Trovata>>>,
+    /// Reliquie nei calici e nei preset: si cercano la prima volta che si cambia colore.
+    calici: Option<memoria::Calici>,
+    cerca_calici: Option<(mpsc::Receiver<memoria::Calici>, i32)>,
     quante: usize,
     storte: Vec<Trovata>,
     prima: (u32, Buff),
@@ -120,7 +123,7 @@ fn eroe(n: &str) -> Option<&str> {
 impl Stato {
     fn nuovo(d: &'static Dati, fase: Fase) -> Self {
         let niente = Trovata::nessuna();
-        Stato { fase, d, prima: (0, niente.b), id: 0, b: niente.b, tr: niente, nuova: false, lasciata: None, controllo: None, quante: 0, storte: vec![], sch: Sch::Reliquia, posto: 0, nuovo: 0, solo_malus: false, offerte: vec![], legali: true, categoria: 0, avviso: String::new(), avvisato: false, testo: String::new(), scrive: false, scorri: 0, fuoco: None, fonte: Fonte::Mouse, ps: false, nata: 0.0, presa: None }
+        Stato { fase, d, prima: (0, niente.b), id: 0, b: niente.b, tr: niente, nuova: false, lasciata: None, controllo: None, calici: None, cerca_calici: None, quante: 0, storte: vec![], sch: Sch::Reliquia, posto: 0, nuovo: 0, solo_malus: false, offerte: vec![], legali: true, categoria: 0, avviso: String::new(), avvisato: false, testo: String::new(), scrive: false, scorri: 0, fuoco: None, fonte: Fonte::Mouse, ps: false, nata: 0.0, presa: None }
     }
     /// Mostra una reliquia del gioco, buttando la bozza.
     fn guarda(&mut self, t: Trovata) {
@@ -284,14 +287,32 @@ impl Stato {
         if self.d.rel(self.id).is_some_and(|r| r.colore == k) {
             return;
         }
-        if !self.nuova && memoria::equipaggiate().contains(&self.tr.codice) {
-            return self.dice("È in uno slot: toglila dallo slot, poi cambiale colore");
+        // rimettere il colore che ha gia' va sempre bene
+        if !self.nuova && self.d.rel(self.tr.id).is_none_or(|r| r.colore != k) {
+            match &self.calici {
+                None => return self.leggi_calici(k),
+                Some(None) => return self.dice("Non riesco a leggere tutti i calici: per sicurezza il colore non si cambia"),
+                Some(Some(c)) if memoria::nei_calici(c, self.tr.codice) || memoria::equipaggiate().contains(&self.tr.codice) => {
+                    return self.dice("È in un calice o in un preset, anche di un altro eroe: toglila da lì, poi cambiale colore");
+                }
+                _ => {}
+            }
         }
         let id = if quanti(&self.b) == 0 { self.d.di_partenza(k, profonda) } else { self.d.trasforma(self.id, &self.b, k, profonda) };
         match id {
             Some(id) => self.id = id,
             None => self.dice(format!("Con questi effetti non esiste una reliquia di colore {}", COLORI[k as usize].to_lowercase())),
         }
+    }
+    fn leggi_calici(&mut self, colore: i32) {
+        self.dice("Guardo se è in qualche calice...");
+        if let Some(c) = &mut self.cerca_calici {
+            c.1 = colore;
+            return;
+        }
+        let (di, da) = mpsc::channel();
+        std::thread::spawn(move || di.send(memoria::calici()));
+        self.cerca_calici = Some((da, colore));
     }
     fn crea(&mut self) {
         if self.nuova {
@@ -307,6 +328,7 @@ impl Stato {
         self.alla_reliquia(VUOTO);
     }
     fn lascia(&mut self) {
+        self.avvisato = false;
         if let Some(t) = self.lasciata.take() {
             self.guarda(t);
         }
@@ -361,7 +383,7 @@ impl Stato {
             }
             return;
         }
-        let r = memoria::salva(&self.tr, self.id, &self.b);
+        let r = memoria::salva(&self.tr, self.id, &self.b, self.calici.as_ref().and_then(|c| c.as_ref()));
         scrivi(&format!("[reliquie] {:x} tipo {} -> {}, {:?} -> {:?}: {r:?}", self.tr.codice, self.tr.id, self.id, self.tr.b, self.b));
         match r {
             Ok(()) => {
@@ -401,7 +423,7 @@ impl Stato {
             Az::Categoria(k) => {
                 self.categoria = k;
                 self.pulisci();
-                if matches!(self.fuoco, Some(Az::Riga(_))) {
+                if matches!(self.fuoco, Some(Az::Riga(_) | Az::Livello(..))) {
                     self.vai(Az::Riga(0));
                 }
             }
@@ -447,8 +469,8 @@ impl Stato {
         self.usa(Az::Categoria(c[(k + v).rem_euclid(c.len() as i32) as usize]));
     }
     fn salta(&mut self, v: i32) {
-        let ultima = self.scelte().len() as i32 - 1;
-        if let (Some(Az::Riga(i)), Some((_, posti, _))) = (self.fuoco, self.finale().elenco) {
+        let ultima = self.quante_righe() as i32 - 1;
+        if let (Some(i), Some((_, posti, _))) = (self.fuoco.and_then(Self::numero_riga), self.finale().elenco) {
             let n = (i as i32 + v).clamp(0, ultima.max(0)) as usize;
             self.scorri = self.scorri.clamp((n + 1).saturating_sub(posti), n);
             self.vai(Az::Riga(n));
@@ -460,14 +482,18 @@ impl Stato {
         if self.scrive {
             return vec![(vec!["Invio"], "Vai all'elenco"), (vec!["Esc"], "Annulla")];
         }
-        match self.sch {
+        let mut v = match self.sch {
             Sch::Reliquia if self.nuova => vec![(vec![t.y], "Annulla"), (vec![t.x], "Crea")],
             Sch::Reliquia if self.cambiata() => vec![(vec![t.y], "Annulla modifiche"), (vec![t.x], "Salva")],
             Sch::Reliquia if (self.id, self.b) != self.prima => vec![(vec![t.y], "Rimetti com'era")],
             Sch::Buff => vec![(vec![t.lt, t.rt], "Categoria"), (vec![t.lb, t.rb], "Salta 10")],
             Sch::Malus | Sch::Controllo => vec![(vec![t.lb, t.rb], "Salta 10")],
             _ => vec![],
+        };
+        if self.fonte == Fonte::Mouse {
+            v.push((vec!["Tasto destro"], "Indietro"));
         }
+        v
     }
     /// Testo su una o due righe della stessa misura, centrato in altezza su `y`.
     fn testo(z: &mut Tela, x: f32, y: f32, w: f32, px: f32, c: Option<&str>, t: &str) {
@@ -802,7 +828,21 @@ impl Schermo for Stato {
         self.nata >= 1.0
     }
     fn sempre(&mut self) -> bool {
-        if let Some(v) = self.controllo.as_ref().map(|c| c.try_recv()) {
+        if let Some((v, k)) = self.cerca_calici.as_ref().map(|c| (c.0.try_recv(), c.1)) {
+            if !matches!(v, Err(mpsc::TryRecvError::Empty)) {
+                self.cerca_calici = None;
+                self.calici = Some(v.unwrap_or_default());
+                self.avviso.clear();
+                // se nel frattempo si e' passati ad altro, il colore si sceglie di nuovo
+                if self.sch == Sch::Reliquia && !self.nuova {
+                    self.colora(k);
+                }
+                return true;
+            }
+        }
+        // il risultato aspetta che si finisca di scegliere: non deve portare via da un elenco
+        let libero = !self.scrive && matches!(self.sch, Sch::Reliquia | Sch::Controllo);
+        if let Some(v) = self.controllo.as_ref().filter(|_| libero).map(|c| c.try_recv()) {
             match v {
                 Err(mpsc::TryRecvError::Empty) => {}
                 v => {
@@ -867,6 +907,9 @@ impl Schermo for Stato {
             self.alla_reliquia(self.b[0]);
         } else if self.sch != Sch::Reliquia {
             self.alla_reliquia(self.b[self.posto + if self.solo_malus { 3 } else { 0 }]);
+        } else if self.nuova && quanti(&self.b) > 0 && !self.avvisato {
+            self.avvisato = true;
+            self.dice("Non l'hai ancora creata: premi Crea, oppure ancora indietro per buttarla");
         } else if self.nuova {
             self.lascia();
         } else if !self.fuori() {
@@ -946,6 +989,7 @@ mod prove {
         let mut s = Stato::nuovo(reliquie::dati().unwrap(), Fase::Pronta);
         s.nata = 1.0;
         s.fonte = Fonte::Tastiera;
+        s.calici = Some(Some(HashSet::new()));
         s.arrivata(Ok(Trovata::finta(r, b)));
         s
     }
@@ -1138,6 +1182,8 @@ mod prove {
                 // uscendo si torna a quella di prima, senza toccarla
                 s.chiude();
                 s.indietro();
+                assert!(s.nuova && s.avviso.contains("ancora indietro"), "la bozza non si butta senza avviso");
+                s.indietro();
                 assert!(!s.nuova && (s.id, s.b) == (r, b) && s.fuori());
             }
         }
@@ -1173,6 +1219,113 @@ mod prove {
         controlla(&s);
         s.usa(Az::Livello(i, 0));
         assert!(s.b.contains(&e));
+    }
+    /// Il colore cambia solo se la reliquia non e' in nessun calice, e solo se i calici si leggono.
+    #[test]
+    fn colore_e_calici() {
+        let d = dati_veri();
+        let (r, b) = buone().into_iter().find(|(r, b)| d.va_bene_cosi(*r, b) && d.rel(*r).unwrap().colore == 0 && (1..4).all(|k| d.trasforma(*r, b, k, *r >= 2000000).is_some())).unwrap();
+        let codice = Trovata::finta(r, b).codice;
+        for (calici, cambia) in [(None, false), (Some(HashSet::from([codice])), false), (Some(HashSet::from([codice + 1])), true)] {
+            let mut s = con(r, b);
+            s.calici = Some(calici.clone());
+            s.usa(Az::Colore(1));
+            assert_eq!((s.cambiata(), s.avviso.is_empty()), (cambia, cambia), "{}", s.avviso);
+            // la prima volta si cercano, poi il colore si applica da solo
+            let mut s = con(r, b);
+            s.calici = None;
+            let (di, da) = mpsc::channel();
+            s.cerca_calici = Some((da, 3));
+            s.usa(Az::Colore(1));
+            assert!(!s.cambiata() && !s.sempre() && s.fuori());
+            di.send(calici).unwrap();
+            assert!(s.sempre() && s.cambiata() == cambia);
+            controlla(&s);
+        }
+        // tolta in un altro momento, si puo' sempre rimettere il suo colore
+        let mut s = con(r, b);
+        s.usa(Az::Colore(1));
+        s.calici = Some(None);
+        s.usa(Az::Colore(0));
+        assert!(!s.cambiata());
+    }
+    /// "Salta 10" e il cambio di categoria tengono il riquadro su qualcosa che si vede.
+    #[test]
+    fn salti() {
+        let (r, b) = buone().into_iter().find(|(_, b)| quanti(b) == 3).unwrap();
+        let si_vede = |s: &Stato| s.vista().zone.iter().any(|z| Some(z.1) == s.fuoco);
+        for prima in [false, true] {
+            let mut s = con(r, b);
+            if prima {
+                s.usa(Az::Posto(0));
+                s.indietro();
+            }
+            let mut x = b;
+            x.swap(0, 2);
+            s.controllate((0..25).map(|_| Trovata::finta(r, x)).collect());
+            for (t, n) in [(RB, 10), (RB, 20), (RB, 24), (RB, 24), (fuoco::LB, 14)] {
+                s.premi(t);
+                assert!(s.fuoco == Some(Az::Riga(n)) && si_vede(&s), "{:?}", s.fuoco);
+            }
+        }
+        for (t, n) in [(RB, 10), (RT, 0)] {
+            let mut s = con(r, b);
+            s.usa(Az::Posto(0));
+            let i = s.scelte().iter().position(|x| x.len() > 1).unwrap();
+            (s.scorri, s.fuoco) = (i, Some(Az::Livello(i, 0)));
+            s.premi(t);
+            assert!(s.fuoco == Some(Az::Riga(if t == RT { n } else { i + n })) && si_vede(&s), "{:?}", s.fuoco);
+        }
+    }
+    /// Il risultato del controllo aspetta che si sia finito di scegliere.
+    #[test]
+    fn controllo_senza_interrompere() {
+        let (r, b) = buone()[0];
+        let mut s = con(r, b);
+        let (di, da) = mpsc::channel();
+        s.controllo = Some(da);
+        di.send(vec![Trovata::finta(r, b)]).unwrap();
+        s.usa(Az::Posto(0));
+        s.usa(Az::Cerca);
+        s.digita('a');
+        assert!(!s.sempre() && s.sch == Sch::Buff && s.testo == "a");
+        s.indietro();
+        s.indietro();
+        assert!(s.sempre() && s.sch == Sch::Controllo && s.quante == 1);
+    }
+    #[test]
+    fn mouse_e_tasti_insieme() {
+        let (r, b) = buone().into_iter().find(|(_, b)| quanti(b) == 3).unwrap();
+        let m = |r: Riquadro, sinistro, destro| crate::mouse::Mouse { x: r[0] + 20.0, y: r[1] + 10.0, sinistro, destro };
+        let mut s = con(r, b);
+        s.fonte = Fonte::Mouse;
+        s.usa(Az::Posto(0));
+        controlla(&s);
+        let mut a = Aperta::nuova(s, (0.0, 0.0));
+        let q = a.s.vista().zone.iter().find(|z| z.1 == Az::Riga(6)).unwrap().0;
+        a.col_mouse(m(q, false, false), true, 0);
+        // F prende la riga sotto il puntatore, non la prima
+        let voluto = *a.s.scelte()[6].last().unwrap();
+        a.fai(Fonte::Tastiera, fuoco::A);
+        assert!(a.s.b.contains(&voluto) || a.s.nuovo == voluto);
+        // il puntatore fuori da tutto: il primo F fa solo vedere dove si e'
+        let mut s = con(r, b);
+        (s.fonte, s.fuoco) = (Fonte::Mouse, None);
+        let mut a = Aperta::nuova(s, (0.0, 0.0));
+        a.fai(Fonte::Controller, fuoco::A);
+        assert!(a.s.sch == Sch::Reliquia && a.s.fuoco == Some(Az::Posto(0)));
+        a.fai(Fonte::Controller, fuoco::A);
+        assert_eq!(a.s.sch, Sch::Buff);
+        // tasto destro: un passo indietro per ogni clic, e da fuori chiede di chiudere
+        let nulla = [0.0; 4];
+        a.col_mouse(m(nulla, false, false), false, 0);
+        a.col_mouse(m(nulla, false, true), false, 0);
+        assert!(a.s.sch == Sch::Reliquia && !a.chiudi);
+        a.col_mouse(m(nulla, false, true), false, 0);
+        assert!(!a.chiudi, "tenuto premuto non conta due volte");
+        a.col_mouse(m(nulla, false, false), false, 0);
+        a.col_mouse(m(nulla, false, true), false, 0);
+        assert!(a.chiudi);
     }
     #[test]
     fn anteprima_reliquie() {

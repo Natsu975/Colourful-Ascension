@@ -83,6 +83,9 @@ impl Stato {
 }
 
 static BLOCCO: AtomicBool = AtomicBool::new(false);
+pub fn pannello_aperto() -> bool {
+    BLOCCO.load(SeqCst)
+}
 /// Fino a quest'ora si sta scrivendo un codice colore: la tastiera non deve arrivare al gioco. Va rinnovata a ogni
 /// fotogramma, cosi' non puo' restare bloccata.
 static SCRITTURA: AtomicU64 = AtomicU64::new(0);
@@ -112,19 +115,24 @@ unsafe extern "system" fn stato(d: usize, n: u32, p: *mut u8) -> i32 {
             solo_indietro(p);
         }
     }
-    if (n == 16 || n == 20) && r >= 0 && !p.is_null() {
+    let conta = !crate::rotella::attivo();
+    if conta && (n == 16 || n == 20) && r >= 0 && !p.is_null() {
         let [x, y] = (p as *const [i32; 2]).read_unaligned();
         crate::comando::MOUSE.fetch_add(x.unsigned_abs() + y.unsigned_abs(), SeqCst);
         crate::comando::STRADA.fetch_add(x.unsigned_abs() + y.unsigned_abs(), SeqCst);
     }
     // mouse (DIMOUSESTATE e DIMOUSESTATE2): x, y, rotella, pulsanti
     if (n == 16 || n == 20) && r >= 0 && !p.is_null() && BLOCCO.load(SeqCst) {
-        topo::ROTELLA.fetch_add((p.add(8) as *const i32).read_unaligned(), SeqCst);
+        if conta {
+            topo::ROTELLA.fetch_add((p.add(8) as *const i32).read_unaligned(), SeqCst);
+        }
         std::ptr::write_bytes(p, 0, n as usize);
     } else if (n == 16 || n == 20) && r >= 0 && !p.is_null() && topo::in_ascolto() {
         // finestra dei colori: la rotella scorre la lista
         let z = p.add(8) as *mut i32;
-        topo::ROTELLA.fetch_add(z.read_unaligned(), SeqCst);
+        if conta {
+            topo::ROTELLA.fetch_add(z.read_unaligned(), SeqCst);
+        }
         z.write_unaligned(0);
     }
     // arena: i clic li legge da sola, al gioco resta il movimento del puntatore

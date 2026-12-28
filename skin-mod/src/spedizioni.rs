@@ -5,7 +5,8 @@
 use crate::{gioco::*, scena::Pezzo, scrivi};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{atomic::{AtomicUsize, Ordering::SeqCst}, OnceLock},
+    sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
+    time::Instant,
 };
 
 const PROFONDO: u32 = 100;
@@ -101,6 +102,15 @@ unsafe fn si_vede(d: usize, si: bool) {
         }
     }
 }
+/// L'ultima schermata da cui si e' aperta l'arena, che finche' l'arena c'e' non puo' essere stata chiusa.
+static SOTTO: AtomicUsize = AtomicUsize::new(0);
+pub unsafe fn nascondi() {
+    let d = SOTTO.load(SeqCst);
+    if d != 0 {
+        NASCOSTA.store(d, SeqCst);
+        si_vede(d, false);
+    }
+}
 /// Rimette in vista la schermata. Si chiama appena si preme indietro, quando c'e' ancora di sicuro.
 pub unsafe fn rivela() {
     let d = NASCOSTA.swap(0, SeqCst);
@@ -108,31 +118,65 @@ pub unsafe fn rivela() {
         si_vede(d, true);
     }
 }
+/// Dove sta la nostra riga quando e' scelta: e' l'ultima, quindi sempre in fondo alla lista.
+const RIGA_IN_FONDO: [f32; 4] = [85.0, 842.0, 470.0, 70.0];
+/// Pulsante premuto, e il clic sulla nostra riga a cui il gioco non ha ancora risposto.
+static CLIC: Mutex<(bool, Option<Instant>)> = Mutex::new((true, None));
+/// Se il gioco non raccoglie un clic sulla nostra riga, lo si fa valere qui.
+unsafe fn clic(d: usize) {
+    let mut c = CLIC.lock().unwrap();
+    let m = crate::mouse::leggi();
+    if crate::arena::viva() || m.is_none() {
+        *c = (true, None);
+        return;
+    }
+    let m = m.unwrap();
+    let [x, y, w, h] = RIGA_IN_FONDO;
+    let sopra = m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
+    if m.sinistro && !std::mem::replace(&mut c.0, m.sinistro) && sopra && scelta(d) {
+        c.1 = Some(Instant::now());
+    }
+    c.0 = m.sinistro;
+    // il gioco risponde premendo o lasciando: gli si da' il tempo di farlo
+    if !m.sinistro && c.1.is_some_and(|t| t.elapsed().as_millis() > 180) {
+        c.1 = None;
+        drop(c);
+        if sopra && scelta(d) {
+            scrivi("[arena] clic sulla riga non raccolto dal gioco");
+            ok(d);
+        }
+    }
+}
+/// La riga su cui si e' e' la nostra, e si e' sulla lista.
+unsafe fn scelta(d: usize) -> bool {
+    // 1: si e' sul bottone "Avvia spedizione"
+    if *((d + 0xde8) as *const u8) == 1 {
+        return false;
+    }
+    let i = f::<unsafe extern "system" fn(usize) -> i32>(0x781a50)(d + GRIGLIA);
+    let (a, z) = (leggi(d + ELENCO + 0x10), leggi(d + ELENCO + 0x18));
+    let voce = a + i.max(0) as usize * VOCE;
+    i >= 0 && voce < z && e_nostra(voce)
+}
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
     if NASCOSTA.load(SeqCst) == d && !crate::arena::viva() {
         rivela();
     }
+    let _ = catch_unwind(AssertUnwindSafe(|| clic(d)));
     f::<unsafe extern "system" fn(usize, f32, usize) -> usize>(0x9e81d0)(d, dt, x)
 }
 /// OK, o clic, sulla lista.
 unsafe extern "system" fn ok(d: usize) {
     let aperta = catch_unwind(AssertUnwindSafe(|| {
-        // 1: si e' sul bottone "Avvia spedizione", non sulla lista
-        if *((d + 0xde8) as *const u8) == 1 {
-            return false;
-        }
-        let i = f::<unsafe extern "system" fn(usize) -> i32>(0x781a50)(d + GRIGLIA);
-        let (a, z) = (leggi(d + ELENCO + 0x10), leggi(d + ELENCO + 0x18));
-        let voce = a + i.max(0) as usize * VOCE;
-        if i < 0 || voce >= z || !e_nostra(voce) {
+        if !scelta(d) {
             return false;
         }
         if !crate::ripetuto() {
             crate::ui::prepara_fogli();
             if crate::arena::apri(d) {
-                NASCOSTA.store(d, SeqCst);
-                si_vede(d, false);
+                SOTTO.store(d, SeqCst);
+                nascondi();
             }
         }
         true

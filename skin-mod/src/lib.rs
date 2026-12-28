@@ -17,6 +17,7 @@ mod mouse;
 mod nuove;
 mod parti;
 mod preset;
+mod rotella;
 mod scena;
 mod spedizioni;
 mod tabelle;
@@ -207,6 +208,7 @@ pub extern "C" fn skin_init() -> bool {
                 Ok(()) => {
                     tasti::avvia();
                     indietro::avvia();
+                    rotella::avvia();
                     if let Err(x) = icone::installa() {
                         scrivi(&format!("[reliquie] tasti del gioco nel menu non attivi: {x}"));
                     }

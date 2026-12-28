@@ -1129,6 +1129,7 @@ struct Aperta {
     nascosta: bool,
     /// Fuori dai menu e col tasto indietro lasciato: la prossima volta che si preme si esce.
     libera: bool,
+    uscita: Option<Instant>,
     ridisegna: bool,
     primo: bool,
 }
@@ -1205,6 +1206,7 @@ impl Aperta {
             mouse,
             nascosta: false,
             libera: false,
+            uscita: None,
             ridisegna: true,
             primo: true,
         }
@@ -1344,10 +1346,16 @@ impl Aperta {
         self.col_mouse(m, mosso, scatti);
         // indietro chiude la finestra del gioco solo da fuori dai menu
         let fuori = self.s.fuori();
-        let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51) || premuto(0x1b);
+        let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51);
         let libera = std::mem::replace(&mut self.libera, fuori && !indietro_ora);
         if fuori && libera && indietro_ora {
             unsafe { crate::spedizioni::rivela() };
+            self.uscita = Some(Instant::now());
+        }
+        // il gioco non ha chiuso: la schermata sotto si nasconde di nuovo
+        if self.uscita.is_some_and(|t| t.elapsed().as_millis() > 700) {
+            self.uscita = None;
+            unsafe { crate::spedizioni::nascondi() };
         }
         indietro::giro(!fuori, leve.tasti, ora);
         self.nascosta = !fuori || (self.nascosta && [0x51, 0x1b, 0x0d].into_iter().any(premuto));

@@ -19,3 +19,11 @@
 - **In gioco, da soli:** arrivo al Colosseo in circa 9 secondi, boss scelto col suo nome, livello da 1 a 15, armi coi tre effetti scelti, fiaschette da 3 a 7, ritorno alla Tavola Rotonda dopo la sconfitta. Gladius si affronta nella sua arena. Incantesimi scelti a mano: il bastone ha proprio quei due.
 - **Solo con le prove automatiche:** gli altri boss del Colosseo, scritti nella tua mappa e riletti.
 - **Mai provato in gioco:** profondità, abilità scelte a mano, vittoria, gli altri boss del giorno 3 e tutto quello che riguarda il gruppo.
+
+## Risposta (parziale, 29/12)
+1. **Fatto:** `arena/LEGGIMI.md` aggiornato.
+2. **Aperto:** boss doppi o con seconda fase, da guardare uno per uno.
+3. **Ricevuto:** se aggiungiamo boss al catalogo vi avvisiamo.
+4. **Aperto:** la tabella di `CLAUDE.md`, aspetta il sì di kyrei71.
+
+La 1.6.1 è pubblicata: è la 1.6 con i colori corretti. Con i file veri (`GIOCO`, `ARENA_PROVA`, `PANNELLO`) le 106 prove passano anche qui.

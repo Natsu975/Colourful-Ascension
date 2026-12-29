@@ -10,7 +10,7 @@ use crate::{
     scrivi, spedizioni,
 };
 use std::{
-    sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex},
+    sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -36,7 +36,17 @@ struct Finto {
     /// Da quando si e' in spedizione.
     da: Option<Instant>,
 }
-static FINTO: Mutex<Finto> = Mutex::new(Finto { parte: Parte::Nessuno, scelta: None, da: None });
+#[cfg(not(test))]
+fn finto() -> MutexGuard<'static, Finto> {
+    static FINTO: Mutex<Finto> = Mutex::new(Finto { parte: Parte::Nessuno, scelta: None, da: None });
+    FINTO.lock().unwrap()
+}
+/// Nelle prove, che girano insieme, uno per ognuna: se no una spegne il compagno dell'altra.
+#[cfg(test)]
+fn finto() -> MutexGuard<'static, Finto> {
+    thread_local!(static FINTO: &'static Mutex<Finto> = Box::leak(Box::new(Mutex::new(Finto { parte: Parte::Nessuno, scelta: None, da: None }))));
+    FINTO.with(|f| *f).lock().unwrap()
+}
 /// La partita avviata, o che si gioca, e' quella col compagno di prova.
 static IN_CORSO: AtomicBool = AtomicBool::new(false);
 
@@ -44,7 +54,7 @@ pub fn permesso() -> bool {
     arena_dati::cartella().is_some_and(|c| c.join("prova_in_due.txt").is_file())
 }
 pub fn parte() -> Parte {
-    FINTO.lock().unwrap().parte
+    finto().parte
 }
 pub fn acceso() -> bool {
     parte() != Parte::Nessuno
@@ -56,11 +66,11 @@ pub fn in_corso() -> bool {
 pub fn metti(p: Parte, s: &Scelta, c: &Catalogo) {
     let scelta = (p != Parte::Nessuno).then(|| motore::altra(s, c)).flatten();
     let parte = if scelta.is_some() { p } else { Parte::Nessuno };
-    *FINTO.lock().unwrap() = Finto { parte, scelta, da: None };
+    *finto() = Finto { parte, scelta, da: None };
 }
 /// Cosa deve succedere, da leggere prima di partire. `lascio`: qui si e' messo "Lo sceglie un compagno".
 pub fn racconta(lascio: bool) -> Option<String> {
-    let f = FINTO.lock().unwrap();
+    let f = finto();
     let nome = &f.scelta.as_ref()?.1;
     Some(match (f.parte, lascio) {
         (Parte::Segue, false) => format!("Prova in due: comandi tu. Lui ha scelto {nome}"),
@@ -88,21 +98,21 @@ pub fn incontro() -> Result<Vec<String>, String> {
     let mut righe = e.righe;
     righe.push(format!("Siete in due, spedizioni in comune {comuni}: pronti"));
     righe.push(if e.ospita == 0 { "Ospiti tu: si parte" } else { "Ospita lui: si parte" }.into());
-    FINTO.lock().unwrap().parte = if e.ospita == 0 { Parte::Segue } else { Parte::Ospita };
+    finto().parte = if e.ospita == 0 { Parte::Segue } else { Parte::Ospita };
     scrivi(&format!("[prova] {p:?}, incontro dopo {} secondi simulati: {}", e.secondi, righe.join(" | ")));
     Ok(righe)
 }
 /// Si e' premuto un bottone di avvio: `con_lui` solo se e' quello dell'arena col compagno acceso.
 pub fn avvio(con_lui: bool) {
     if IN_CORSO.swap(con_lui, SeqCst) != con_lui {
-        let f = FINTO.lock().unwrap();
+        let f = finto();
         scrivi(&format!("[prova] compagno di prova: {:?}, in corso {con_lui}, ha scelto {:?}", f.parte, f.scelta));
     }
 }
 /// Finita la partita, si torna a cercare compagni veri.
 pub fn finisci() {
     if IN_CORSO.swap(false, SeqCst) {
-        *FINTO.lock().unwrap() = Finto { parte: Parte::Nessuno, scelta: None, da: None };
+        *finto() = Finto { parte: Parte::Nessuno, scelta: None, da: None };
         scrivi("[prova] finita: il compagno di prova e' spento");
     }
 }
@@ -111,7 +121,7 @@ pub fn sua() -> Option<(Parte, Mia)> {
     if !in_corso() {
         return None;
     }
-    let f = FINTO.lock().unwrap();
+    let f = finto();
     f.scelta.as_ref().map(|s| (f.parte, s.0))
 }
 /// Boss e difficolta' li decide il compagno?
@@ -125,7 +135,7 @@ fn attesa(p: Parte) -> Duration {
 /// La sfida che il compagno sta dicendo a tutto il gruppo, quando e' il momento. Si chiama a ogni giro del motore.
 pub fn dice_al_gruppo(spedizione: bool, lascio: bool) -> Option<Sfida> {
     let (p, mia) = sua().filter(|(p, _)| decide(*p, lascio))?;
-    let mut f = FINTO.lock().unwrap();
+    let mut f = finto();
     if !spedizione {
         f.da = None;
         return None;
@@ -177,7 +187,7 @@ mod prove {
             // un Signore della Notte contro uno del Colosseo, o il contrario: mai lo stesso posto
             assert_eq!((p, lui.sfida.colosseo, lui.riga.is_none()), (Parte::Ospita, boss == 907500000, boss == 907500000));
             assert!(dice_al_gruppo(true, false).is_none(), "non subito");
-            FINTO.lock().unwrap().da = Some(Instant::now() - Duration::from_secs(3));
+            finto().da = Some(Instant::now() - Duration::from_secs(3));
             assert_eq!(dice_al_gruppo(true, false), Some(lui.sfida));
             assert!(dice_al_gruppo(false, false).is_none());
             finisci();
@@ -186,7 +196,7 @@ mod prove {
         // comandando noi il compagno non tocca niente; una partita normale non lo usa
         metti(Parte::Segue, &s, &c);
         avvio(true);
-        FINTO.lock().unwrap().da = Some(Instant::now() - Duration::from_secs(60));
+        finto().da = Some(Instant::now() - Duration::from_secs(60));
         assert!(dice_al_gruppo(true, false).is_none() && dice_al_gruppo(true, true).is_some());
         avvio(false);
         assert!(acceso() && dice_al_gruppo(true, true).is_none());

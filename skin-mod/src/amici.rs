@@ -1,11 +1,12 @@
 //! Colori visibili agli amici in Seamless.
 //! Ogni giocatore pubblica i propri nella stanza Steam (dati del membro); chi ha la mod legge quelli degli altri
 //! e li applica ai personaggi caricati con la stessa skin. Cio' che arriva da fuori viene controllato prima dell'uso.
+//! Nella stessa stanza si dice anche che boss si e' scelto nell'arena: serve a chi ospita e lascia scegliere a un compagno.
 use crate::{capelli, colore::{da_hex, hex, Rgb}, gioco::*, parti::{self, Tinte, Trama}, scrivi};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{c_char, c_void, CStr, CString},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 use windows::{
     core::{s, PCSTR},
@@ -13,6 +14,7 @@ use windows::{
 };
 
 const CHIAVE: &CStr = c"skin_personalizzate_2";
+const CHIAVE_ARENA: &CStr = c"skin_personalizzate_arena";
 /// Steam accetta fino a 8191 caratteri; una skin ne usa poche centinaia.
 const MASSIMO: usize = 4000;
 
@@ -164,13 +166,38 @@ unsafe fn collega() -> Option<Steam> {
     Some(r)
 }
 
+/// Per chiedere a Steam anche fuori dal filo dei colori.
+static COLLEGATO: OnceLock<Steam> = OnceLock::new();
+/// Cosa hanno scelto nell'arena gli altri nelle stanze dove si e', chiesto a Steam adesso.
+pub fn scelte_dei_compagni() -> Vec<String> {
+    let Some(st) = COLLEGATO.get() else { return vec![] };
+    let stanze = STANZE.lock().unwrap().clone();
+    let mut v = vec![];
+    for s in stanze {
+        let n = unsafe { (st.membri)(st.stanze, s) };
+        let membri: Vec<u64> = (0..n.clamp(0, 16)).map(|i| unsafe { (st.membro)(st.stanze, s, i) }).collect();
+        if membri.contains(&st.io) {
+            for m in membri.into_iter().filter(|m| *m != st.io) {
+                let p = unsafe { (st.prendi)(st.stanze, s, m, CHIAVE_ARENA.as_ptr()) };
+                if !p.is_null() {
+                    v.extend(unsafe { CStr::from_ptr(p) }.to_str().ok().filter(|t| !t.is_empty() && t.len() < 8).map(String::from));
+                }
+            }
+        }
+    }
+    v
+}
 /// Pubblica i propri colori nelle stanze aperte e raccoglie quelli degli altri.
 fn scambia(st: &Steam, mio: &Aspetto) -> Vec<Aspetto> {
     static PUBBLICATO: Mutex<BTreeMap<u64, Aspetto>> = Mutex::new(BTreeMap::new());
+    static DETTO: Mutex<BTreeMap<u64, String>> = Mutex::new(BTreeMap::new());
     let mut fatto = PUBBLICATO.lock().unwrap();
+    let mut detto = DETTO.lock().unwrap();
+    let arena = crate::motore::scelta_da_dire();
     let mut v = vec![];
     for s in std::mem::take(&mut *NUOVE.lock().unwrap()) {
         fatto.remove(&s);
+        detto.remove(&s);
     }
     let stanze = STANZE.lock().unwrap().clone();
     for s in stanze {
@@ -180,8 +207,15 @@ fn scambia(st: &Steam, mio: &Aspetto) -> Vec<Aspetto> {
             // usciti: Steam continua a contare almeno un membro, ma non siamo noi
             STANZE.lock().unwrap().retain(|x| *x != s);
             fatto.remove(&s);
+            detto.remove(&s);
             scrivi("[amici] stanza lasciata");
             continue;
+        }
+        if detto.get(&s).map_or("", |t| t) != arena {
+            if let Ok(t) = CString::new(arena.as_str()) {
+                unsafe { (st.metti)(st.stanze, s, CHIAVE_ARENA.as_ptr(), t.as_ptr()) };
+                detto.insert(s, arena.clone());
+            }
         }
         if !mio.skin.is_empty() && fatto.get(&s) != Some(mio) {
             if let Ok(t) = CString::new(in_testo(mio)) {
@@ -225,7 +259,8 @@ pub fn passo(specchio: bool, finto: Option<&str>) {
     let mut st = STEAM.lock().unwrap();
     if st.is_none() {
         *st = unsafe { collega() };
-        if st.is_some() {
+        if let Some(s) = *st {
+            let _ = COLLEGATO.set(s);
             scrivi("[amici] Steam collegato");
         }
     }

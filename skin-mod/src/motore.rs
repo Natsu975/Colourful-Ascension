@@ -184,12 +184,29 @@ fn scegli(s: &Scelta, c: &Catalogo, aperta: impl Fn(u32) -> bool) -> Result<&'st
     let v: Vec<_> = c.boss.iter().filter(|b| b.pronto && b.difficolta.contains(&s.difficolta)).filter_map(|b| boss::cerca(b.id)).filter(|v| si_puo(v)).collect();
     v.get(boss::a_caso(v.len())).copied().ok_or("Nessun boss è ancora pronto".into())
 }
-/// Quali spedizioni cercare fra quelle aperte. Al Colosseo ci si va da una qualsiasi, quindi `cercando` compagni le va bene
-/// anche quella di un altro; senza cercare basta la prima. Lo stesso per chi segue un compagno.
+/// Quali spedizioni cercare fra quelle aperte. `cercando` compagni tutte: ci si trova qualunque boss si sia scelto, poi
+/// vale quello di chi ospita (`voluta`). Senza cercare quella del boss; per il Colosseo una qualsiasi, quindi la prima.
 pub fn bersagli(aperte: &[u32], cercando: bool) -> Vec<u32> {
     let m = *SCELTA.lock().unwrap();
-    let riga = m.and_then(|m| m.riga);
-    quali(aperte, m.is_some_and(|m| m.segue) || (cercando && riga.is_none()), riga)
+    quali(aperte, cercando || m.is_some_and(|m| m.segue), m.and_then(|m| m.riga))
+}
+/// Cosa si e' scelto, da dire ai compagni: "c" il Colosseo, "r10" la spedizione 10, "s" lo sceglie un altro, "" niente arena.
+pub fn scelta_da_dire() -> String {
+    SCELTA.lock().unwrap().filter(|_| PARTITA.load(SeqCst)).map_or(String::new(), |m| dice(&m))
+}
+fn dice(m: &Mia) -> String {
+    if m.segue { "s".into() } else { m.riga.map_or("c".into(), |r| format!("r{r}")) }
+}
+/// La spedizione in cui portare il gruppo, per chi ospita; `None` se va bene una qualsiasi.
+pub fn voluta() -> Option<u32> {
+    let m = (*SCELTA.lock().unwrap())?;
+    let altri = if m.segue { crate::amici::scelte_dei_compagni() } else { vec![] };
+    fra(&m, &altri)
+}
+/// Comanda chi ospita. Se lascia scegliere, il primo compagno che ha scelto; se nessuno l'ha fatto, il suo boss a caso.
+fn fra(m: &Mia, altri: &[String]) -> Option<u32> {
+    let scelte = altri.iter().filter_map(|t| if t == "c" { Some(None) } else { t.strip_prefix('r')?.parse().ok().map(Some) });
+    scelte.take(m.segue as usize).next().unwrap_or(m.riga)
 }
 fn quali(aperte: &[u32], tutte: bool, riga: Option<u32>) -> Vec<u32> {
     if tutte {
@@ -419,6 +436,20 @@ mod prove {
         spegni_gruppo(b);
         let restano: Vec<u32> = suoi.iter().copied().filter(|n| visti(*n)).collect();
         assert_eq!(restano, [ARRIVATI, SPEDIZIONE, SALTO, DAL_BOSS]);
+    }
+    /// Comanda chi ospita, anche se gli altri hanno scelto altro; "Lo sceglie un compagno" passa la mano.
+    #[test]
+    fn comanda_chi_ospita() {
+        let m = |segue, riga| Mia { sfida: Sfida { boss: 1, grado: 0, colosseo: false }, segue, riga };
+        let t = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!([m(false, Some(10)), m(false, None), m(true, Some(3))].map(|m| dice(&m)), ["r10", "c", "s"]);
+        for altri in [t(&[]), t(&["r4"]), t(&["c", "r4"])] {
+            assert_eq!((fra(&m(false, Some(10)), &altri), fra(&m(false, None), &altri)), (Some(10), None));
+        }
+        let lascia = m(true, Some(3));
+        assert_eq!([t(&["r4"]), t(&["s", "r12"]), t(&["c", "r4"])].map(|a| fra(&lascia, &a)), [Some(4), Some(12), None]);
+        // nessuno ha scelto, o arriva qualcosa di strano: il suo a caso
+        assert_eq!([t(&[]), t(&["s"]), t(&["r", "rx", "boh", "r-1"])].map(|a| fra(&lascia, &a)), [Some(3); 3]);
     }
     /// Chi preme solo "Pronto" va dove lo porta il capo; da soli e alla Tavola Rotonda si spengono i resti.
     #[test]

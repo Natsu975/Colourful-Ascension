@@ -13,7 +13,7 @@
 4. Nella tabella di `CLAUDE.md` il motore dell'arena risulta tuo: se ti va bene lo segniamo in `skin-mod/`.
 ## Provarla in gruppo
 1. Tutti con la 1.7.3, la stessa password multigiocatore e lo stesso «Numero di giocatori» nelle impostazioni del gioco. Fino alla 1.7.2 chi aveva la password «per tre giocatori» non trovava chi l'aveva «per due»: era un errore nostro.
-2. Ognuno apre l'Arena, sceglie le sue armi e preme Avvia. Boss e difficoltà sono di chi ospita.
+2. Ognuno apre l'Arena, sceglie le sue armi e preme Avvia. Boss e difficoltà sono di chi ospita, e dalla 1.7.3 ci si trova anche avendo scelto boss diversi.
    Dalla 1.7.3 va bene anche una squadra già formata: il capo preme Avvia nell'Arena, gli altri il «Pronto» del gioco. Prima il capo non riusciva a partire. Serve a tutti la 1.7.3. In due non è ancora provato.
 3. Se qualcosa non va servono da tutti le righe `[motore]`, `[arena]`, `[boss]` e `[consegna]` di `Italiano e reliquie/skin/dll/skin_personalizzate.log`.
 ## Verificato

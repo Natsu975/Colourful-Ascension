@@ -36,7 +36,7 @@ Nella lista delle spedizioni c'è la voce **Arena**: scegli contro chi combatter
 - **Vite infinite:** un tasto in alto le accende e le spegne; a terra ti rialzi da solo *(ancora da provare)*
 - **Svuota tutto:** un tasto solo toglie boss, difficoltà, armi e passive; premuto di nuovo rimette com'era
 - Non è una caccia: niente premi, e alla fine si torna subito alla Tavola Rotonda, senza schermate *(ancora da provare)*
-- In gruppo ognuno sceglie le sue armi e il suo livello; boss e difficoltà sono di chi ospita. Si incontra solo chi parte dall'Arena con la stessa versione della mod, la stessa password e lo stesso «Numero di giocatori»; per un Signore della Notte serve anche lo stesso boss, o «Lo sceglie un compagno» *(in gruppo è ancora da provare)*
+- In gruppo ognuno sceglie le sue armi e il suo livello; boss e difficoltà sono di chi ospita. Si incontra solo chi parte dall'Arena con la stessa versione della mod, la stessa password e lo stesso «Numero di giocatori»: ognuno può scegliere un boss diverso, vale quello di chi ospita, e chi mette «Lo sceglie un compagno» passa la mano *(in gruppo è ancora da provare)*
 - **In squadra** il capo preme Avvia nell'Arena e gli altri «Pronto»: si parte quando lo sono tutti. Chi preme solo «Pronto» usa le armi che ha salvato: conviene sceglierle prima di entrare in squadra *(ancora da provare)*
 
 ### Abilità

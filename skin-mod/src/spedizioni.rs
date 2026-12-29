@@ -285,6 +285,38 @@ unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
     scrivi(&format!("[arena] si cercano solo compagni dell'arena, in {}, password di gruppo {}", if byte(QUANTI) == 1 { "due" } else { "tre" }, if sua.is_empty() { "assente" } else { "presente" }));
     vera(a, copia.as_ptr() as usize)
 }
+/// Il numero con cui la ricerca chiama una spedizione (0xe7e150, 0xe7e1a0, 0xb46ef0): da 10 in su sono i Sovrani Oscuri.
+fn numero(riga: u32) -> u32 {
+    if riga < 10 { riga } else { riga - 10 + 100 }
+}
+/// Le spedizioni che hanno in comune tutti quelli del gruppo: nei parametri della ricerca, a +0x148.
+fn in_comune() -> Vec<u32> {
+    let e = leggi(leggi(leggi(rva(0x3c046a8)) + 0x68) + 8) + 0x148;
+    let (a, z) = (leggi(e + 8), leggi(e + 0x10));
+    if a == 0 || z <= a || z - a > 100 * 4 { vec![] } else { (a..z).step_by(4).map(|x| leggi(x) as u32).collect() }
+}
+/// Per il Colosseo va bene qualsiasi spedizione: la prima, sempre la stessa.
+fn posto(comuni: &[u32], voluta: Option<u32>) -> Option<usize> {
+    match voluta {
+        Some(r) => comuni.iter().position(|n| *n == numero(r)),
+        None => (0..comuni.len()).min_by_key(|i| comuni[*i]),
+    }
+}
+/// Il gruppo e' completo e chi ospita tira a sorte una spedizione fra quelle in comune. Nell'arena non e' a sorte: e' quella
+/// del suo boss. Se un compagno non l'ha sbloccata resta il sorteggio, e si affronta il Signore che esce.
+unsafe extern "system" fn sorteggio(caso: usize, da: i32, a: i32) -> i32 {
+    let voluta = catch_unwind(|| {
+        if !crate::motore::verso_l_arena() {
+            return None;
+        }
+        let comuni = in_comune();
+        let voluta = crate::motore::voluta();
+        let i = posto(&comuni, voluta).map(|i| i as i32).filter(|i| (da..=a).contains(i));
+        scrivi(&format!("[arena] chi ospita sceglie: spedizione {voluta:?}, in comune {comuni:?}, posto {i:?}"));
+        i
+    });
+    voluta.ok().flatten().unwrap_or_else(|| f::<unsafe extern "system" fn(usize, i32, i32) -> i32>(0xf563c0)(caso, da, a))
+}
 /// L'avvio in corso e' quello del bottone dell'arena.
 static NOSTRO: AtomicBool = AtomicBool::new(false);
 /// Dentro "Avvia spedizione" o "Pronto", nostro o del gioco, appena prima della domanda di conferma.
@@ -359,6 +391,8 @@ pub fn installa() -> Result<(), String> {
     // chi legge le impostazioni della ricerca: password e segno
     controlla(0xb67f18, &[0x49, 0x8b, 0x55, 0x08, 0x48, 0x85, 0xd2, 0x75])?;
     controlla(0xb67f5e, &[0x41, 0x80, 0x7d, 0x48, 0x01])?;
+    // l'elenco in comune: `lea rax, [rcx+0x148]`
+    controlla(0xb44cc0, &[0x48, 0x8d, 0x81, 0x48, 0x01, 0x00, 0x00, 0xc3])?;
     // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
     scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
     scrivi_memoria(giro, &(aggiorna as *const () as usize).to_le_bytes())?;
@@ -368,6 +402,7 @@ pub fn installa() -> Result<(), String> {
     for sito in [0xb67199, 0xb671e0] {
         devia_chiamata(sito, 0xb67cc0, ricerca as *const () as usize)?;
     }
+    devia_chiamata(0xb577f6, 0xf563c0, sorteggio as *const () as usize)?;
     for sito in [0x9eecd8, 0x9ed187] {
         devia_chiamata(sito, 0x7e8da0, avvio as *const () as usize)?;
     }
@@ -391,6 +426,14 @@ mod prove {
         assert_eq!(tutte.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{tutte:?}");
         assert!(tutte.iter().all(|t| t.len() == 8 && t.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())));
         assert_eq!(p("")[8], 0);
+    }
+    #[test]
+    fn numeri_della_ricerca() {
+        assert_eq!([0, 7, 9, 10, 17, 19].map(numero), [0, 7, 9, 100, 107, 109]);
+        // l'elenco in comune arriva mescolato
+        let comuni = [103, 7, 100, 0, 4];
+        assert_eq!([Some(10), Some(0), Some(4), Some(9), None].map(|v| posto(&comuni, v)), [Some(2), Some(3), Some(4), None, Some(3)]);
+        assert_eq!((posto(&[], None), posto(&[], Some(1))), (None, None));
     }
     /// Una schermata finta: da soli, in squadra da capo e da compagno.
     #[test]

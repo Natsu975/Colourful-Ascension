@@ -10,8 +10,14 @@ const AGGIUNTE: usize = 0x3490; // AttachEffectParam
 const SEMPRE: i32 = 0xfefe;
 
 pub const TIPI: [&str; 5] = ["Fisico", "Magia", "Fuoco", "Fulmine", "Sacro"];
-pub const SCALE: [&str; 5] = ["For", "Des", "Int", "Fed", "Arc"];
-pub const STATI: [&str; 6] = ["Veleno", "Marcesc.", "Sangue", "Gelo", "Sonno", "Follia"];
+/// Nomi corti come nel gioco.
+pub const SCALE: [&str; 5] = ["Forza", "Destrezza", "Intellig.", "Fede", "Arcano"];
+pub const STATI: [&str; 6] = ["Veleno", "Marcescenza", "Sangue", "Gelo", "Sonno", "Follia"];
+/// Da quanto parte ogni lettera della crescita: le stesse del gioco (MenuValueTableParam, righe 100-106).
+const LETTERE: [(f32, &str); 6] = [(73.0, "S"), (60.0, "A"), (45.0, "B"), (30.0, "C"), (15.0, "D"), (1.0, "E")];
+pub fn lettera(v: f32) -> &'static str {
+    LETTERE.iter().find(|l| v >= l.0).map_or("-", |l| l.1)
+}
 const DOVE_STATI: [usize; 6] = [0xcc, 0xd0, 0xd4, 0x1a8, 0x338, 0x33c];
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]

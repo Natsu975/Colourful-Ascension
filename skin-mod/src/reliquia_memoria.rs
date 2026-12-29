@@ -145,8 +145,8 @@ pub fn dove(menu: usize) -> Result<Dove, String> {
         _ => Err("lo slot è vuoto".into()),
     }
 }
-/// Codici delle reliquie nei sei slot del personaggio; vuoto se non si leggono.
-pub fn equipaggiate() -> Vec<u32> {
+/// Il codice della reliquia in ognuno dei sei slot del personaggio; vuoto se non si leggono.
+fn negli_slot() -> Vec<Option<u32>> {
     if cfg!(test) {
         return vec![];
     }
@@ -154,7 +154,16 @@ pub fn equipaggiate() -> Vec<u32> {
     if leggi(leggi(chi) + 0x190) != rva(0x66c6e0) {
         return vec![];
     }
-    (0..6).map(|i| leggi(leggi(chi + 0x5a0) + 0x1d8 + 0x11c + 4 * i) as u32).filter(|c| codice_buono(*c)).collect()
+    (0..6).map(|i| Some(leggi(leggi(chi + 0x5a0) + 0x1d8 + 0x11c + 4 * i) as u32).filter(|c| codice_buono(*c))).collect()
+}
+/// Codici delle reliquie addosso al personaggio.
+pub fn equipaggiate() -> Vec<u32> {
+    negli_slot().into_iter().flatten().collect()
+}
+/// Gli effetti della reliquia in ognuno dei sei slot, nell'ordine degli slot. Il codice dice il posto fra gli oggetti vivi.
+pub fn nei_posti() -> Vec<Option<Buff>> {
+    let oggetti = if cfg!(test) { 0 } else { leggi(rva(0x3c131c8)) };
+    negli_slot().into_iter().map(|c| originale(leggi(oggetti + 8 + 8 * (c? as usize & 0xffff))).filter(|o| Some(o.0) == c).map(|o| o.2)).collect()
 }
 /// Codici delle reliquie messe in un calice o in un preset, di qualunque eroe; `None` se i calici non si leggono tutti.
 pub type Calici = Option<HashSet<u32>>;

@@ -191,6 +191,7 @@ impl Arma {
 pub struct Effetto {
     pub id: u32,
     pub nome: String,
+    /// Cosa fa, in una frase.
     pub info: String,
     pub categoria: usize,
     pub famiglia: Option<u32>,
@@ -253,6 +254,13 @@ impl Catalogo {
     }
     pub fn effetto(&self, id: u32) -> Option<&Effetto> {
         self.effetti.iter().find(|e| e.id == id)
+    }
+    pub fn malus(&self, e: &Effetto) -> bool {
+        self.categorie_effetti.get(e.categoria).is_some_and(|c| c == "Svantaggi")
+    }
+    /// I primi due posti sono per i bonus, il terzo per il malus.
+    pub fn va_nel_posto(&self, k: usize, e: &Effetto) -> bool {
+        self.malus(e) == (k == POSTO_MALUS)
     }
     /// Boss di una categoria; se due hanno lo stesso nome prendono un numero.
     pub fn della(&self, categoria: usize) -> Vec<(&Boss, String)> {
@@ -377,9 +385,14 @@ impl Scelta {
         }
         for i in 0..self.armi.len() {
             let arma = if let Posto::Arma(a) = self.armi[i] { c.arma(a) } else { None };
+            // nelle scelte di prima il malus poteva stare in qualunque posto
+            let malus = |e: Option<u32>| e.and_then(|e| c.effetto(e)).is_some_and(|e| c.malus(e));
+            if let Some(k) = (0..POSTO_MALUS).find(|k| malus(self.effetti[i][*k]) && !malus(self.effetti[i][POSTO_MALUS])) {
+                self.effetti[i].swap(k, POSTO_MALUS);
+            }
             for k in 0..3 {
                 let Some(e) = self.effetti[i][k] else { continue };
-                let buono = arma.is_some_and(|a| k < a.effetti.min(c.posti_effetti) && (e == 0 || (a.gruppo.contains(&e) && c.effetto(e).is_some())));
+                let buono = arma.is_some_and(|a| k < a.effetti.min(c.posti_effetti) && (e == 0 || a.gruppo.contains(&e) && c.effetto(e).is_some_and(|e| c.va_nel_posto(k, e))));
                 if !buono || contrasta(c, &self.effetti[i][..k], usize::MAX, e) {
                     self.effetti[i][k] = None;
                 }
@@ -432,6 +445,8 @@ impl Scelta {
             self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
     }
 }
+/// Dove sta il malus fra i tre effetti di un'arma.
+pub const POSTO_MALUS: usize = 2;
 /// Lo stesso effetto, o uno della stessa famiglia, e' gia' in un altro posto?
 pub fn contrasta(c: &Catalogo, posti: &[Option<u32>], tranne: usize, e: u32) -> bool {
     let fam = |e: u32| c.effetto(e).and_then(|x| x.famiglia);
@@ -543,7 +558,7 @@ pub mod prove {
         s.rarita[..3].copy_from_slice(&[Rarita::Piu(9), Rarita::Rossa, Rarita::Piu(1)]);
         (s.passive, s.conteggi[0]) = (vec![8000000, 9000001, 8000000, 9000002, 9100010], 99);
         s.sistema(&c);
-        assert_eq!((&s.rarita[..], &s.passive[..], s.conteggi[0]), (&[Rarita::Sua; 6][..], &[8000000, 9000001][..], 7));
+        assert_eq!((&s.rarita[..], &s.passive[..], s.conteggi[0]), (&[Rarita::Sua; 6][..], &[8000000, 9000001][..], 3));
         assert_eq!(s.poteri[..2], [[Some(4170), None, Some(6420)], [None; 3]]);
         assert_eq!(s.effetti[..3], [[Some(tre.gruppo[0]), None, Some(0)], [None; 3], [None; 3]]);
     }

@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, arena_numeri::{Numeri, Schede, SCALE, STATI, TIPI}, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
+use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -10,12 +10,17 @@ type Vista = finestra::Vista<Az>;
 const NASCE: Riquadro = [85.0, 842.0, 470.0, 68.0];
 const NOMI_MENU: [&str; 4] = ["Boss", "Difficoltà", "Armi", "Passive"];
 
+const QUANTE_RELIQUIE: [&str; 2] = ["3 reliquie", "6 reliquie"];
 /// Quanto ci mettono i numeri dell'arma a passare dai vecchi ai nuovi.
 const CONTA: f32 = 0.45;
 /// Altezza della scheda con immagine, numeri e abilita'.
 const SCHEDA: f32 = 170.0;
 /// Cosa succede a quello che non si sceglie.
 const CASO: &str = "A caso, come in partita";
+/// Un posto per gli effetti lasciato vuoto.
+fn nessuno(posto: usize) -> &'static str {
+    if posto == POSTO_MALUS { "Nessun malus" } else { "Nessun effetto" }
+}
 /// Come gli sfondi delle armi nel gioco: grigio, blu, viola e oro.
 const COLORI_RARITA: [&str; 4] = ["#b4b6b8", "#74aee8", "#b98cf0", ORO];
 /// Le armi rosse della Profondita': immagine dello sfondo e nome.
@@ -56,6 +61,13 @@ fn sfondo(z: &mut Tela, [x, y, w, h]: Riquadro, rarita: usize) {
     // l'immagine e' 392x356: la parte piena va da (0, 78) a (245, 355)
     let (kx, ky) = (w / 245.0, h / 277.0);
     z.immagine([x, y - 78.0 * ky, 392.0 * kx, 356.0 * ky], &format!("MENU_In_RaritySlot_{rarita:02}"));
+}
+/// Una spiegazione comincia maiuscola e finisce col punto: nel gioco e nel catalogo non sempre e' cosi'.
+fn frase(t: &str) -> String {
+    let t = t.trim();
+    let Some(c) = t.chars().next() else { return String::new() };
+    let fine = if t.ends_with(['.', '!', '?', ':', '…']) { "" } else { "." };
+    format!("{}{}{fine}", c.to_uppercase(), &t[c.len_utf8()..])
 }
 /// Un numero della scheda, da [adesso, alla fine, confronto]: verde se migliora, rosso se peggiora.
 fn numero([ora, fine, base]: [f32; 3]) -> (&'static str, String) {
@@ -158,6 +170,8 @@ pub struct Stato {
     posto: usize,
     lato: Lato,
     posto_potere: usize,
+    /// Cosa accendono le reliquie addosso: per i conteggi.
+    addosso: Addosso,
     posto_effetto: usize,
     cat_effetti: usize,
     passive: Vec<Passiva>,
@@ -197,6 +211,7 @@ impl Stato {
             lato: Lato::Arma,
             posto_potere: 0,
             posto_effetto: 0,
+            addosso: vec![],
             cat_effetti: 0,
             passive: vec![],
             gruppo: 0,
@@ -301,7 +316,7 @@ impl Stato {
     }
     fn sbaglia(&self, k: usize) -> String {
         match self.s.effetti[self.posto][k] {
-            Some(0) => "Nessun effetto".into(),
+            Some(0) => nessuno(k).into(),
             e => e.and_then(|e| self.c.effetto(e)).map_or("?".into(), |e| format!("«{}»", e.nome)),
         }
     }
@@ -317,8 +332,8 @@ impl Stato {
         if !u.c_e(id) {
             let normale = self.arma().map(|a| a.id).filter(|b| *b != id && u.c_e(*b));
             return match normale {
-                Some(b) => guaio("La versione con questo elemento non esce mai".into(), "metti quella normale: l'elemento può darlo un effetto", Some(Rimedio::Normale(b))),
-                None => guaio("In partita quest'arma non esce mai".into(), "è l'arma di un personaggio, l'hai solo da lui: scegline un'altra", None),
+                Some(b) => guaio("La versione con questo elemento non esce mai".into(), "metti quella normale, l'elemento può darlo un effetto", Some(Rimedio::Normale(b))),
+                None => guaio("In partita quest'arma non esce mai".into(), "è di un personaggio, scegline un'altra", None),
             };
         }
         if let Rarita::Piu(_) = r {
@@ -330,15 +345,18 @@ impl Stato {
         if r != Rarita::Rossa && u.esce(id, Rarita::Rossa, &e) {
             return guaio("Questi effetti escono solo sulle armi rosse".into(), "scegli la rarità Profondità", Some(Rimedio::Rarita(Rarita::Rossa)));
         }
-        if r == Rarita::Rossa && u.esce(id, Rarita::Sua, &e) {
-            return guaio("Rossa, con questi effetti non esce: uno dei tre è sempre un malus".into(), "rimetti la sua rarità", Some(Rimedio::Rarita(Rarita::Sua)));
-        }
-        let r = if r == Rarita::Rossa { r } else { Rarita::Sua };
         let con = |k: usize, x: Option<u32>| {
             let mut e = e;
             e[k] = x;
             e
         };
+        if r == Rarita::Rossa && e[POSTO_MALUS] == Some(0) && u.esce(id, r, &con(POSTO_MALUS, None)) {
+            return guaio("Un'arma rossa ha sempre un malus".into(), "lascialo a caso, o scegline uno", Some(Rimedio::Effetto(POSTO_MALUS, None)));
+        }
+        if r == Rarita::Rossa && u.esce(id, Rarita::Sua, &e) {
+            return guaio("Rossa, con questi effetti non esce".into(), "rimetti la sua rarità", Some(Rimedio::Rarita(Rarita::Sua)));
+        }
+        let r = if r == Rarita::Rossa { r } else { Rarita::Sua };
         let scelti: Vec<usize> = (0..3).filter(|k| e[*k].is_some()).collect();
         // lo stesso effetto, ma della forza giusta per quest'arma
         for k in &scelti {
@@ -359,7 +377,8 @@ impl Stato {
         if let Some(k) = ordine.into_iter().find(|k| u.esce(id, r, &con(*k, None))) {
             let nome = self.sbaglia(k);
             let perche = if e[k] == Some(0) { format!("Nel posto {} in partita c'è sempre un effetto", k + 1) } else if !da_solo(k) { format!("{nome} su quest'arma non esce") } else if r != Rarita::Rossa && scelti.iter().filter(|k| e[**k] != Some(0)).count() > 1 { format!("{nome} non esce insieme agli altri") } else { format!("{nome} non esce con queste scelte") };
-            return guaio(perche, &format!("cambia l'effetto {}, o lascialo a caso", k + 1), Some(Rimedio::Effetto(k, None)));
+            let cambia = if k == POSTO_MALUS { "cambia il malus, o lascialo a caso".into() } else { format!("cambia l'effetto {}, o lascialo a caso", k + 1) };
+            return guaio(perche, &cambia, Some(Rimedio::Effetto(k, None)));
         }
         guaio("Questi effetti insieme non escono".into(), "rimettili a caso e sceglili di nuovo", Some(Rimedio::Tutti))
     }
@@ -452,7 +471,7 @@ impl Stato {
         match (e, self.di_serie(k)) {
             (None, Serie::Caso) => CASO.into(),
             (None, Serie::Uno(e)) => nome(e).unwrap_or("Quello dell'arma".into()),
-            (None | Some(0), _) => "Nessun effetto".into(),
+            (None | Some(0), _) => nessuno(k).into(),
             (Some(e), _) => nome(e).unwrap_or("?".into()),
         }
     }
@@ -476,10 +495,14 @@ impl Stato {
         let (t, cosa) = (semplice(t), semplice(&self.testo));
         cosa.split_whitespace().all(|p| t.contains(p))
     }
-    /// Categorie che hanno almeno un effetto ammesso per l'arma.
+    /// Gli effetti che l'arma puo' avere nel posto aperto: bonus nei primi due, malus nel terzo.
+    fn effetti_ammessi(&self) -> impl Iterator<Item = &Effetto> {
+        let a = self.arma();
+        self.c.effetti.iter().filter(move |e| a.is_some_and(|a| a.gruppo.contains(&e.id)) && self.c.va_nel_posto(self.posto_effetto, e))
+    }
+    /// Categorie che hanno almeno un effetto per il posto aperto.
     fn categorie_effetti(&self) -> Vec<usize> {
-        let Some(a) = self.arma() else { return vec![] };
-        (0..self.c.categorie_effetti.len()).filter(|k| self.c.effetti.iter().any(|e| e.categoria == *k && a.gruppo.contains(&e.id))).collect()
+        (0..self.c.categorie_effetti.len()).filter(|k| self.effetti_ammessi().any(|e| e.categoria == *k)).collect()
     }
     /// L'elenco aperto. Cercando si guarda in tutte le categorie.
     fn righe(&self) -> Vec<Riga> {
@@ -520,19 +543,21 @@ impl Stato {
                 std::iter::once(riga(CASO.into(), ora[k].is_none(), false, Cosa::Potere(None))).chain(voci.map(di)).collect()
             }
             Some(2) if self.lato == Lato::Effetti => {
-                let Some(a) = self.arma().filter(|a| a.effetti > 0) else { return vec![] };
+                if self.arma().is_none_or(|a| a.effetti == 0) {
+                    return vec![];
+                }
                 let ora = &self.s.effetti[self.posto];
                 let k = self.posto_effetto;
                 let qui = ora[k];
                 let di = |e: &Effetto| riga(e.nome.clone(), qui == Some(e.id), contrasta(&self.c, ora, k, e.id), Cosa::Effetto(Some(e.id)));
-                let ammessi = self.c.effetti.iter().filter(|e| a.gruppo.contains(&e.id));
+                let ammessi = self.effetti_ammessi();
                 if self.cerca() {
                     return ammessi.filter(|e| self.trovato(&format!("{} {}", e.nome, e.info))).map(di).collect();
                 }
                 let senza = self.di_serie(k) == Serie::Niente;
                 let mut v = vec![riga(self.nome_effetto(k, None), qui.is_none() || senza && qui == Some(0), false, Cosa::Effetto(None))];
                 if !senza {
-                    v.push(riga("Nessun effetto".into(), qui == Some(0), false, Cosa::Effetto(Some(0))));
+                    v.push(riga(nessuno(k).into(), qui == Some(0), false, Cosa::Effetto(Some(0))));
                 }
                 v.extend(ammessi.filter(|e| e.categoria == self.cat_effetti).map(di));
                 v
@@ -860,7 +885,10 @@ impl Stato {
                 *n = if su { (*n + 1).min(CONTI[k].massimo) } else { n.saturating_sub(1) };
             }
             Az::Reliquie(si) => self.s.sei_reliquie = si,
-            Az::Respawn(si) => self.s.respawn = si,
+            Az::Respawn(si) => {
+                self.s.respawn = si;
+                self.dice(if si { "Vite infinite accese: a terra ti rialzi da solo. Salva o avvia per usarle" } else { "Vite infinite spente" });
+            }
             Az::TogliPassive => {
                 self.s.passive.clear();
                 self.s.conteggi = Default::default();
@@ -1069,10 +1097,6 @@ impl Stato {
                 grande(z, &mut y, self.altri().unwrap_or(&self.c.difficolta[self.s.difficolta].1));
                 z.scritta(x, y + 14.0, w, 17.0, true, &format!("Tu al livello {}", self.s.livello));
                 y += 23.0;
-                if self.s.respawn {
-                    z.scritta(x, y + 14.0, w, 17.0, true, "Respawn infinito");
-                    y += 23.0;
-                }
             }
             0 if self.solo_ospite() => grande(z, &mut y, "Decide chi ospita"),
             0 if self.s.segue => {
@@ -1093,7 +1117,7 @@ impl Stato {
             3 => {
                 let n = self.quante_passive();
                 grande(z, &mut y, &match n { 0 => "Nessuna".into(), 1 => "1 attiva".into(), n => format!("{n} attive") });
-                z.scritta(x, y + 14.0, w, 17.0, true, if self.s.sei_reliquie { "6 reliquie" } else { "3 reliquie" });
+                z.scritta(x, y + 14.0, w, 17.0, true, QUANTE_RELIQUIE[self.s.sei_reliquie as usize]);
                 y += 30.0;
                 let nomi = self.s.passive.iter().filter_map(|p| self.passiva(*p)).map(|p| p.nome.as_str());
                 let conti = CONTI.iter().zip(&self.s.conteggi).filter(|x| *x.1 > 0).map(|x| x.0.nome);
@@ -1210,8 +1234,8 @@ impl Stato {
         // di uno scudo conta quanto para, delle altre armi quanto fanno male
         let scudo = tipo.starts_with("Scudi");
         let lt = tw - 98.0;
-        z.scritta(tx, y + 15.0, lt, misura(&nome, lt, &[22.0, 19.0, 16.5]), false, &nome);
-        z.mista(tx, y + 41.0, 15.5, &[("", format!("{tipo}, ")), (colore_rarita(rarita), nome_rarita(rarita).to_lowercase())]);
+        z.scritta(tx, y + 13.0, lt, misura(&nome, lt, &[22.0, 19.0, 16.5]), false, &nome);
+        z.mista(tx, y + 37.0, 15.5, &[("", format!("{tipo}, ")), (colore_rarita(rarita), nome_rarita(rarita).to_lowercase())]);
         z.scritta(tx + tw - 84.0, y + 10.0, 84.0, 14.0, true, if scudo { "Stabilità" } else { "Attacco" });
         z.mista(tx + tw - 84.0, y + 36.0, 28.0, &[if scudo { di_tre(&|n| n.stabilita) } else { di_tre(&|n| n.totale()) }]);
         let l = tw / 5.0;
@@ -1220,13 +1244,17 @@ impl Stato {
             let quanto = |n: &Numeri| if scudo { n.guardia[k] } else { n.attacco[k] };
             let (colore, t) = di_tre(&quanto);
             let v = quanto(&ora);
-            z.mista(vx, y + 72.0, 14.5, &[(GRIGIO, format!("{} ", TIPI[k])), (if quanto(&fine) < 0.5 && colore.is_empty() { GRIGIO } else { colore }, t + if scudo { "%" } else { "" })]);
-            z.linea(P::Tenue, vx, y + 86.0, l - 12.0);
+            z.mista(vx, y + 63.0, 14.5, &[(GRIGIO, format!("{} ", TIPI[k])), (if quanto(&fine) < 0.5 && colore.is_empty() { GRIGIO } else { colore }, t + if scudo { "%" } else { "" })]);
+            z.linea(P::Tenue, vx, y + 76.0, l - 12.0);
             if v >= 1.0 {
-                z.linea(P::Linea, vx, y + 86.0, (l - 12.0) * (v / if scudo { 100.0 } else { 250.0 }).clamp(0.06, 1.0));
+                z.linea(P::Linea, vx, y + 76.0, (l - 12.0) * (v / if scudo { 100.0 } else { 250.0 }).clamp(0.06, 1.0));
             }
+            // sotto ogni danno, un attributo: quanto fa crescere l'arma, con la lettera del gioco
+            let (colore, _) = di_tre(&|n| n.scala[k]);
+            let t = lettera(fine.scala[k]);
+            z.mista(vx, y + 95.0, 14.5, &[(GRIGIO, format!("{} ", SCALE[k])), (if t == "-" { GRIGIO } else { colore }, t.into())]);
         }
-        // sotto solo quello che c'e': attributi che contano e stati che accumula
+        // poi solo gli stati che accumula
         let mut v: Vec<(&str, String)> = vec![];
         let mut coppia = |nome: &str, (colore, t): (&'static str, String)| {
             v.extend([(GRIGIO, format!("{}{nome} ", if v.is_empty() { "" } else { ",  " })), (colore, t)]);
@@ -1234,9 +1262,8 @@ impl Stato {
         if scudo {
             coppia("Attacco", di_tre(&|n| n.totale()));
         }
-        (0..5).filter(|k| fine.scala[*k] >= 0.5).for_each(|k| coppia(SCALE[k], di_tre(&|n| n.scala[k])));
         (0..6).filter(|k| fine.stati[*k] >= 0.5).for_each(|k| coppia(STATI[k], di_tre(&|n| n.stati[k])));
-        z.mista(tx, y + 109.0, 16.0, &v);
+        z.mista(tx, y + 117.0, 14.5, &v);
         // abilita' e incantesimi, scelti o di serie
         let scelti = if self.la_stessa(p) { self.s.poteri[self.posto] } else { [None; 3] };
         let mut voci: Vec<_> = self.tabella.poteri.posti(id).into_iter().map(|k| self.potere(id, k, scelti[k])).collect();
@@ -1252,9 +1279,9 @@ impl Stato {
             let vx = tx + l * k as f32;
             let da = if icona.is_empty() { 0.0 } else { 38.0 };
             if da > 0.0 {
-                z.icona(vx, y + 126.0, 32.0, &icona);
+                z.icona(vx, y + 131.0, 32.0, &icona);
             }
-            z.scritta(vx + da, y + 142.0, l - da - 8.0, misura(&nome, l - da - 8.0, &[17.0, 14.5]), grigio, &nome);
+            z.scritta(vx + da, y + 147.0, l - da - 8.0, misura(&nome, l - da - 8.0, &[17.0, 14.5]), grigio, &nome);
         }
     }
     /// Fila col tipo o la categoria: indietro, quale, avanti.
@@ -1265,7 +1292,7 @@ impl Stato {
     }
     /// Righe di spiegazione.
     fn spiega(z: &mut Tela, [x, y, w]: [f32; 3], n: usize, t: &str) {
-        for (k, r) in a_capo(t, 16.0, w, n).iter().enumerate() {
+        for (k, r) in a_capo(&frase(t), 16.0, w, n).iter().enumerate() {
             z.scritta(x, y + 21.0 * k as f32, w, 16.0, true, r);
         }
     }
@@ -1461,9 +1488,13 @@ impl Stato {
             self.posto_di(z, [x, y1, w, 34.0], k == self.posto_effetto, (icona, self.nome_effetto(k, e), e.is_none_or(|e| e == 0)), Az::PostoEffetto(k));
             y1 += 38.0;
         }
-        let meta = (w - 12.0) * 0.6;
-        self.giro(z, [x, y1 + 6.0, meta], self.c.categorie_effetti.get(self.cat_effetti).map_or("", |c| c), false);
-        self.barra_cerca(z, [x + meta + 12.0, y1 + 4.0, w - meta - 12.0, 34.0], "un effetto");
+        if self.posto_effetto == POSTO_MALUS {
+            self.barra_cerca(z, [x, y1 + 4.0, w, 34.0], "un malus");
+        } else {
+            let meta = (w - 12.0) * 0.6;
+            self.giro(z, [x, y1 + 6.0, meta], self.c.categorie_effetti.get(self.cat_effetti).map_or("", |c| c), false);
+            self.barra_cerca(z, [x + meta + 12.0, y1 + 4.0, w - meta - 12.0, 34.0], "un effetto");
+        }
         let e = self.elenco(z, x, y1 + 47.0, w, y + h - 48.0);
         let k = self.posto_effetto;
         let quale = if let Some(Cosa::Effetto(e)) = self.sotto() { e } else { self.s.effetti[self.posto][k] };
@@ -1473,6 +1504,7 @@ impl Stato {
                 if a_volte != 0 { format!("{} ({a_volte:+}%)", e.info) } else { e.info.clone() }
             }
             None if quale.is_none() && self.di_serie(k) == Serie::Caso => "Quando ricevi l'arma, il gioco sceglie uno degli effetti che può avere.".into(),
+            None if k == POSTO_MALUS && self.di_serie(k) == Serie::Niente => "In partita il malus ce l'hanno le armi rosse, quelle della Profondità.".into(),
             None => String::new(),
         };
         Self::spiega(z, [x, y + h - 33.0, w], 2, &info);
@@ -1485,14 +1517,17 @@ impl Stato {
         let y1 = z.fila(x, y + 46.0, sin, &v) + 4.0;
         self.barra_cerca(z, [x, y1, sin, 34.0], "una passiva");
         let y2 = y1 + 44.0;
+        let ha = passive::accese(&self.addosso, self.s.sei_reliquie);
         let mut elenco = None;
         if self.gruppo == CONTEGGI && !self.cerca() {
             for (k, (c, n)) in CONTI.iter().zip(self.s.conteggi).enumerate() {
                 let r = y2 + 45.0 * k as f32;
                 z.linea(P::Tenue, x + 8.0, r + 43.0, sin - 16.0);
-                z.scritta(x + 12.0, r + 21.0, sin - 356.0, misura(c.nome, sin - 356.0, &[19.0, 16.0]), n == 0, c.nome);
-                if n > 0 {
-                    let vale = c.dice(n);
+                z.scritta(x + 12.0, r + 21.0, sin - 356.0, misura(c.nome, sin - 356.0, &[19.0, 16.0]), n == 0 || !c.vale(&ha), c.nome);
+                let vale = c.dice(n, &ha);
+                if !c.vale(&ha) {
+                    z.scritta(x + sin - 338.0, r + 21.0, 180.0, 16.0, true, "Serve la reliquia");
+                } else if n > 0 {
                     z.colorata(x + sin - 338.0, r + 21.0, 180.0, misura(&vale, 180.0, &[16.0, 14.5]), VERDE, &vale);
                 }
                 z.tastino([x + sin - 150.0, r + 5.0, 34.0, 32.0], "−", false, Az::Conta(k, false));
@@ -1507,15 +1542,22 @@ impl Stato {
         let (dx, dw) = (x + sin + 44.0, w - sin - 44.0);
         z.titolo(dx, y, dw, "Le tue reliquie");
         let l = (dw - 8.0) / 2.0;
-        for (k, (t, si)) in [("3, normali", false), ("6, Profondità", true)].into_iter().enumerate() {
-            z.tastino([dx + (l + 8.0) * k as f32, y + 46.0, l, 34.0], t, self.s.sei_reliquie == si, Az::Reliquie(si));
+        for (k, si) in [false, true].into_iter().enumerate() {
+            z.tastino([dx + (l + 8.0) * k as f32, y + 46.0, l, 34.0], QUANTE_RELIQUIE[k], self.s.sei_reliquie == si, Az::Reliquie(si));
         }
         z.titolo(dx, y + 96.0, dw, "Attive");
-        let mut v: Vec<(String, String)> = self.s.passive.iter().filter_map(|p| self.passiva(*p)).map(|p| (p.immagine(), p.nome.clone())).collect();
-        if passive::attacco(&self.s.conteggi) > 0 {
-            v.push((String::new(), format!("Attacco +{}% dai conteggi", passive::attacco(&self.s.conteggi))));
+        let mut v: Vec<(String, String)> = vec![];
+        let attacco = passive::attacco(&self.s.conteggi, &ha);
+        if attacco > 0 {
+            v.push((String::new(), format!("Attacco +{attacco}% dai conteggi")));
         }
-        v.extend(CONTI.iter().zip(self.s.conteggi).filter_map(|(c, n)| Some((String::new(), format!("{} dai conteggi", c.altro(n)?)))));
+        v.extend(CONTI.iter().zip(self.s.conteggi).filter_map(|(c, n)| Some((String::new(), format!("{} dai conteggi", c.altro(n, &ha)?)))));
+        // davanti quello che si sta scegliendo: l'elenco e' corto
+        let conti = v.len();
+        v.extend(self.s.passive.iter().filter_map(|p| self.passiva(*p)).map(|p| (p.immagine(), p.nome.clone())));
+        if self.gruppo != CONTEGGI {
+            v.rotate_left(conti);
+        }
         let posti = 6;
         for (k, (icona, nome)) in v.iter().take(if v.len() > posti { posti - 1 } else { posti }).enumerate() {
             let r = y + 144.0 + 34.0 * k as f32;
@@ -1534,6 +1576,12 @@ impl Stato {
                 z.scritta(dx, y + 384.0 + 21.0 * k as f32, dw, 17.0, false, t);
             }
             Self::spiega(z, [dx, y + 430.0, dw], 5, &p.info);
+        } else if self.gruppo == CONTEGGI && !self.cerca() {
+            // di quale reliquia ha bisogno il conteggio sotto il puntatore
+            let nomi = |k: usize| CONTI[k].reliquie().into_iter().filter_map(|e| Some(format!("«{}»", crate::reliquie::dati()?.eff(e)?.nome))).collect::<Vec<_>>().join(" oppure ");
+            let (capo, t) = if let Some(Az::Conta(k, _)) = self.fuoco { ("Vale con la reliquia", nomi(k)) } else { ("Come in partita", format!("Ogni conteggio vale solo con la sua reliquia addosso, fra le {} che porti.", if self.s.sei_reliquie { "sei" } else { "tre" })) };
+            z.scritta(dx, y + 384.0, dw, 17.0, false, capo);
+            Self::spiega(z, [dx, y + 409.0, dw], 6, &t);
         }
         if !v.is_empty() {
             z.tastino([dx, y + h - 34.0, dw, 32.0], "Togli tutte", false, Az::TogliPassive);
@@ -1580,6 +1628,7 @@ impl Stato {
             z.cornice(P::Bottone, r);
             z.centro(r, 19.0, "Salva");
             z.zone.push((r, Az::Salva));
+            self.vite(&mut z, [r[0] - 40.0, r[1], r[3]]);
             z.linea(P::Linea, x + 24.0, y + 70.0, w - 48.0);
             let (fine, k) = (self.larghezze_finali(), morbido(t));
             let mut mx = x + 24.0;
@@ -1611,7 +1660,6 @@ impl Stato {
                                 z.scritta(r[0] + 16.0, r[1] + 24.0, r[2] - 30.0, 20.0, self.altri().is_some(), &self.c.difficolta[d].1);
                                 z.zone.push((r, Az::Diff(d)));
                             }
-                            self.respawn(&mut z, interno);
                             self.livelli(&mut z, interno);
                         }
                         2 => elenco = self.largo_armi(&mut z, interno),
@@ -1638,12 +1686,13 @@ impl Stato {
         let coi_tasti = self.coi_tasti();
         z.finita(self.fuoco, coi_tasti, elenco)
     }
-    fn respawn(&self, z: &mut Tela, [x, y, w, h]: Riquadro) {
-        let y = y + h - 188.0;
-        let l = 84.0;
-        z.scritta(x + 4.0, y + 17.0, w - 2.0 * l - 20.0, misura("Respawn infinito", w - 2.0 * l - 20.0, &[20.0, 17.0]), false, "Respawn infinito");
-        for (k, (t, si)) in [("Spento", false), ("Acceso", true)].into_iter().enumerate() {
-            z.tastino([x + w - 2.0 * l - 6.0 + (l + 6.0) * k as f32, y, l, 34.0], t, self.s.respawn == si, Az::Respawn(si));
+    /// In alto, sempre in vista: a terra ci si rialza da soli, quante volte si vuole. `x`: dove finisce, a destra.
+    fn vite(&self, z: &mut Tela, [x, y, h]: [f32; 3]) {
+        let (l, t) = (90.0, "Vite infinite");
+        let da = x - 2.0 * l - 6.0;
+        z.scritta(da - 14.0 - largo(t, 20.0), y + h / 2.0, largo(t, 20.0) + 4.0, 20.0, false, t);
+        for (k, (t, si)) in [("Spente", false), ("Accese", true)].into_iter().enumerate() {
+            z.tastino([da + (l + 6.0) * k as f32, y + 4.0, l, h - 8.0], t, self.s.respawn == si, Az::Respawn(si));
         }
     }
     /// Sotto le difficolta', in fondo: sta sempre nello stesso punto, qualunque sia il boss.
@@ -1738,7 +1787,10 @@ pub unsafe fn apri(d: usize) -> bool {
     let passive = passive::tutte(&crate::tabelle::Gioco);
     let [armi, abilita, incantesimi, descrizioni] = tabella.poteri.quanti();
     scrivi(&format!("[arena] schede di {} armi e {} effetti; possibili: {armi} armi, {abilita} abilita', {incantesimi} incantesimi, {descrizioni} descrizioni; {} passive; {} ms", tabella.armi.len(), tabella.effetti.len(), passive.len(), ora.elapsed().as_millis()));
-    finestra::apri(&APERTA, d, Stato::nuovo(c, scelta, motore).con_tabella(tabella, passive), &FOTOGRAMMA);
+    let mut s = Stato::nuovo(c, scelta, motore).con_tabella(tabella, passive);
+    s.addosso = passive::addosso();
+    scrivi(&format!("[arena] condizioni accese dalle reliquie: {:?}", s.addosso));
+    finestra::apri(&APERTA, d, s, &FOTOGRAMMA);
     true
 }
 azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usize) -> (), {
@@ -2109,7 +2161,20 @@ mod prove {
             s.usa(Az::Conta(0, true));
         });
         s.usa(Az::Conta(6, true));
+        // senza la sua reliquia un conteggio non vale, e lo si dice
+        let c_e = |s: &Stato, t: &str| s.vista().quadro.0.iter().filter(|e| e.testo.as_deref().is_some_and(|x| x.contains(t))).count();
+        s.usa(Az::Gruppo(CONTEGGI));
+        fermo(&mut s);
+        assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "dai conteggi")), (CONTI.len(), 0));
+        s.addosso = vec![vec![7060001], vec![], vec![], vec![7060300], vec![], vec![]];
+        assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "Attacco +6% dai conteggi"), c_e(&s, "PV +3%")), (3, 1, 0));
         s.usa(Az::Reliquie(true));
+        assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "PV +3% dai conteggi")), (2, 1), "la quarta reliquia conta solo se sono sei");
+        for k in [0, 5, 8] {
+            s.fuoco = Some(Az::Conta(k, true));
+            assert_eq!(c_e(&s, "Vale con la reliquia"), 1);
+            raggiunge(&mut s, "conteggi");
+        }
         s.usa(Az::Respawn(true));
         assert!(s.s.sei_reliquie && s.s.respawn);
         assert_eq!((s.s.conteggi[0], s.s.conteggi[6]), (CONTI[0].massimo, 1));
@@ -2122,6 +2187,71 @@ mod prove {
         assert_eq!(Scelta::da(&x.testo(&s.c), &s.c).unwrap(), x);
         s.usa(Az::TogliPassive);
         assert_eq!(s.quante_passive(), 0);
+    }
+    /// Il tasto delle vite infinite si vede sempre, qualunque menu sia aperto, e dice com'e' messo.
+    #[test]
+    fn vite_infinite_sempre_in_vista() {
+        let mut s = pronto(None);
+        for m in [None, Some(0), Some(1), Some(2), Some(3)] {
+            s.allarga(m);
+            fermo(&mut s);
+            for si in [true, false] {
+                assert!(s.vista().zone.iter().any(|z| z.1 == Az::Respawn(si)), "{m:?}");
+                s.usa(Az::Respawn(si));
+                assert!(s.s.respawn == si && s.avviso.contains(if si { "accese" } else { "spente" }));
+            }
+        }
+    }
+    /// Nel terzo posto ci sono solo i malus, negli altri due solo i bonus. Le scelte di prima si rimettono a posto.
+    #[test]
+    fn terzo_posto_solo_malus() {
+        let mut s = pronto(None);
+        con_effetti(&mut s);
+        s.usa(Az::Lato(Lato::Effetti));
+        let nomi: Vec<u32> = s.c.effetti.iter().filter(|e| s.c.malus(e)).map(|e| e.id).collect();
+        assert!(nomi.len() > 20);
+        for k in 0..3 {
+            s.usa(Az::PostoEffetto(k));
+            let mut quanti = 0;
+            for _ in 0..s.categorie_effetti().len() {
+                for r in s.righe() {
+                    if let Cosa::Effetto(Some(e)) = r.cosa {
+                        assert!(e == 0 || nomi.contains(&e) == (k == POSTO_MALUS), "{k}: {}", r.testo);
+                        quanti += 1;
+                    }
+                }
+                s.usa(Az::Giro(1));
+            }
+            assert!(quanti > 10, "{k}: {quanti}");
+            s.testo = "riduc".into();
+            assert!(s.righe().iter().all(|r| matches!(r.cosa, Cosa::Effetto(Some(e)) if nomi.contains(&e) == (k == POSTO_MALUS))));
+            s.pulisci();
+            raggiunge(&mut s, "posto degli effetti");
+        }
+        assert_eq!((s.nome_effetto(0, Some(0)), s.nome_effetto(2, Some(0))), ("Nessun effetto".into(), "Nessun malus".into()));
+        let a = s.arma().unwrap();
+        let malus = *a.gruppo.iter().find(|e| nomi.contains(e)).unwrap();
+        let bonus = *a.gruppo.iter().find(|e| !nomi.contains(e)).unwrap();
+        s.s.effetti[0] = [Some(malus), Some(bonus), None];
+        s.sistema();
+        assert_eq!(s.s.effetti[0], [None, Some(bonus), Some(malus)]);
+        s.s.effetti[0] = [None, None, Some(bonus)];
+        s.sistema();
+        assert_eq!(s.s.effetti[0], [None; 3], "un bonus non puo' stare al posto del malus");
+    }
+    #[test]
+    fn frasi_e_lettere() {
+        assert_eq!([frase("aumenta l'attacco"), frase(" Già a posto. "), frase("è così"), frase("")], ["Aumenta l'attacco.", "Già a posto.", "È così.", ""]);
+        assert_eq!([0.0, 1.0, 14.9, 15.0, 30.0, 45.0, 60.0, 72.0, 73.0, 200.0].map(lettera), ["-", "E", "E", "D", "C", "B", "A", "A", "S", "S"]);
+        // nella scheda ci sono sempre cinque attributi, ognuno con la sua lettera
+        let mut s = pronto(None);
+        con_effetti(&mut s);
+        fermo(&mut s);
+        let n = s.numeri();
+        for k in 0..5 {
+            let t = format!("{}</font>", lettera(n.scala[k]));
+            assert!(s.vista().quadro.0.iter().any(|e| e.testo.as_deref().is_some_and(|x| x.contains(&format!("{} ", SCALE[k])) && (x.ends_with(&t) || x.ends_with(lettera(n.scala[k]))))), "{}", SCALE[k]);
+        }
     }
     #[test]
     fn effetti_giusti_per_l_arma() {
@@ -2398,6 +2528,11 @@ mod prove {
         fermo(&mut s);
         foto(&s, "effetti");
         s.scegli(Cosa::Effetto(Some(8110702)));
+        s.usa(Az::PostoEffetto(2));
+        s.fuoco = Some(Az::Riga(4));
+        fermo(&mut s);
+        foto(&s, "malus");
+        s.usa(Az::PostoEffetto(1));
         s.usa(Az::Rarita(1));
         s.fuoco = Some(Az::Aggiusta);
         fermo(&mut s);
@@ -2406,13 +2541,17 @@ mod prove {
         (0..6).for_each(|i| {
             s.usa(Az::Riga(i));
         });
+        s.addosso = vec![vec![7060001], vec![7060101]];
         s.usa(Az::Conta(0, true));
         s.fuoco = Some(Az::Riga(4));
         fermo(&mut s);
         foto(&s, "passive");
         s.usa(Az::Gruppo(CONTEGGI));
+        s.usa(Az::Conta(5, true));
+        s.usa(Az::Conta(6, true));
         fermo(&mut s);
         foto(&s, "conteggi");
+        s.usa(Az::Respawn(true));
         s.allarga(Some(1));
         fermo(&mut s);
         foto(&s, "difficolta");

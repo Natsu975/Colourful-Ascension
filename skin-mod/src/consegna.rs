@@ -1,7 +1,7 @@
 //! Livello, armi coi loro effetti e ampolle: nella stanza prima del boss ognuno riceve i suoi, una volta sola.
 //! Il motore dice quando ci si e' arrivati; a dare tutto pensa il gioco, con le sue funzioni e nel suo filo.
 use crate::{
-    arena_dati::{Catalogo, Posto, Rarita, Scelta, SCELTE},
+    arena_dati::{Catalogo, Posto, Rarita, Scelta, POSTO_MALUS, SCELTE},
     boss::a_caso,
     gioco::*,
     passive,
@@ -9,6 +9,7 @@ use crate::{
     scrivi, tabelle,
 };
 use std::{
+    collections::HashSet,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
@@ -45,9 +46,12 @@ pub struct Consegna {
     livello: u32,
     /// Una per posto della finestra; un posto senza arma resta a mani nude. Niente = si tengono le armi di partenza.
     armi: Option<Vec<Option<Arma>>>,
-    /// Bonus permanenti, e gli effetti dei conteggi.
+    /// Bonus permanenti, e quante cose fatte: di queste valgono solo quelle con la loro reliquia addosso.
     passive: Vec<u32>,
     conteggi: Vec<u32>,
+    sei_reliquie: bool,
+    /// Gli effetti che sono malus: in un'arma rossa ce n'e' sempre uno.
+    malus: HashSet<i32>,
     pub respawn: bool,
 }
 /// Destra 1, 2, 3 e sinistra 1, 2, 3: il posto che hanno nel gioco.
@@ -74,7 +78,7 @@ impl Consegna {
             _ => una(),
         }).collect();
         // a mani nude su tutti e sei i posti non si combatte: restano le armi di partenza
-        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: passive::effetti_dei_conti(&s.conteggi), respawn: s.respawn }
+        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: s.conteggi.to_vec(), sei_reliquie: s.sei_reliquie, malus: p.malus(c), respawn: s.respawn }
     }
 }
 
@@ -144,7 +148,20 @@ fn incantesimi(scelti: [Option<u32>; 3], usciti: [i32; 2], mut ancora: impl FnMu
     }
     m
 }
-unsafe fn ricetta(a: &Arma) -> Ricetta {
+/// Gli effetti scelti al posto di quelli usciti. Il malus scelto, che nella finestra e' il terzo, sostituisce quello uscito
+/// dovunque sia, cosi' un'arma rossa ne ha sempre uno solo. I posti vuoti vanno in fondo.
+fn effetti(scelti: [Option<u32>; 3], usciti: [i32; 3], malus: &HashSet<i32>) -> [i32; 3] {
+    let dove = usciti.iter().position(|e| malus.contains(e)).unwrap_or(POSTO_MALUS);
+    let mut v = usciti;
+    for (k, posto) in (0..3).filter(|p| *p != dove).chain([dove]).enumerate() {
+        if let Some(e) = scelti[k] {
+            v[posto] = if e == 0 { -1 } else { e as i32 };
+        }
+    }
+    v.sort_by_key(|e| *e <= 0);
+    v
+}
+unsafe fn ricetta(a: &Arma, malus: &HashSet<i32>) -> Ricetta {
     let mut r = Ricetta([0; 24]);
     let vuota = f::<unsafe extern "system" fn(*mut Ricetta) -> usize>(0x6c0c10);
     vuota(&mut r);
@@ -169,11 +186,8 @@ unsafe fn ricetta(a: &Arma) -> Ricetta {
     r.0[5..7].copy_from_slice(&magie);
     r.0[1] = a.poteri[0].map_or(r.0[1], |x| x as i32);
     r.0[0] = a.id as i32;
-    for (k, e) in a.effetti.iter().enumerate() {
-        if let Some(e) = e {
-            r.0[2 + k] = if *e == 0 { -1 } else { *e as i32 };
-        }
-    }
+    let v = effetti(a.effetti, [r.0[2], r.0[3], r.0[4]], malus);
+    r.0[2..5].copy_from_slice(&v);
     if !valida(&r) {
         // l'abilita' uscita dalla riga puo' non andare d'accordo con l'elemento: resta quella dell'arma
         r.0[1] = -1;
@@ -200,8 +214,8 @@ unsafe fn in_mano(borsa: usize, mano: i32) -> Option<u32> {
     let codice = if i >= 0 { codice_di(borsa + 0x1c8, i) } else { u32::MAX };
     (codice >> 28 == 0 && codice != MANI_NUDE).then_some(codice)
 }
-unsafe fn metti_in_mano(borsa: usize, mano: i32, a: &Arma) -> Result<(), String> {
-    let r = ricetta(a);
+unsafe fn metti_in_mano(borsa: usize, mano: i32, a: &Arma, malus: &HashSet<i32>) -> Result<(), String> {
+    let r = ricetta(a, malus);
     let mut codice = [0u32; 4];
     f::<unsafe extern "system" fn(usize, *mut u32, *const Ricetta) -> usize>(0x6a08b0)(leggi(rva(FABBRICA)), codice.as_mut_ptr(), &r);
     if codice[0] == 0 {
@@ -242,19 +256,19 @@ unsafe fn dai(c: &Consegna) -> bool {
         }
         for (posto, a) in armi.iter().enumerate() {
             let Some(a) = a else { continue };
-            let r = metti_in_mano(borsa, mano(posto), a);
+            let r = metti_in_mano(borsa, mano(posto), a, &c.malus);
             scrivi(&format!("[consegna] posto {}, arma {} dalla riga {}, rossa {}, effetti {:?}, abilita' e incantesimi {:?}: {r:?}", posto + 1, a.id, a.riga, a.rossa, a.effetti, a.poteri));
         }
     }
-    bonus(c, corpo);
-    if c.armi.is_some() || !c.passive.is_empty() || !c.conteggi.is_empty() {
+    if bonus(c, corpo) || c.armi.is_some() {
         f::<unsafe extern "system" fn(usize)>(0x66eff0)(corpo);
     }
     ampolle(io, borsa);
     true
 }
 /// Le passive, come quando si raccolgono in partita (0x57a0f0): l'effetto sul personaggio e la voce fra i bonus nel menu.
-unsafe fn bonus(c: &Consegna, corpo: usize) {
+/// Poi i conteggi, solo quelli con la loro reliquia. Vero se ha dato qualcosa.
+unsafe fn bonus(c: &Consegna, corpo: usize) -> bool {
     let effetto = f::<unsafe extern "system" fn(usize, i32, u8)>(0x3c7fd0);
     for id in &c.passive {
         let Some(e) = passive::effetto_di(*id).filter(|e| *e > 0) else {
@@ -267,10 +281,11 @@ unsafe fn bonus(c: &Consegna, corpo: usize) {
             f::<unsafe extern "system" fn(usize, u32, u8)>(0x7c5080)(menu, *id, 0);
         }
     }
-    c.conteggi.iter().for_each(|e| effetto(corpo, *e as i32, 0));
-    if !c.passive.is_empty() || !c.conteggi.is_empty() {
-        scrivi(&format!("[consegna] passive {:?}, effetti dei conteggi {:?}", c.passive, c.conteggi));
-    }
+    let reliquie = passive::addosso();
+    let conti = passive::effetti_dei_conti(&c.conteggi, &passive::accese(&reliquie, c.sei_reliquie));
+    conti.iter().for_each(|e| effetto(corpo, *e as i32, 0));
+    scrivi(&format!("[consegna] passive {:?}, conteggi {:?}, reliquie {reliquie:?} (sei: {}): effetti {conti:?}", c.passive, c.conteggi, c.sei_reliquie));
+    !c.passive.is_empty() || !conti.is_empty()
 }
 /// Porta le ampolle a `AMPOLLE` e le riempie.
 unsafe fn ampolle(io: usize, borsa: usize) {
@@ -351,6 +366,19 @@ mod prove {
         assert_eq!(incantesimi([None, Some(3), None], [3, 3], || [3, 3]), [3, 3]);
     }
     #[test]
+    fn il_malus_al_suo_posto() {
+        let malus = HashSet::from([90, 91]);
+        let e = |s, u| effetti(s, u, &malus);
+        assert_eq!(e([None; 3], [90, 1, 2]), [90, 1, 2], "niente di scelto: resta com'e' uscita");
+        assert_eq!(e([Some(5), Some(6), None], [90, 1, 2]), [90, 5, 6], "i due bonus non tolgono il malus uscito");
+        assert_eq!(e([Some(5), None, Some(91)], [90, 1, 2]), [91, 5, 2]);
+        assert_eq!(e([Some(5), None, Some(91)], [1, 2, 90]), [5, 2, 91]);
+        assert_eq!(e([None, None, Some(0)], [1, 90, 2]), [1, 2, -1]);
+        // un'arma normale: un effetto solo, e il malus finisce subito dopo
+        assert_eq!(e([Some(5), None, None], [1, -1, -1]), [5, -1, -1]);
+        assert_eq!(e([Some(0), None, Some(91)], [1, -1, -1]), [91, -1, -1]);
+    }
+    #[test]
     fn dalla_scelta() {
         let c = catalogo(true);
         let a = c.armi.iter().find(|a| a.effetti == 3 && !a.varianti.is_empty()).unwrap();
@@ -358,11 +386,12 @@ mod prove {
         s.livello = 9;
         let p = Pronte::default();
         // armi di partenza
-        assert_eq!(Consegna::con(&s, &c, &p), Consegna { livello: 9, armi: None, passive: vec![], conteggi: vec![], respawn: false });
-        // anche con le armi di partenza le passive arrivano
-        (s.passive, s.conteggi[0]) = (vec![8000000], 2);
         let v = Consegna::con(&s, &c, &p);
-        assert_eq!((v.armi, v.passive, v.conteggi), (None, vec![8000000], vec![7069004]));
+        assert!(v.livello == 9 && v.armi.is_none() && v.passive.is_empty() && v.conteggi.iter().all(|n| *n == 0) && !v.respawn && !v.sei_reliquie);
+        // anche con le armi di partenza le passive arrivano
+        (s.passive, s.conteggi[0], s.sei_reliquie) = (vec![8000000], 2, true);
+        let v = Consegna::con(&s, &c, &p);
+        assert_eq!((v.armi, v.passive, v.conteggi[0], v.sei_reliquie), (None, vec![8000000], 2, true));
         // scelte: ognuna alla sua rarita', posti vuoti a mani nude, casuale mai vuota
         s.modo = SCELTE;
         assert_eq!(Consegna::con(&s, &c, &p).armi, None, "tutto vuoto: restano quelle di partenza");

@@ -63,15 +63,23 @@ pub struct Pronta {
 pub struct Pronte {
     righe: HashMap<i32, Pronta>,
     migliori: HashMap<u32, (bool, i32)>,
+    effetti: HashMap<i32, Vec<u32>>,
 }
 fn i(r: &[u8], o: usize) -> i32 {
     r.get(o..o + 4).map_or(0, |x| i32::from_le_bytes(x.try_into().unwrap()))
 }
 impl Pronte {
     pub fn da(t: &dyn Tavole) -> Pronte {
-        Self::con(t.tutte(ARMI_PRONTE, 0x30).into_iter().map(|(n, r)| {
+        let effetti = gruppi(t, GRUPPI_EFFETTI);
+        let p = Self::con(t.tutte(ARMI_PRONTE, 0x30).into_iter().map(|(n, r)| {
             (n, Pronta { vale: r[0] == 1, arma: i(&r, 4) as u32, abilita: i(&r, 8), effetti: [0xc, 0x10, 0x14].map(|o| i(&r, o)), rossi: [0x24, 0x28, 0x2c].map(|o| i(&r, o)), incantesimi: [0x1c, 0x20].map(|o| i(&r, o)) })
-        }))
+        }));
+        Pronte { effetti, ..p }
+    }
+    /// I malus: quelli del catalogo, e gli altri che escono dagli stessi gruppi (piu' forti, o che il catalogo non ha).
+    pub fn malus(&self, c: &Catalogo) -> HashSet<i32> {
+        let noti: HashSet<u32> = c.effetti.iter().filter(|e| c.malus(e)).map(|e| e.id).collect();
+        self.effetti.values().filter(|g| g.iter().any(|e| noti.contains(e))).flatten().chain(&noti).map(|e| *e as i32).collect()
     }
     pub fn con(v: impl IntoIterator<Item = (i32, Pronta)>) -> Pronte {
         let righe: HashMap<i32, Pronta> = v.into_iter().collect();
@@ -80,7 +88,7 @@ impl Pronte {
             let q = (!p.vale, *n);
             migliori.entry(p.arma).and_modify(|m| *m = q.min(*m)).or_insert(q);
         }
-        Pronte { righe, migliori }
+        Pronte { righe, migliori, effetti: HashMap::new() }
     }
     /// La riga dell'arma, quella della stessa arma senza elemento, o la prima fatta con quest'arma; -1 = nessuna.
     pub fn riga_di(&self, id: u32, base: u32) -> i32 {
@@ -272,6 +280,16 @@ pub mod prove {
         let gruppi = c.armi.iter().map(|a| (a.id as i32, a.gruppo.iter().copied().step_by(2).collect())).collect();
         p.uscite = Uscite::con(gruppi, c.armi.iter().map(|a| (a.id, crate::trovare::Uscita { gradino: 0, effetti: [a.id as i32, -1, -1], rossi: if p.di(a.id).rossi.is_some() { [a.id as i32; 3] } else { [-1; 3] } })));
         p
+    }
+    /// Nei gruppi dei malus non ci sono bonus, e si riconoscono anche i malus che il catalogo non ha.
+    #[test]
+    fn malus_veri() {
+        let Some(t) = copia() else { return };
+        let c = catalogo(true);
+        let m = Pronte::da(&t).malus(&c);
+        println!("malus: {}", m.len());
+        assert!((50..80).contains(&m.len()) && [8760000, 8810050, 6851011].iter().all(|e| m.contains(e)));
+        assert!(c.effetti.iter().all(|e| c.malus(e) == m.contains(&(e.id as i32))));
     }
     #[test]
     fn righe_delle_armi() {

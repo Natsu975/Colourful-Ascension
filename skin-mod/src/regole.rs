@@ -1,5 +1,5 @@
 //! Regole che valgono solo nelle spedizioni partite dall'arena: quante reliquie contano, e la chiusura che non vale come
-//! una caccia (niente premi, niente vittoria registrata).
+//! una caccia (niente premi, niente vittoria registrata, niente schermata dei risultati).
 use crate::{gioco::*, motore::dall_arena, scrivi};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
@@ -41,11 +41,20 @@ unsafe extern "system" fn premi(vinta: u8, punti: u32) {
         f::<unsafe extern "system" fn(u8, u32)>(0x1fd620)(vinta, punti)
     }
 }
+/// Di quale caccia mostrare i risultati: con 0 il gioco salta tutte le schermate e torna subito alla Tavola Rotonda.
+unsafe extern "system" fn risultati() -> u32 {
+    if dall_arena() {
+        scrivi("[regole] arena: schermata dei risultati saltata");
+        return 0;
+    }
+    f::<unsafe extern "system" fn() -> u32>(0x1fea00)()
+}
 pub fn installa() -> Result<(), String> {
     // prima i pezzi dentro la chiusura: a meta' si perde solo il premio dell'arena
     devia_chiamata(0xc32971, 0x1fd620, premi as *const () as usize)?;
     devia_chiamata(0xc3289f, 0xaff030, registra as *const () as usize)?;
     devia_chiamata(0xc381e4, 0xc322e0, chiusura as *const () as usize)?;
+    devia_chiamata(0xc293f7, 0x1fea00, risultati as *const () as usize)?;
     devia_chiamata(0x4feaf4, 0x1fe740, spedizione as *const () as usize)
 }
 

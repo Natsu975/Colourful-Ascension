@@ -16,6 +16,6 @@
 2. Ognuno apre l'Arena, sceglie le sue armi e preme Avvia. Boss e difficoltà sono di chi ospita.
 3. Se qualcosa non va servono da tutti le righe `[motore]`, `[arena]`, `[boss]` e `[consegna]` di `Italiano e reliquie/skin/dll/skin_personalizzate.log`.
 ## Verificato
-- **In gioco, da soli:** arrivo al Colosseo in circa 9 secondi, boss scelto col suo nome, livello da 1 a 15, armi coi tre effetti scelti, fiaschette da 3 a 7, ritorno alla Tavola Rotonda dopo la sconfitta.
+- **In gioco, da soli:** arrivo al Colosseo in circa 9 secondi, boss scelto col suo nome, livello da 1 a 15, armi coi tre effetti scelti, fiaschette da 3 a 7, ritorno alla Tavola Rotonda dopo la sconfitta. Gladius si affronta nella sua arena. Incantesimi scelti a mano: il bastone ha proprio quei due.
 - **Solo con le prove automatiche:** gli altri boss del Colosseo, scritti nella tua mappa e riletti.
-- **Mai provato in gioco:** boss del giorno 3 partendo dall'Arena, profondità, abilità e incantesimi scelti a mano, vittoria, e tutto quello che riguarda il gruppo.
+- **Mai provato in gioco:** profondità, abilità scelte a mano, vittoria, gli altri boss del giorno 3 e tutto quello che riguarda il gruppo.

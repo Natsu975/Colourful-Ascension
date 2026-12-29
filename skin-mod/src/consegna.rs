@@ -10,7 +10,10 @@ use crate::{
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+        Mutex,
+    },
 };
 
 const DATI: usize = 0x3c078d0;
@@ -45,6 +48,7 @@ pub struct Consegna {
     /// Bonus permanenti, e gli effetti dei conteggi.
     passive: Vec<u32>,
     conteggi: Vec<u32>,
+    pub respawn: bool,
 }
 /// Destra 1, 2, 3 e sinistra 1, 2, 3: il posto che hanno nel gioco.
 fn mano(posto: usize) -> i32 {
@@ -70,7 +74,7 @@ impl Consegna {
             _ => una(),
         }).collect();
         // a mani nude su tutti e sei i posti non si combatte: restano le armi di partenza
-        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: passive::effetti_dei_conti(&s.conteggi) }
+        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: passive::effetti_dei_conti(&s.conteggi), respawn: s.respawn }
     }
 }
 
@@ -82,6 +86,25 @@ pub fn chiedi(c: Consegna) {
 pub fn lascia_stare() {
     *ASPETTA.lock().unwrap() = None;
 }
+/// La Grazia corroborante del gioco: a terra ci si rialza da soli. Finche' ce l'hai addosso vale di nuovo.
+const GRAZIA: i32 = 540155;
+static RIALZA: AtomicBool = AtomicBool::new(false);
+pub fn rialza(si: bool) {
+    if RIALZA.swap(si, SeqCst) != si {
+        scrivi(&format!("[consegna] respawn infinito: {}", if si { "acceso" } else { "spento" }));
+    }
+}
+/// Rimette la grazia se manca. Solo da vivi: a terra ci sta pensando il gioco.
+unsafe fn grazia() {
+    let (io, corpo) = (leggi(leggi(rva(DATI)) + 8), leggi(leggi(rva(MONDO)) + 0x174e8));
+    if io == 0 || corpo == 0 || leggi(corpo + 0x190) == 0 || leggi(io + 0x10) & 0xffff_ffff == 0 {
+        return;
+    }
+    if f::<unsafe extern "system" fn(usize, i32) -> u8>(0x3d2100)(corpo, GRAZIA) == 0 {
+        f::<unsafe extern "system" fn(usize, i32, u8)>(0x3c7fd0)(corpo, GRAZIA, 0);
+        scrivi("[consegna] grazia data");
+    }
+}
 /// Ogni fotogramma, finiti i personaggi: qui si possono usare le funzioni del gioco.
 unsafe extern "system" fn giro(a: usize) -> usize {
     let r = f::<unsafe extern "system" fn(usize) -> usize>(0x4f12c0)(a);
@@ -91,8 +114,12 @@ unsafe extern "system" fn giro(a: usize) -> usize {
             *c = None;
         }
     }
+    if RIALZA.load(SeqCst) && GIRI.fetch_add(1, SeqCst) % 60 == 0 {
+        let _ = catch_unwind(|| grazia());
+    }
     r
 }
+static GIRI: AtomicU32 = AtomicU32::new(0);
 
 /// Descrizione di un'arma da creare: 0 numero, 1 abilita' (-1 = la sua), 2-4 effetti, 5 e 6 incantesimi.
 #[repr(C, align(16))]
@@ -331,7 +358,7 @@ mod prove {
         s.livello = 9;
         let p = Pronte::default();
         // armi di partenza
-        assert_eq!(Consegna::con(&s, &c, &p), Consegna { livello: 9, armi: None, passive: vec![], conteggi: vec![] });
+        assert_eq!(Consegna::con(&s, &c, &p), Consegna { livello: 9, armi: None, passive: vec![], conteggi: vec![], respawn: false });
         // anche con le armi di partenza le passive arrivano
         (s.passive, s.conteggi[0]) = (vec![8000000], 2);
         let v = Consegna::con(&s, &c, &p);

@@ -1,5 +1,5 @@
 //! Arena: catalogo, scelta e stato. L'accordo col motore e' in arena/LEGGIMI.md: ci si parla solo con questi file.
-use crate::passive::{insieme, CONTI};
+use crate::passive::{ammessa, insieme, CONTI};
 use std::{collections::BTreeMap, path::PathBuf};
 
 // ---- JSON, quanto basta per questi file ----
@@ -319,10 +319,14 @@ pub struct Scelta {
     pub passive: Vec<u32>,
     /// Quante cose fatte, nell'ordine di `passive::CONTI`.
     pub conteggi: [u32; CONTI.len()],
+    /// Valgono tutte e sei le reliquie, come nella Profondita', o solo le prime tre.
+    pub sei_reliquie: bool,
+    /// Ci si rialza ogni volta.
+    pub respawn: bool,
 }
 impl Scelta {
     pub fn vuota(c: &Catalogo) -> Self {
-        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()] }
+        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()], sei_reliquie: false, respawn: false }
     }
     pub fn da(t: &str, c: &Catalogo) -> Option<Self> {
         let j = J::leggi(t)?;
@@ -358,6 +362,8 @@ impl Scelta {
         }
         s.passive = j.di("passive").lista().iter().filter_map(J::num).collect();
         s.conteggi.iter_mut().zip(j.di("conteggi").lista()).for_each(|(n, x)| *n = x.num().unwrap_or(0));
+        s.sei_reliquie = j.di("reliquie").num() == Some(6);
+        s.respawn = j.di("respawn").si() == Some(true);
         s.sistema(c);
         Some(s)
     }
@@ -389,7 +395,7 @@ impl Scelta {
         }
         let mut viste: Vec<u32> = vec![];
         self.passive.retain(|p| {
-            let nuova = viste.iter().all(|v| v != p && insieme(*v, *p));
+            let nuova = ammessa(*p) && viste.iter().all(|v| v != p && insieme(*v, *p));
             viste.extend(nuova.then_some(*p));
             nuova
         });
@@ -422,8 +428,8 @@ impl Scelta {
         }).collect();
         let numeri = |v: &[u32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
         format!(
-            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
-            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
+            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
+            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
     }
 }
 /// Lo stesso effetto, o uno della stessa famiglia, e' gia' in un altro posto?
@@ -509,7 +515,7 @@ pub mod prove {
         s.effetti[0] = [Some(tre.gruppo[0]), None, Some(0)];
         s.poteri[0] = [Some(4170), None, Some(6420)];
         s.rarita[0] = Rarita::Piu(1);
-        (s.passive, s.conteggi[0]) = (vec![8000000, 9000001], 3);
+        (s.passive, s.conteggi[0], s.sei_reliquie, s.respawn) = (vec![8000000, 9000001], 3, true, true);
         let t = s.testo(&c);
         assert_eq!(Scelta::da(&t, &c).unwrap(), s);
         assert_eq!(J::leggi(&t).unwrap().di("versione"), &J::Num(2.0));
@@ -535,9 +541,9 @@ pub mod prove {
         s.poteri[1] = [Some(4170), None, None];
         // rarita' di un'arma che non c'e' o troppo alta, passive doppie o che non stanno insieme, conteggi di troppo
         s.rarita[..3].copy_from_slice(&[Rarita::Piu(9), Rarita::Rossa, Rarita::Piu(1)]);
-        (s.passive, s.conteggi[0]) = (vec![8000000, 9000001, 8000000, 9000002], 99);
+        (s.passive, s.conteggi[0]) = (vec![8000000, 9000001, 8000000, 9000002, 9100010], 99);
         s.sistema(&c);
-        assert_eq!((&s.rarita[..], &s.passive[..], s.conteggi[0]), (&[Rarita::Sua; 6][..], &[8000000, 9000001][..], 3));
+        assert_eq!((&s.rarita[..], &s.passive[..], s.conteggi[0]), (&[Rarita::Sua; 6][..], &[8000000, 9000001][..], 7));
         assert_eq!(s.poteri[..2], [[Some(4170), None, Some(6420)], [None; 3]]);
         assert_eq!(s.effetti[..3], [[Some(tre.gruppo[0]), None, Some(0)], [None; 3], [None; 3]]);
     }

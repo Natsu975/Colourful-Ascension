@@ -107,6 +107,9 @@ pub enum Az {
     /// Un conteggio in su o in giu'.
     Conta(usize, bool),
     TogliPassive,
+    /// Tutte e sei le reliquie, o solo tre.
+    Reliquie(bool),
+    Respawn(bool),
     Conferma,
 }
 /// Perche' l'arma scelta in partita non si trova, e come fare.
@@ -856,6 +859,8 @@ impl Stato {
                 let n = &mut self.s.conteggi[k];
                 *n = if su { (*n + 1).min(CONTI[k].massimo) } else { n.saturating_sub(1) };
             }
+            Az::Reliquie(si) => self.s.sei_reliquie = si,
+            Az::Respawn(si) => self.s.respawn = si,
             Az::TogliPassive => {
                 self.s.passive.clear();
                 self.s.conteggi = Default::default();
@@ -1064,6 +1069,10 @@ impl Stato {
                 grande(z, &mut y, self.altri().unwrap_or(&self.c.difficolta[self.s.difficolta].1));
                 z.scritta(x, y + 14.0, w, 17.0, true, &format!("Tu al livello {}", self.s.livello));
                 y += 23.0;
+                if self.s.respawn {
+                    z.scritta(x, y + 14.0, w, 17.0, true, "Respawn infinito");
+                    y += 23.0;
+                }
             }
             0 if self.solo_ospite() => grande(z, &mut y, "Decide chi ospita"),
             0 if self.s.segue => {
@@ -1084,6 +1093,8 @@ impl Stato {
             3 => {
                 let n = self.quante_passive();
                 grande(z, &mut y, &match n { 0 => "Nessuna".into(), 1 => "1 attiva".into(), n => format!("{n} attive") });
+                z.scritta(x, y + 14.0, w, 17.0, true, if self.s.sei_reliquie { "6 reliquie" } else { "3 reliquie" });
+                y += 30.0;
                 let nomi = self.s.passive.iter().filter_map(|p| self.passiva(*p)).map(|p| p.nome.as_str());
                 let conti = CONTI.iter().zip(&self.s.conteggi).filter(|x| *x.1 > 0).map(|x| x.0.nome);
                 for t in nomi.chain(conti).take(12) {
@@ -1479,13 +1490,10 @@ impl Stato {
             for (k, (c, n)) in CONTI.iter().zip(self.s.conteggi).enumerate() {
                 let r = y2 + 45.0 * k as f32;
                 z.linea(P::Tenue, x + 8.0, r + 43.0, sin - 16.0);
-                z.scritta(x + 12.0, r + 21.0, sin - 330.0, misura(c.nome, sin - 330.0, &[19.0, 16.0]), n == 0, c.nome);
-                let vale = match &c.da {
-                    passive::Da::Attacco(p) => format!("Attacco +{}%", p * n),
-                    passive::Da::Gradini(_, dice) => dice(n),
-                };
+                z.scritta(x + 12.0, r + 21.0, sin - 356.0, misura(c.nome, sin - 356.0, &[19.0, 16.0]), n == 0, c.nome);
                 if n > 0 {
-                    z.colorata(x + sin - 312.0, r + 21.0, 150.0, 16.0, VERDE, &vale);
+                    let vale = c.dice(n);
+                    z.colorata(x + sin - 338.0, r + 21.0, 180.0, misura(&vale, 180.0, &[16.0, 14.5]), VERDE, &vale);
                 }
                 z.tastino([x + sin - 150.0, r + 5.0, 34.0, 32.0], "−", false, Az::Conta(k, false));
                 z.centro([x + sin - 112.0, r + 5.0, 70.0, 32.0], 18.0, &format!("{n} / {}", c.massimo));
@@ -1497,24 +1505,29 @@ impl Stato {
         z.filo(x + sin + 22.0, y, h);
         // a destra cosa si e' scelto, e cosa fa quella sotto il puntatore
         let (dx, dw) = (x + sin + 44.0, w - sin - 44.0);
-        z.titolo(dx, y, dw, "Attive");
+        z.titolo(dx, y, dw, "Le tue reliquie");
+        let l = (dw - 8.0) / 2.0;
+        for (k, (t, si)) in [("3, normali", false), ("6, Profondità", true)].into_iter().enumerate() {
+            z.tastino([dx + (l + 8.0) * k as f32, y + 46.0, l, 34.0], t, self.s.sei_reliquie == si, Az::Reliquie(si));
+        }
+        z.titolo(dx, y + 96.0, dw, "Attive");
         let mut v: Vec<(String, String)> = self.s.passive.iter().filter_map(|p| self.passiva(*p)).map(|p| (p.immagine(), p.nome.clone())).collect();
         if passive::attacco(&self.s.conteggi) > 0 {
             v.push((String::new(), format!("Attacco +{}% dai conteggi", passive::attacco(&self.s.conteggi))));
         }
-        v.extend(CONTI.iter().zip(self.s.conteggi).filter(|x| x.1 > 0).filter_map(|(c, n)| if let passive::Da::Gradini(_, dice) = &c.da { Some((String::new(), format!("{} dai conteggi", dice(n)))) } else { None }));
-        let posti = 9;
+        v.extend(CONTI.iter().zip(self.s.conteggi).filter_map(|(c, n)| Some((String::new(), format!("{} dai conteggi", c.altro(n)?)))));
+        let posti = 6;
         for (k, (icona, nome)) in v.iter().take(if v.len() > posti { posti - 1 } else { posti }).enumerate() {
-            let r = y + 48.0 + 34.0 * k as f32;
+            let r = y + 144.0 + 34.0 * k as f32;
             if !icona.is_empty() {
                 z.icona(dx, r, 28.0, icona);
             }
             z.scritta(dx + 36.0, r + 14.0, dw - 36.0, misura(nome, dw - 36.0, &[17.0, 14.5]), false, nome);
         }
         if v.is_empty() {
-            Self::spiega(z, [dx, y + 60.0, dw], 4, "Nessuna. Quelle che scegli ti arrivano addosso nella stanza prima del boss.");
+            Self::spiega(z, [dx, y + 156.0, dw], 4, "Nessuna. Quelle che scegli ti arrivano addosso nella stanza prima del boss.");
         } else if v.len() > posti {
-            z.scritta(dx + 36.0, y + 62.0 + 34.0 * (posti - 1) as f32, dw - 36.0, 17.0, true, &format!("e altre {}", v.len() - posti + 1));
+            z.scritta(dx + 36.0, y + 158.0 + 34.0 * (posti - 1) as f32, dw - 36.0, 17.0, true, &format!("e altre {}", v.len() - posti + 1));
         }
         if let Some(p) = if let Some(Cosa::Passiva(p)) = self.sotto() { self.passiva(p) } else { None } {
             for (k, t) in a_capo(&p.nome, 17.0, dw, 2).iter().enumerate() {
@@ -1598,6 +1611,7 @@ impl Stato {
                                 z.scritta(r[0] + 16.0, r[1] + 24.0, r[2] - 30.0, 20.0, self.altri().is_some(), &self.c.difficolta[d].1);
                                 z.zone.push((r, Az::Diff(d)));
                             }
+                            self.respawn(&mut z, interno);
                             self.livelli(&mut z, interno);
                         }
                         2 => elenco = self.largo_armi(&mut z, interno),
@@ -1623,6 +1637,14 @@ impl Stato {
         }
         let coi_tasti = self.coi_tasti();
         z.finita(self.fuoco, coi_tasti, elenco)
+    }
+    fn respawn(&self, z: &mut Tela, [x, y, w, h]: Riquadro) {
+        let y = y + h - 188.0;
+        let l = 84.0;
+        z.scritta(x + 4.0, y + 17.0, w - 2.0 * l - 20.0, misura("Respawn infinito", w - 2.0 * l - 20.0, &[20.0, 17.0]), false, "Respawn infinito");
+        for (k, (t, si)) in [("Spento", false), ("Acceso", true)].into_iter().enumerate() {
+            z.tastino([x + w - 2.0 * l - 6.0 + (l + 6.0) * k as f32, y, l, 34.0], t, self.s.respawn == si, Az::Respawn(si));
+        }
     }
     /// Sotto le difficolta', in fondo: sta sempre nello stesso punto, qualunque sia il boss.
     fn livelli(&self, z: &mut Tela, [x, y, w, h]: Riquadro) {
@@ -2087,6 +2109,9 @@ mod prove {
             s.usa(Az::Conta(0, true));
         });
         s.usa(Az::Conta(6, true));
+        s.usa(Az::Reliquie(true));
+        s.usa(Az::Respawn(true));
+        assert!(s.s.sei_reliquie && s.s.respawn);
         assert_eq!((s.s.conteggi[0], s.s.conteggi[6]), (CONTI[0].massimo, 1));
         s.fuoco = Some(Az::Riga(1));
         for m in [None, Some(0), Some(2), Some(3)] {

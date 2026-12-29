@@ -246,7 +246,7 @@ const QUANTI: usize = 0x49;
 unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
     let vera = f::<unsafe extern "system" fn(usize, usize) -> u8>(0xb67cc0);
     let byte = |o: usize| *((impostazioni + o) as *const u8);
-    if !crate::motore::dall_arena() || byte(QUANTI) == 2 {
+    if !crate::motore::verso_l_arena() || byte(QUANTI) == 2 {
         return vera(a, impostazioni);
     }
     let mut copia = *(impostazioni as *const [usize; IMPOSTAZIONI]);

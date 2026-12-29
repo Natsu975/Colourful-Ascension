@@ -26,6 +26,7 @@ mod parti;
 mod passive;
 mod poteri;
 mod preset;
+mod regole;
 mod reliquia;
 mod reliquia_memoria;
 mod reliquie;

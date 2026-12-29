@@ -6,7 +6,7 @@ use crate::{
     boss::{self, Dove},
     cartella_dll, consegna,
     gioco::*,
-    grado, scrivi, spedizioni,
+    grado, regole, scrivi, spedizioni,
 };
 use std::{
     sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex},
@@ -141,6 +141,8 @@ fn scrivi_stato(t: &str) -> std::io::Result<()> {
     std::fs::rename(tmp, c.join("stato.json"))
 }
 static PARTITA: AtomicBool = AtomicBool::new(false);
+/// Come `PARTITA`, ma resta anche mentre la spedizione si chiude: cambia solo alla partenza dopo.
+static ULTIMA: AtomicBool = AtomicBool::new(false);
 static PRONTO: AtomicBool = AtomicBool::new(false);
 static SCELTA: Mutex<Option<Mia>> = Mutex::new(None);
 /// Il salto c'e': senza, dal bottone dell'arena partirebbe una spedizione normale.
@@ -167,6 +169,7 @@ pub fn prepara(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     let mia = Mia { sfida, segue: s.segue, riga };
     scrivi(&format!("[motore] scelto {} ({}), {mia:?}", c.nome_boss(Some(v.id)), v.id));
     *SCELTA.lock().unwrap() = Some(mia);
+    regole::reliquie(s.sei_reliquie);
     Ok(())
 }
 /// Il boss scelto, o uno a caso fra quelli che si possono affrontare.
@@ -191,12 +194,17 @@ fn quali(aperte: &[u32], segue: bool, riga: Option<u32>) -> Vec<u32> {
     }
     riga.filter(|r| aperte.contains(r)).or(aperte.first().copied()).into_iter().collect()
 }
-/// L'ultima spedizione avviata qui viene dal bottone dell'arena.
-pub fn dall_arena() -> bool {
+/// Si sta partendo, o si gioca, dal bottone dell'arena.
+pub fn verso_l_arena() -> bool {
     PARTITA.load(SeqCst)
+}
+/// L'ultima spedizione avviata qui viene dal bottone dell'arena, anche mentre si sta chiudendo.
+pub fn dall_arena() -> bool {
+    ULTIMA.load(SeqCst)
 }
 /// La spedizione che sta per partire e' quella dell'arena, o una normale.
 pub fn parte(arena: bool) {
+    ULTIMA.store(arena, SeqCst);
     if PARTITA.swap(arena, SeqCst) != arena {
         scrivi(&format!("[motore] prossima spedizione: {}", if arena { "arena" } else { "normale" }));
     }
@@ -207,6 +215,16 @@ struct Fatto {
     visto: Option<Visto>,
     sfida: Option<Sfida>,
     consegnato: bool,
+    respawn: bool,
+}
+/// Una spedizione normale non deve trovare niente di acceso da un'arena di prima: a fine giorno 3 porterebbe al Colosseo.
+/// Gli interruttori che usa anche il gioco non si toccano.
+fn spegni_gruppo(g: usize) {
+    for n in [ARENA, COLOSSEO].into_iter().chain(BOSS).chain(GRADO) {
+        if acceso(g, n) == Some(true) && metti(g, n, false) {
+            scrivi(&format!("[motore] spento {n}, rimasto da un'arena"));
+        }
+    }
 }
 /// Tiene gli interruttori come devono stare. `MENU` si accende solo quando gli altri erano gia' tutti giusti: il gioco li
 /// azzera fra una spedizione e l'altra, e gli eventi appena lo vedono acceso leggono il resto.
@@ -236,6 +254,9 @@ fn passo(fatto: &mut Fatto) {
     let partita = PARTITA.load(SeqCst);
     if g != 0 {
         accendi(g, SCELTA.lock().unwrap().filter(|_| partita));
+        if !partita {
+            spegni_gruppo(g);
+        }
     }
     let v = Visto { partita, arena: c(ARENA), spedizione: c(SPEDIZIONE), salto: c(SALTO), boss: c(DAL_BOSS) };
     let dentro = v.arena && v.spedizione;
@@ -255,10 +276,14 @@ fn passo(fatto: &mut Fatto) {
     if dentro && !fatto.consegnato && c(ARRIVATI) {
         fatto.consegnato = true;
         match la_mia() {
-            Some(c) => consegna::chiedi(c),
+            Some(c) => {
+                fatto.respawn = c.respawn;
+                consegna::chiedi(c)
+            }
             None => scrivi("[motore] catalogo dell'arena non leggibile: niente armi"),
         }
     }
+    consegna::rialza(dentro && fatto.respawn);
     if fatto.visto != Some(v) {
         scrivi(&format!("[motore] {v:?}, interruttore del menu {:?}", acceso(g, MENU)));
         if fatto.visto.is_none_or(|p| racconta(p) != racconta(v)) {
@@ -284,6 +309,7 @@ pub fn avvia() -> Result<(), String> {
     controlla(0x60d335, &[0x44, 0x8b, 0x49, 0x1c, 0x44, 0x8b, 0xd2, 0x33])?;
     consegna::installa().map_err(|e| format!("consegna: {e}"))?;
     grado::installa().map_err(|e| format!("difficolta': {e}"))?;
+    regole::installa().map_err(|e| format!("regole: {e}"))?;
     std::thread::spawn(|| {
         let mut fatto = Fatto::default();
         loop {
@@ -352,6 +378,12 @@ mod prove {
         accendi(b, mia);
         accendi(b, None);
         assert!(!miei.iter().any(|n| visti(*n)));
+
+        // in una spedizione normale si spegne quello dell'arena e si lascia quello del gioco
+        suoi.iter().for_each(|n| assert!(metti(b, *n, true)));
+        spegni_gruppo(b);
+        let restano: Vec<u32> = suoi.iter().copied().filter(|n| visti(*n)).collect();
+        assert_eq!(restano, [ARRIVATI, SPEDIZIONE, SALTO, DAL_BOSS]);
     }
     /// Gli interruttori sono gli stessi che copia lo script degli eventi.
     #[test]

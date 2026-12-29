@@ -10,9 +10,11 @@ Mod per **Elden Ring Nightreign** con **Daybreak 2.1.9 Hotfix-1**. Tutto si usa 
 Allo specchio, in **Cambia aspetto**, premi **2**.
 - Ricolora tutta la skin, una categoria (vestiti, armatura, cuoio, pelle, capelli, accessori, armi) o una singola parte
 - Scegli il colore dalla tavolozza o scrivendo il codice
-- Il tasto **Selettore colore** in alto apre il quadro con tutte le tinte e la barra della luminosità
+- Il tasto **Selettore colore** in alto apre il quadro con tutte le tinte
+- Accanto, il tasto **Palette** apre 256 palette pronte, divise in 16 famiglie: un clic veste tutta la skin, pelle e capelli restano quelli veri
+- Barre della **Luminosità** e della **Lucidità**: ogni pezzo può diventare più opaco o più lucido
 - Si usa con mouse, controller o sola tastiera: frecce per muoversi, **F** sceglie, **Q** torna indietro, **4** salva, **3** apre il selettore, **W A S D** la tinta, **1** e **2** la luce
-- Varianti pronte con un clic e 8 preset salvabili per ogni skin
+- 32 colori pronti per la pelle, 32 per i capelli e 8 preset salvabili per ogni skin
 - Elenco dei colori già usati e ritorno all'originale, per una parte o per tutto
 - Anteprima dal vivo sul personaggio; i colori restano anche al riavvio
 
@@ -41,7 +43,7 @@ Nella lista delle spedizioni c'è la voce **Arena**: scegli contro chi combatter
 ### Colori dell'interfaccia
 Dal menu di pausa, premi **4**.
 - Un colore per tutti i menu, oppure separato per finestre, tasti, icone, mappa e schermata di gioco
-- 32 varianti pronte
+- 32 varianti pronte, dal tasto **Palette**
 - Scheda **Giocatori**: un colore ciascuno per te e i due compagni
 - Le **aquile** che vi portano in partita, e la loro scia, prendono il colore di Giocatore 1
 

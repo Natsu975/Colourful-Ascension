@@ -1,7 +1,7 @@
 """Crea la schermata "Modifica" partendo dalla lista di comandi del gioco (01_070_CommandList.gfx).
 uso: crea_gfx.py lista.gfx uscita.gfx [misure.rs [pezzi.json [pezzi_arena.json]]]
 Cornici, pulsanti, caselle e sfondo sono immagini del gioco: cosi' seguono da sole il colore dell'interfaccia."""
-import json, struct, sys, math
+import json, os, struct, sys, math
 
 class Bit:
     def __init__(s): s.v = []
@@ -64,37 +64,47 @@ def testo(i, w, h, px, allinea, t, colore=(0xc4, 0xc9, 0xce)):
     html = f'<p align="{allinea}"><font size="{px}" color="#{bytes(colore).hex()}" letterSpacing="0.00" kerning="0">{t}</font></p>'
     return tag(37, struct.pack('<H', i) + rett(0, w, 0, h) + b'\x8c\xb3MenuFont_01\0' + struct.pack('<H', px * 20) + bytes(colore) + b'\xff' + bytes([a]) + bytes(8) + b'\0' + html.encode() + b'\0')
 
-# Misure sullo schermo 1920x1080. Ogni voce ha due valori: selettore chiuso e selettore aperto; la mod passa dall'uno all'altro.
+# Misure sullo schermo 1920x1080. Ogni voce ha tre valori: finestra di sempre, selettore aperto, palette aperte; la mod passa dall'uno all'altro.
 FUORI = -3000
 G = dict(
-    PANNELLO=[(50, 284, 890, 688)] * 2,
-    TASTO=[(700, 236, 238, 42)] * 2,
-    PARTI=[(74, 296, 400), (74, 296, 272)],                               # x, y, larghezza della colonna
-    TITOLO=[(520, 296, 396), (388, 296, 400)],
-    DIVISORE=[(496, 302), (366, 302)],
-    TASTINI=[(74, 344, 400, 34, 28), (74, 344, 272, 34, 28)],             # x, y, larghezza della colonna, passo, altezza
-    RIGHE=[(66, 412, 42, 874), (66, 288, 40, 694)],                       # x, larghezza, passo, fondo
-    DOPO=[(520, 344, 154, 54), (511, 714, 115, 34)],
-    PRIMA=[(388, 714, 115, 34)] * 2,
-    RGB=[(690, 338), (640, 688)],
-    CODICE=[(690, 364, 222, 34), (638, 714, 150, 34)],
-    QUAD=[(388, 344, 400, 300)] * 2,
-    BARRA=[(388, 660, 400, 24)] * 2,
+    PANNELLO=[(50, 284, 890, 688)] * 3,
+    TASTO=[(700, 236, 238, 42)] * 3,
+    TASTOP=[(452, 236, 238, 42)] * 3,                                     # tasto delle palette, accanto a quello del selettore
+    PARTI=[(74, 296, 400), (74, 296, 272), (74, 296, 400)],               # x, y, larghezza della colonna
+    TITOLO=[(520, 296, 396), (388, 296, 400), (74, 296, 842)],
+    DIVISORE=[(496, 302), (366, 302), (926, 302)],
+    TASTINI=[(74, 344, 400, 34, 28), (74, 344, 272, 34, 28), (74, 344, 842, 34, 28)],   # x, y, larghezza della colonna, passo, altezza
+    RIGHE=[(66, 412, 42, 874), (66, 288, 40, 800), (66, 412, 42, 874)],   # x, larghezza, passo, fondo
+    DOPO=[(520, 344, 154, 54), (511, 714, 115, 34), (520, 344, 154, 54)],
+    PRIMA=[(388, 714, 115, 34)] * 3,
+    RGB=[(690, 338), (640, 688), (690, 338)],
+    CODICE=[(690, 364, 222, 34), (638, 714, 150, 34), (690, 364, 222, 34)],
+    QUAD=[(388, 344, 400, 262)] * 3,
+    # luminosita' e lucidita': la barra, con la scritta alla sua sinistra
+    BARRA=[(624, 416, 292, 24), (492, 622, 296, 24), (624, 416, 292, 24)],
+    LUCIDA=[(624, 452, 292, 24), (492, 656, 296, 24), (624, 452, 292, 24)],
+    TBARRE=[(520, 2), (388, 2), (520, 2)],
     # griglie: x, y, passo x, passo y, colonne, larghezza, altezza
-    CASELLE=[(520, 434, 50, 50, 8, 42, 42), (388, 762, 50, 50, 8, 42, 42)],
-    USATI=[(520, 564, 50, 50, 8, 42, 42), (822, 344, 50, 50, 2, 42, 42)],
-    PRESET=[(520, 694, 50, 0, 8, 42, 32), (76, 726, 34, 0, 8, 30, 28)],
-    VARIANTI=[(520, 766, 50, 36, 8, 42, 30), (76, 794, 34, 30, 8, 30, 26)],
-    TTAVOLOZZA=[(520, 406)] * 2,
-    TUSATI=[(520, 535), (822, 296)],
-    TPRESET=[(520, 666), (76, 698)],
-    TVARIANTI=[(520, 737), (76, 764)],
-    ORIGINALE=[(74, 884, 195, 38), (388, 864, 195, 38)],
-    TUTTO=[(279, 884, 195, 38), (593, 864, 195, 38)],
+    CASELLE=[(520, 534, 50, 50, 8, 42, 42), (388, 762, 50, 50, 8, 42, 42), (520, 534, 50, 50, 8, 42, 42)],
+    USATI=[(520, 685, 50, 50, 8, 42, 42), (822, 344, 50, 50, 2, 42, 42), (520, 685, 50, 50, 8, 42, 42)],
+    PRESET=[(520, 834, 50, 0, 8, 42, 32), (76, 850, 34, 0, 8, 30, 28), (520, 886, 50, 0, 8, 42, 32)],
+    MURO=[(180, 388, 46, 28, 16, 42, 25)] * 3,                            # le palette della skin, una famiglia per riga
+    VARIANTI=[(74, 392, 105, 112, 8, 98, 78)] * 3,                        # colori rapidi di pelle e capelli, tinte dell'interfaccia
+    MOSTRA=[(470, 298, 446, 30)] * 3,                                     # la palette sotto il puntatore, in grande
+    TTAVOLOZZA=[(520, 506)] * 3,
+    TUSATI=[(520, 656), (822, 296), (520, 656)],
+    TPRESET=[(520, 806), (76, 822), (520, 858)],
+    ORIGINALE=[(74, 884, 195, 38), (388, 864, 195, 38), (279, 884, 195, 38)],
+    TUTTO=[(279, 884, 195, 38), (593, 864, 195, 38), (74, 884, 195, 38)],
 )
+# palette pronte della skin: famiglie e, per ognuna, i cinque colori di ogni palette
+FAMIGLIE = []
+for riga in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skin-mod', 'dati', 'palette.txt'), encoding='utf-8').read().splitlines():
+    if riga.startswith('# '): FAMIGLIE.append((riga[2:], []))
+    elif '|' in riga: FAMIGLIE[-1][1].append([tuple(bytes.fromhex(c)) + (255,) for c in riga.split('|')[1:]])
 VOCI, VP = 8, 52                                   # voci vere del gioco: fuori dallo schermo, servono solo ai tasti
 QUANTE = 12                                       # righe della lista
-NOMI = ['Tutta la skin', 'Vestiti', 'Armatura', 'Cuoio', 'Pelle', 'Capelli', 'Accessori', 'Armi', 'Abilità', 'Tutto', 'Finestre', 'Tasti e icone', 'Gioco', 'Giocatori']
+NOMI = ['Tutta la skin', 'Vestiti', 'Armatura', 'Cuoio', 'Pelle', 'Capelli', 'Accessori', 'Armi', 'Abilità', 'Bestia', 'Rune', 'Sangue', 'Tutto', 'Finestre', 'Tasti e icone', 'Gioco', 'Giocatori']
 # immagini che si allargano senza deformare i bordi: nome, misure, bordo da non deformare (ai lati e sopra/sotto), margine vuoto (tutto in pixel 4K)
 TAGLI = dict(
     PANN=('MENU_In_bg_27', 340, 340, 48, 48, 0), QUADRO=('MENU_In_bg_32', 340, 340, 48, 48, 0), FASCIA=('MENU_In_bg_31', 440, 70, 34, 20, 0),
@@ -102,7 +112,7 @@ TAGLI = dict(
     CASELLA=('MENU_In_bg_10', 64, 64, 12, 12, 0), ANELLO=('MENU_In_Cursor_11', 50, 50, 14, 14, 3))
 SEMPLICI = dict(LINEA=('MENU_In_Line_00', 1220, 8), VERTICALE=('MENU_Cmn_scrollBar_00', 10, 1270), RIGA=('MENU_In_Cursor_12', 524, 86), FONDO=('MENU_Cmn_bg_01', 3840, 2160))
 # finestra dell'arena: lettera, quanti, che cosa; l'ordine e' quello di disegno
-ARENA = [('P', 4, 'PANN'), ('K', 60, 'CASELLA'), ('B', 4, 'BOTTONE'), ('C', 18, 'CURSORE'), ('L', 26, 'TENUE'), ('G', 10, 'LINEA'), ('V', 4, 'FILO'), ('T', 60, 'sinistra'), ('D', 40, 'grigia'), ('M', 74, 'centro'), ('I', 44, 'icona'), ('S', 10, 'rombo')]
+ARENA = [('P', 5, 'PANN'), ('K', 76, 'CASELLA'), ('B', 4, 'BOTTONE'), ('C', 18, 'CURSORE'), ('L', 30, 'TENUE'), ('G', 14, 'LINEA'), ('V', 4, 'FILO'), ('T', 80, 'sinistra'), ('D', 46, 'grigia'), ('M', 90, 'centro'), ('I', 56, 'icona'), ('S', 10, 'rombo')]
 VELO = 176                                        # quanto copre lo sfondo: 0 trasparente, 255 pieno
 def largo(t, px):
     """larghezza di una scritta nel carattere del gioco"""
@@ -177,25 +187,29 @@ def schermata():
     for k in range(QUANTE): img('TENUE', f'Q{k}')
     img('RIGA', 'SoR'); img('CURSORE', 'ScR'); img('FILO', 'Corsa')
     pezzo([([ret(0, 0, 5, 44, 2)], B_)], 'Scorri')
-    for k in ('BTasto', 'BOrig', 'BTutto'): img('BOTTONE', k)
+    for k in ('BTasto', 'BPal', 'BOrig', 'BTutto'): img('BOTTONE', k)
     img('CURSORE', 'SoB')
     for k in range(QUANTE): scritta(400, 32, 20, 'left', '', f'R{k}')
     for k, t in enumerate(NOMI): scritta(round(largo(t, 18)) + 20, 28, 18, 'center', t, f'W{k}')
     ARCO = [(j / 6, c + (255,)) for j, c in enumerate(((255, 0, 0), (255, 255, 0), (0, 255, 0), (0, 255, 255), (0, 0, 255), (255, 0, 255), (255, 0, 0)))]
     pezzo([([cerchio(9)], ('h', -9, 18, ARCO)), ([cerchio(9), cerchio(7.6, -1)], (0xc4, 0xc9, 0xce, 255))], 'Iride')
-    scritta(180, 28, 18, 'left', '', 'TTasto'); scritta(195, 28, 17, 'center', 'Originale', 'TOrig'); scritta(195, 28, 17, 'center', 'Tutto originale', 'TTutto')
-    scritta(560, 36, 24, 'left', '', 'Testa'); scritta(290, 36, 24, 'left', 'Parti', 'TParti'); scritta(400, 36, 24, 'left', 'Colore', 'Titolo'); scritta(200, 36, 24, 'left', 'Usati', 'TUsati')
-    for t, nm in (('Tavolozza', 'TTav'), ('Preset salvati', 'TPreset'), ('Varianti pronte', 'TVar')): scritta(300, 28, 18, 'left', t, nm)
+    pezzo([([ret(x - 9, y - 9, 8, 8, 2)], c + (255,)) for x, y, c in ((0, 0, (0x8a, 0x3a, 0x3c)), (10, 0, (0xc1, 0xa4, 0x66)), (0, 10, (0x46, 0x66, 0x8c)), (10, 10, (0x4f, 0x76, 0x5c)))], 'Quattro')
+    scritta(180, 28, 18, 'left', '', 'TTasto'); scritta(180, 28, 18, 'left', '', 'TPal'); scritta(195, 28, 17, 'center', 'Originale', 'TOrig'); scritta(195, 28, 17, 'center', 'Tutto originale', 'TTutto')
+    scritta(560, 36, 24, 'left', '', 'Testa'); scritta(290, 36, 24, 'left', 'Parti', 'TParti'); scritta(560, 36, 24, 'left', 'Colore', 'Titolo'); scritta(200, 36, 24, 'left', 'Usati', 'TUsati')
+    for t, nm in (('Tavolozza', 'TTav'), ('Preset salvati', 'TPreset'), ('Luminosità', 'TLuce'), ('Lucidità', 'TLucida')): scritta(300, 28, 18, 'left', t, nm)
     scritta(310, 22, 14, 'left', '', 'Info')
     # selettore
     w, h = G['QUAD'][1][2:]; img('QUADRO', 'FQuad')
     pezzo([([ret(0, 0, w, h)], ('h', 0, w, ARCO))], 'Tinte'); pezzo([([ret(0, 0, w, h)], ('v', 0, h, [(0, (255, 255, 255, 0)), (1, B_)]))], 'Bianco')
     w, h = G['BARRA'][1][2:]; img('CASELLA', 'FBarra')
     pezzo([([ret(0, 0, w, h)], B_)], 'Base'); pezzo([([ret(0, 0, w, h)], ('h', 0, w, [(0, (0, 0, 0, 255)), (1, (0, 0, 0, 0))]))], 'Scuro')
+    img('CASELLA', 'FLuc')      # da opaco a lucido, col segno di com'era in mezzo
+    pezzo([([ret(0, 0, w, h)], ('h', 0, w, [(0, (0x2e, 0x2f, 0x33, 255)), (.5, (0x74, 0x76, 0x7b, 255)), (.86, (0xd6, 0xd8, 0xdc, 255)), (1, B_)])), ([ret(w / 2 - 1, 0, 2, h)], (0, 0, 0, 110))], 'Lucente')
     NERO = (0, 0, 0, 200)
     pezzo([([cerchio(10), cerchio(8.5, -1)], NERO), ([cerchio(8.5), cerchio(6.5, -1)], B_), ([cerchio(6.5), cerchio(5.5, -1)], NERO)], 'Cur')
     rombo = lambda a, b, y=h / 2: [(0, y - b), (a, y), (0, y + b), (-a, y)]
     pezzo([([rombo(11, 21)], NERO), ([rombo(9, 18)], B_), ([rombo(4, 8)], (0x50, 0x50, 0x58, 255))], 'CurV')
+    pezzo([([rombo(11, 21)], NERO), ([rombo(9, 18)], B_), ([rombo(4, 8)], (0x50, 0x50, 0x58, 255))], 'CurL')
     for nm in ('Prima', 'Dopo'):
         img('CASELLA', 'F' + nm); pezzo([([ret(0, 0, 107, 26, 3)], LUCE(26))], nm); scritta(115, 24, 15, 'left', nm, 'T' + nm)
     img('CASELLA', 'FCod'); scritta(170, 28, 18, 'left', '', 'Rgb'); scritta(150, 28, 18, 'center', '', 'Hex')
@@ -207,7 +221,20 @@ def schermata():
         for j in range(3): pezzo([([ret(3 + 8 * j, 3, 8, 22)], LUCE(28))], f'P{k}_{j}')
         scritta(42, 26, 15, 'center', str(k + 1), f'N{k}')
     for k in range(32):
-        img('CASELLA', f'FV{k}'); pezzo([([[(3, 3), (21, 3), (13, 23), (3, 23)]], LUCE(26))], f'V{k}_0'); pezzo([([[(21, 3), (27, 3), (27, 23), (13, 23)]], LUCE(26))], f'V{k}_1')
+        img('CASELLA', f'FV{k}'); pezzo([([ret(3, 3, 24, 20)], LUCE(26))], f'V{k}_0'); pezzo([([[(21, 3), (27, 3), (27, 23), (13, 23)]], LUCE(26))], f'V{k}_1')
+        scritta(105, 24, 14, 'center', '', f'VN{k}')
+    # muro delle palette: ogni famiglia e' un disegno solo, con i cinque colori di ognuna in proporzione a quanto si vedono addosso
+    _, _, dx, _, _, w, h = G['MURO'][0]
+    for k, (nome, palette) in enumerate(FAMIGLIE):
+        ff = []
+        for j, colori in enumerate(palette):
+            x0 = j * dx; ff.append(([ret(x0, 0, w, h, 3)], (0x3a, 0x3e, 0x4a, 255))); taglio = [1, 16, 26, 30, 37, w - 1]
+            for c, a, z in zip(colori, taglio, taglio[1:]):
+                s0, s1 = (2 if a > 1 else 0), (2 if z < w - 1 else 0)
+                ff.append(([[(x0 + a + s0, 1), (x0 + z + s1, 1), (x0 + z - s1, h - 1), (x0 + a - s0, h - 1)]], c))
+        pezzo(ff, f'PF{k}'); scritta(110, 24, 15, 'left', nome, f'PN{k}')
+    img('CASELLA', 'FG')
+    for k in range(5): pezzo([([ret(0, 0, 100, 22)], LUCE(22))], f'G{k}')
     img('ANELLO', 'AnS'); img('ANELLO', 'AnH')
     # anteprima di fiamme e spiriti: strati che la mod colora come nel gioco
     def strato(nome, alto, f, alfa):
@@ -279,8 +306,8 @@ for c, p, d in leggi(q, len(b)):
 g = b[:q] + b''.join(out); g = g[:4] + struct.pack('<I', len(g)) + g[8:]
 open(sys.argv[2], 'wb').write(g); print(len(g), 'byte, pezzi', len(S))
 if len(sys.argv) > 3:
-    r = '// Misure della schermata, scritte da crea_gfx.py: [selettore chiuso, selettore aperto]\n'
-    for k, v in G.items(): r += f'pub const {k}: [[i32; {len(v[0])}]; 2] = {[list(x) for x in v]};\n'
+    r = '// Misure della schermata, scritte da crea_gfx.py: [finestra di sempre, selettore aperto, palette aperte]\n'
+    for k, v in G.items(): r += f'pub const {k}: [[i32; {len(v[0])}]; 3] = {[list(x) for x in v]};\n'
     r += f'pub const VOCI: usize = {VOCI};\npub const QUANTE: usize = {QUANTE};\n'
     l = [round(largo(t, 18)) + 20 for t in NOMI]; r += f'pub const LARGHI: [i32; {len(l)}] = {l};\n'
     r += '/// Cornici allargabili: larghezza, altezza e margine vuoto a scala 1.\n' + ''.join(f'pub const {k}: [f32; 3] = [{w / 2}, {h / 2}, {m / 2}];\n' for k, (_, w, h, _, _, m) in TAGLI.items())

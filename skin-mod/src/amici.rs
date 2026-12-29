@@ -27,7 +27,9 @@ fn nomi(firma: &str) -> BTreeSet<String> {
 }
 fn in_testo(a: &Aspetto) -> String {
     let mut t = a.skin.iter().map(String::as_str).collect::<Vec<_>>().join("|");
-    for (n, c) in &a.colori {
+    // se lo spazio non basta si perde qualche lucidita', mai un colore
+    let (lucidi, colori): (Vec<_>, Vec<_>) = a.colori.iter().partition(|x| x.0.starts_with('='));
+    for (n, c) in colori.into_iter().chain(lucidi) {
         let r = format!("\n{n}\t{}", hex(*c));
         if t.len() + r.len() <= MASSIMO {
             t += &r;
@@ -66,9 +68,12 @@ fn colore(t: &Trama, mio: &Aspetto, amici: &[Aspetto]) -> Tinte {
         // bestia del Giustiziere: la propria, altrimenti quella dell'amico che lo usa
         let suo = |a: &&Aspetto| parti::giustiziere(a.skin.iter().map(String::as_str));
         let chi = Some(mio).filter(suo).or_else(|| amici.iter().find(suo));
-        return chi.map_or(vec![], |a| parti::tinte_bestia(&t.nome, &a.colori));
+        let rilievi = parti::di_colore(&t.nome).is_some();
+        return chi.map_or(vec![], |a| if rilievi { parti::tinte(&t.nome, |k| a.colori.get(k).copied()) } else { parti::tinte_bestia(&t.nome, &a.colori) });
     }
-    let veste = |a: &Aspetto| a.skin.contains(&t.nome) || a.colori.keys().any(|k| k.split('#').next() == Some(&t.nome));
+    // le texture della luce e dei rilievi non sono fra i nomi della skin: vale quella di colore che le accompagna
+    let stoffa = t.nome.strip_suffix("_em").map(|x| format!("{x}_a")).or_else(|| parti::di_colore(&t.nome)).unwrap_or(t.nome.clone());
+    let veste = |a: &Aspetto| a.skin.contains(&stoffa) || a.colori.keys().filter_map(|k| k.split('#').next()).any(|k| k == t.nome || k == stoffa);
     let amico = amici.iter().find(|a| veste(a));
     let chi = if veste(mio) && !(t.semplice && amico.is_some()) { Some(mio) } else { amico };
     chi.map_or(vec![], |a| parti::tinte(&t.nome, |k| a.colori.get(k).copied()))

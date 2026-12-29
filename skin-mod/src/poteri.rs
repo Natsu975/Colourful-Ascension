@@ -1,6 +1,6 @@
 //! Cosa puo' avere ogni arma dell'arena: rarita', abilita', incantesimi, effetti di serie e i testi che li spiegano.
 //! Viene tutto dalle tabelle e dai testi del gioco: nella sua lingua, e coi ritocchi di Daybreak.
-use crate::{arena_dati::Catalogo, finestra::semplice, tabelle::{Tavole, ARMI_PRONTE}};
+use crate::{arena_dati::{Catalogo, Rarita}, finestra::semplice, tabelle::{Tavole, ARMI_PRONTE}, trovare::Uscite};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 const GRUPPI_ABILITA: usize = 0x3520; // SwordArtsTableParam
@@ -43,6 +43,8 @@ pub struct Possibili {
     pub incantesimi: usize,
     pub quali_incantesimi: Arc<[u32]>,
     pub effetti: [Serie; 3],
+    /// Gli stessi posti quando e' rossa; niente = quest'arma rossa non c'e'.
+    pub rossi: Option<[Serie; 3]>,
 }
 
 /// Un'arma gia' pronta del gioco (EquipParamCustomWeapon): da che gruppi escono abilita', effetti e incantesimi.
@@ -52,6 +54,8 @@ pub struct Pronta {
     pub arma: u32,
     pub abilita: i32,
     pub effetti: [i32; 3],
+    /// Gli effetti di quando esce rossa nella Profondita'.
+    pub rossi: [i32; 3],
     pub incantesimi: [i32; 2],
 }
 /// Tutte le armi pronte, e per ogni arma la riga migliore fatta con lei.
@@ -65,8 +69,8 @@ fn i(r: &[u8], o: usize) -> i32 {
 }
 impl Pronte {
     pub fn da(t: &dyn Tavole) -> Pronte {
-        Self::con(t.tutte(ARMI_PRONTE, 0x24).into_iter().map(|(n, r)| {
-            (n, Pronta { vale: r[0] == 1, arma: i(&r, 4) as u32, abilita: i(&r, 8), effetti: [0xc, 0x10, 0x14].map(|o| i(&r, o)), incantesimi: [0x1c, 0x20].map(|o| i(&r, o)) })
+        Self::con(t.tutte(ARMI_PRONTE, 0x30).into_iter().map(|(n, r)| {
+            (n, Pronta { vale: r[0] == 1, arma: i(&r, 4) as u32, abilita: i(&r, 8), effetti: [0xc, 0x10, 0x14].map(|o| i(&r, o)), rossi: [0x24, 0x28, 0x2c].map(|o| i(&r, o)), incantesimi: [0x1c, 0x20].map(|o| i(&r, o)) })
         }))
     }
     pub fn con(v: impl IntoIterator<Item = (i32, Pronta)>) -> Pronte {
@@ -104,6 +108,8 @@ pub struct Poteri {
     abilita: HashMap<u32, Potere>,
     incantesimi: HashMap<u32, Potere>,
     descrizioni: HashMap<u32, String>,
+    /// Quello che esce davvero in partita.
+    pub uscite: Uscite,
 }
 /// `icona`: dove sta il suo numero nella riga.
 fn leggi_poteri(t: &dyn Tavole, tabella: usize, icona: usize, testi: [u32; 2], quali: HashSet<i32>) -> HashMap<u32, Potere> {
@@ -138,13 +144,13 @@ impl Poteri {
         let di = |g: &'_ HashMap<i32, Vec<u32>>, n: i32| g.get(&n).cloned().unwrap_or_default();
         let armi = righe.into_iter().map(|(id, p)| {
             let (sua, rarita) = armi.get(&id).copied().unwrap_or((NESSUNA, 0));
-            let p = p.unwrap_or(Pronta { vale: false, arma: id, abilita: -1, effetti: [-1; 3], incantesimi: [-1; 2] });
+            let p = p.unwrap_or(Pronta { vale: false, arma: id, abilita: -1, effetti: [-1; 3], rossi: [-1; 3], incantesimi: [-1; 2] });
             let quali = fatte_a.entry(p.abilita).or_insert_with(|| in_ordine(ga.get(&p.abilita).unwrap_or(&vuoto).iter().copied(), &abilita)).clone();
             // senza un gruppo l'arma tiene l'abilita' che ha di suo
             let una = if quali.is_empty() { sua } else { quali[0] };
             let serie = if quali.len() > 1 { Serie::Caso } else if una == NESSUNA || !abilita.contains_key(&una) { Serie::Niente } else { Serie::Uno(una) };
             let magie = fatti_i.entry(p.incantesimi).or_insert_with(|| in_ordine(p.incantesimi.iter().flat_map(|n| di(&gi, *n)), &incantesimi)).clone();
-            let effetti = p.effetti.map(|n| match ge.get(&n).map_or(&[][..], |v| v) {
+            let serie_di = |v: [i32; 3]| v.map(|n| match ge.get(&n).map_or(&[][..], |v| v) {
                 [] => Serie::Niente,
                 [x] => Serie::Uno(*x),
                 _ => Serie::Caso,
@@ -155,12 +161,14 @@ impl Poteri {
                 quali_abilita: if serie == Serie::Caso { quali } else { Arc::default() },
                 incantesimi: if magie.is_empty() { 0 } else { p.incantesimi.iter().filter(|n| gi.contains_key(n)).count() },
                 quali_incantesimi: magie,
-                effetti,
+                effetti: serie_di(p.effetti),
+                // rosse escono solo quelle blu e viola
+                rossi: (p.rossi.iter().any(|n| *n > 0) && (1..=2).contains(&rarita)).then(|| serie_di(p.rossi)),
             })
         }).collect();
         // della descrizione basta il primo pezzo: il resto e' storia
         let descrizioni = c.armi.iter().map(|a| (a.id, t.testo(T_ARMI, a.id).split("\n\n").next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "))).filter(|x| !x.1.is_empty()).collect();
-        Poteri { armi, abilita, incantesimi, descrizioni }
+        Poteri { armi, abilita, incantesimi, descrizioni, uscite: Uscite::da(t) }
     }
     pub fn di(&self, arma: u32) -> Possibili {
         self.armi.get(&arma).cloned().unwrap_or_default()
@@ -184,6 +192,17 @@ impl Poteri {
                 scelti[k] = None;
             }
         }
+    }
+    /// Le rarita' con cui si puo' avere un'arma: la sua, quelle piu' alte e la rossa.
+    pub fn rarita(&self, arma: u32, livello: u32) -> Vec<Rarita> {
+        let di = self.di(arma);
+        let piu = (1..=livello).filter(|n| di.rarita + *n as usize <= 3).map(Rarita::Piu);
+        std::iter::once(Rarita::Sua).chain(piu).chain(di.rossi.map(|_| Rarita::Rossa)).collect()
+    }
+    /// Cosa c'e' di serie nei posti degli effetti.
+    pub fn serie(&self, arma: u32, r: Rarita) -> [Serie; 3] {
+        let di = self.di(arma);
+        di.rossi.filter(|_| r == Rarita::Rossa).unwrap_or(di.effetti)
     }
     pub fn descrizione(&self, base: u32) -> &str {
         self.descrizioni.get(&base).map_or("", |t| t)
@@ -245,14 +264,18 @@ pub mod prove {
                     incantesimi: if magica { 2 } else { 0 },
                     quali_incantesimi: if magica { m.clone() } else { Arc::default() },
                     effetti: [Serie::Caso, Serie::Niente, Serie::Niente],
+                    rossi: (1..=2).contains(&(id as usize / 10000 % 4)).then_some([Serie::Caso; 3]),
                 });
             }
         }
+        // in partita: un effetto, tre se rossa; le versioni con un elemento non escono
+        let gruppi = c.armi.iter().map(|a| (a.id as i32, a.gruppo.iter().copied().step_by(2).collect())).collect();
+        p.uscite = Uscite::con(gruppi, c.armi.iter().map(|a| (a.id, crate::trovare::Uscita { gradino: 0, effetti: [a.id as i32, -1, -1], rossi: if p.di(a.id).rossi.is_some() { [a.id as i32; 3] } else { [-1; 3] } })));
         p
     }
     #[test]
     fn righe_delle_armi() {
-        let p = |n: i32, vale, arma| (n, Pronta { vale, arma, abilita: -1, effetti: [-1; 3], incantesimi: [-1; 2] });
+        let p = |n: i32, vale, arma| (n, Pronta { vale, arma, abilita: -1, effetti: [-1; 3], rossi: [-1; 3], incantesimi: [-1; 2] });
         let p = Pronte::con([p(100, true, 100), p(7000, false, 200), p(8000, true, 200), p(9000, true, 205), p(9500, false, 300)]);
         assert_eq!(p.riga_di(100, 100), 100);
         assert_eq!(p.riga_di(105, 100), 100, "variante senza riga sua: quella dell'arma normale");

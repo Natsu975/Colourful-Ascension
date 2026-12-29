@@ -38,12 +38,21 @@ float3 da_lab(float3 c) {
 // Il colore che domina la zona (b) diventa quello scelto (t, a = fin dove si schiarisce senza sbiadire).
 // Pieghe, usura e sporco restano visibili quasi quanto prima: contarli in proporzione li farebbe diventare macchie,
 // quando su una stoffa scura si mette un colore chiaro.
-float3 colora(float3 c, float4 t, float3 b) {
+// Su stoffa e cuoio la tinta prende solo dove c'era quella di prima: fili chiari, ricami, bordi consumati e sporco restano com'erano.
+float tinto(float3 c, float3 b) {
+    float s = dot(b.yz, b.yz), k = gradino(0.00014, 0.0005, s); // piu' grigia di cosi' non si puo' dire dove la stoffa era tinta
+    float q = dot(c.yz, b.yz) / max(s, 1e-6) * b.x / max(c.x, 0.08);
+    return lerp(1, gradino(0.1, 0.55, q), k) * (1 - 0.8 * gradino(0.16, 0.34, c.x - b.x));
+}
+float3 colora(float3 c, float4 t, float3 b, bool stoffa) {
     t.x = max(t.x, 0.02);
     float d = (c.x - b.x) * pow(t.x / max(b.x, 0.02), t.x < b.x ? 0.7 : 0.3);
     float posto = d > 0 ? max(lerp(t.a, 1, 0.3) - t.x, 0.02) : t.x;
     float l = t.x + sign(d) * posto * (1 - exp(-abs(d) / posto));
-    return float3(l, t.yz * l / t.x + 0.2 * (c.yz - b.yz)); // appena un'ombra della tinta di prima: di piu' farebbe macchie
+    float2 nuova = t.yz * l / t.x + 0.2 * (c.yz - b.yz); // appena un'ombra della tinta di prima: di piu' farebbe macchie
+    // di quello che non prende la tinta resta il colore suo, senza la tinta della stoffa di prima
+    float2 suo = c.yz - b.yz * max(dot(c.yz, b.yz), 0) / max(dot(b.yz, b.yz), 1e-6);
+    return float3(l, stoffa ? lerp(suo, nuova, tinto(c, b)) : nuova);
 }
 // Ogni punto segue il colore di partenza a cui somiglia: cosi' i dettagli non prendono la tinta del pezzo.
 float4 colora_zona(float4 c, uint z, float3 media) {
@@ -58,13 +67,57 @@ float4 colora_zona(float4 c, uint z, float3 media) {
         float3 d = v - b.xyz;
         float p = d.x * d.x + 9 * dot(d.yz, d.yz); // la tinta conta piu' della luce
         p = 1 / (p * p * p + 1e-9);
+        bool stoffa = frac(b.a) > 0.1;
         if (b.a > 1.5) { uint k = min((uint)(b.a - 1.5), 2); t = sua[k]; b.xyz = suo[k].xyz; }
         if (j < 3) { suo[j] = b; sua[j] = t; }
-        somma += (t.a > 0 ? colora(v, t, b.xyz) : v) * p;
+        somma += (t.a > 0 ? colora(v, t, b.xyz, stoffa) : v) * p;
         cambia += (t.a > 0) * p;
         tot += p;
     }
     return cambia > 0 ? float4(da_lab(somma / tot), c.a) : c;
+}
+// Zone senza bordo netto (la bestia): quanto conta la zona z in questo punto, leggendo in mezzo ai quattro punti vicini del disegno.
+float peso(uint z, float2 u) {
+    float2 p = u * 512 - 0.5, f = frac(p);
+    int2 a = (int2)floor(p);
+    float v[4];
+    for (uint i = 0; i < 4; i++) {
+        uint2 q = (uint2)clamp(a + int2(i & 1, i >> 1), 0, 511);
+        uint b = 2560 + z * 262144 + q.y * 512 + q.x;
+        v[i] = zone.Load(b & ~3) >> (8 * (b & 3)) & 255;
+    }
+    return lerp(lerp(v[0], v[1], f.x), lerp(v[2], v[3], f.x), f.y) / 255;
+}
+// Come colora, ma i chiari e gli scuri restano in proporzione: solchi, venature e ciocche tengono la forma che avevano.
+float3 con_forma(float3 c, float4 t, float3 b) {
+    t.x = max(t.x, 0.02);
+    float r = c.x / max(b.x, 0.02), posto = max(lerp(t.a, 1, 0.3) - t.x, 0.02);
+    float l = r < 1 ? t.x * pow(r, 0.9) : t.x + posto * (1 - exp(-t.x * (r - 1) / posto));
+    return float3(l, t.yz * l / t.x + 0.06 * (c.yz - b.yz));
+}
+float4 sfumata(float4 c, float2 u) {
+    float3 v = lab(c.rgb), somma = 0;
+    float tot = 0, cambia = 0;
+    for (uint z = 0; z < colori.w; z++) {
+        float p = peso(z, u);
+        if (p <= 0) continue;
+        float4 t = asfloat(zone.Load4(z * 80)), b = asfloat(zone.Load4(1280 + z * 80));
+        somma += (t.a > 0 ? con_forma(v, t, b.xyz) : v) * p;
+        cambia += (t.a > 0) * p;
+        tot += p;
+    }
+    somma += v * max(1 - tot, 0);
+    return cambia > 0 ? float4(da_lab(somma / max(tot, 1)), c.a) : c;
+}
+// Sangue schizzato sopra la skin: non e' un pezzo a parte, copre un po' di tutti. Si riconosce da quanto un punto tira al rosso
+// in proporzione alla luce: cosi' le ombre scure restano della stoffa e ai bordi le macchie sfumano.
+float sangue(float3 v) { return gradino(0.05, 0.11, (v.y - 0.3 * max(v.z, 0)) / max(v.x, 0.12)); }
+float4 macchiata(float4 pulito, float4 c, uint z) {
+    float3 v = lab(c.rgb);
+    float s = sangue(v);
+    if (s <= 0) return pulito;
+    float4 t = asfloat(zone.Load4(z * 80)), b = asfloat(zone.Load4(1280 + z * 80));
+    return float4(da_lab(lerp(lab(pulito.rgb), t.a > 0 ? con_forma(v, t, b.xyz) : v, s)), c.a);
 }
 // Interfaccia: cambia solo le tinte blu, il resto (oro, bianco, rosso) rimane com'e'.
 // Il grigio azzurrato dei testi e' poco saturo e cambia poco; tinta.a = quanto cambiare.
@@ -200,6 +253,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             c = amico && (h < 2.75 || h > 4.7) ? dai_compagni(c) : fermo ? c : amico && colori.z ? dal_proprio(c) : dal_blu(c);
         }
         else if (blu == 3) c = luce_aquila(c, asfloat(zone.Load4(0)).rgb);
+        else if (blu == 4) c = sfumata(c, (float2(xy) + 0.5) / float2(larg, alt));
         else {
             uint q = 0;
             [branch] if (blu == 2) {
@@ -207,7 +261,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                 uint b = min(u.y, 511) * 512 + min(u.x, 511);
                 q = min(zone.Load(2560 + (b & ~3)) >> (8 * (b & 3)) & 255, 15);
             }
+            float4 prima = c;
             c = colora_zona(c, q, media);
+            // mai con ?: che calcola tutti e due i casi: senza sangue leggerebbe fuori dai dati e la scheda video si blocca
+            [branch] if (colori.w) c = macchiata(c, prima, max(colori.w, 1) - 1);
         }
         p[i] = c * 255;
     }

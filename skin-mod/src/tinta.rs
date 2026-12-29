@@ -1,5 +1,5 @@
 //! Ricolora dal vivo una texture del gioco, partendo sempre dalla copia originale.
-use crate::{colore::{lab, vivo}, gioco::*, parti::Lavoro, scrivi, zone};
+use crate::{colore::{lab, vivo, Rgb}, gioco::*, parti::Lavoro, scrivi, zone};
 use std::{collections::HashMap, ffi::c_void, mem::ManuallyDrop, sync::Mutex};
 use windows::{
     core::{s, Interface, Result, PCSTR},
@@ -19,6 +19,8 @@ struct Gpu {
     coda: ID3D12CommandQueue,
     firma: ID3D12RootSignature,
     pso: ID3D12PipelineState,
+    /// Cambia la lucidita' invece del colore.
+    lucida: ID3D12PipelineState,
 }
 unsafe impl Send for Gpu {}
 /// Copia e risorsa del gioco: tenendola viva, il suo indirizzo non puo' passare a un'altra texture.
@@ -70,14 +72,17 @@ unsafe fn crea_gpu(dev: ID3D12Device) -> Result<Gpu> {
     let sorg = include_str!("colora.hlsl");
     #[cfg(test)]
     let sorg = &std::env::var("SHADER").ok().map_or(sorg.to_string(), |f| std::fs::read_to_string(f).unwrap());
-    let (mut cs, mut err) = (None, None);
-    if let Err(x) = D3DCompile(sorg.as_ptr() as _, sorg.len(), PCSTR::null(), None, None, s!("main"), s!("cs_5_0"), 1 << 15, 0, &mut cs, Some(&mut err)) {
-        if let Some(e) = &err {
-            scrivi(&format!("[tinta] shader: {}", String::from_utf8_lossy(blob(e))));
+    let compila = |sorg: &str| -> Result<ID3DBlob> {
+        let (mut cs, mut err) = (None, None);
+        if let Err(x) = D3DCompile(sorg.as_ptr() as _, sorg.len(), PCSTR::null(), None, None, s!("main"), s!("cs_5_0"), 1 << 15, 0, &mut cs, Some(&mut err)) {
+            if let Some(e) = &err {
+                scrivi(&format!("[tinta] shader: {}", String::from_utf8_lossy(blob(e))));
+            }
+            return Err(x);
         }
-        return Err(x);
-    }
-    let cs = cs.ok_or(E_FAIL)?;
+        cs.ok_or(E_FAIL.into())
+    };
+    let (cs, cs_lucida) = (compila(sorg)?, compila(include_str!("lucida.hlsl"))?);
     let srv = D3D12_DESCRIPTOR_RANGE { RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV, NumDescriptors: 1, ..Default::default() };
     let par = [
         D3D12_ROOT_PARAMETER {
@@ -105,15 +110,19 @@ unsafe fn crea_gpu(dev: ID3D12Device) -> Result<Gpu> {
     let mut fb = None;
     D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &mut fb, None)?;
     let firma: ID3D12RootSignature = dev.CreateRootSignature(0, blob(&fb.ok_or(E_FAIL)?))?;
-    let mut pd = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-        pRootSignature: ManuallyDrop::new(Some(firma.clone())),
-        CS: D3D12_SHADER_BYTECODE { pShaderBytecode: cs.GetBufferPointer(), BytecodeLength: cs.GetBufferSize() },
-        ..Default::default()
+    let pso = |cs: &ID3DBlob| {
+        let mut pd = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            pRootSignature: ManuallyDrop::new(Some(firma.clone())),
+            CS: D3D12_SHADER_BYTECODE { pShaderBytecode: cs.GetBufferPointer(), BytecodeLength: cs.GetBufferSize() },
+            ..Default::default()
+        };
+        let pso = dev.CreateComputePipelineState(&pd);
+        ManuallyDrop::drop(&mut pd.pRootSignature);
+        pso
     };
-    let pso = dev.CreateComputePipelineState(&pd);
-    ManuallyDrop::drop(&mut pd.pRootSignature);
+    let (pso, lucida) = (pso(&cs)?, pso(&cs_lucida)?);
     let coda = dev.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })?;
-    Ok(Gpu { pso: pso?, dev, coda, firma })
+    Ok(Gpu { pso, lucida, dev, coda, firma })
 }
 unsafe fn passa(l: &ID3D12GraphicsCommandList, r: &ID3D12Resource, da: D3D12_RESOURCE_STATES, a: D3D12_RESOURCE_STATES) {
     let mut b = [D3D12_RESOURCE_BARRIER {
@@ -165,6 +174,15 @@ pub fn ricolora(r: usize, l: &Lavoro) -> std::result::Result<(), String> {
         Err(x) => Err(x.to_string()),
     }
 }
+/// La tinta che prende un'ombra del pezzo, come la calcola lo shader (colora): serve dove questa skin ha un altro colore.
+fn come_ombra(c: [f32; 3], t: Rgb, b: [f32; 3]) -> ([f32; 3], f32) {
+    let ([tx, ty, tz], a) = (lab(t), vivo(t));
+    let tx = tx.max(0.02);
+    let d = (c[0] - b[0]) * (tx / b[0].max(0.02)).powf(if tx < b[0] { 0.7 } else { 0.3 });
+    let posto = if d > 0.0 { (a + (1.0 - a) * 0.3 - tx).max(0.02) } else { tx };
+    let l = tx + d.signum() * posto * (1.0 - (-d.abs() / posto).exp());
+    ([l, ty * l / tx, tz * l / tx], a)
+}
 /// Dove comincia la mappa delle zone nei dati per lo shader: prima ci sono le tinte e i colori di partenza di 16 zone.
 const MAPPA: usize = 16 * zone::PER_ZONA * 32;
 /// Tinte, colori dominanti e mappa delle zone, come li legge lo shader. Il numero dice allo shader come usarli.
@@ -178,25 +196,43 @@ fn dati_zone(l: &Lavoro) -> (u32, Vec<u8>) {
             v[o + i * 4..][..4].copy_from_slice(&x.to_le_bytes());
         }
     };
-    if crate::parti::aquila(nome) {
+    // le luci: l'aquila e le rune
+    if crate::parti::aquila(nome) || crate::parti::luminosa(nome) {
         if let Some(c) = tinte.first().copied().flatten() {
             quattro(&mut v, 0, c.map(|x| x as f32 / 255.0), 1.0);
         }
         return (3, v);
     }
     for i in 0..16 * zone::PER_ZONA {
-        if let Some(c) = tinte.get(i).copied().flatten() {
-            quattro(&mut v, i * 16, lab(c), vivo(c));
-        }
         let z = t.and_then(|t| t.zone.get(i / zone::PER_ZONA));
+        // certi materiali schiariscono la texture anche tre volte: senza compenso un oro diventa giallo acceso
+        // e la stessa tinta cambia tono da un pezzo all'altro
+        let k = z.map_or(1.0, |z| (1.5 / z.forza).min(1.0).cbrt());
+        if let Some(c) = tinte.get(i).copied().flatten() {
+            quattro(&mut v, i * 16, lab(c).map(|x| x * k), vivo(c) * k);
+        }
+        // fodera bianca invece che nera: la tinta e' quella che avrebbe il nero nella skin di base
+        if let Some((nero, z)) = z.and_then(|z| Some((z.dettagli.get((i % zone::PER_ZONA).checked_sub(1)?)?.as_ref()?.come?, z))) {
+            if let (Some(c), Some(b)) = (tinte.get(i - i % zone::PER_ZONA).copied().flatten(), z.medio) {
+                let (c, a) = come_ombra(lab(nero), c, lab(b));
+                quattro(&mut v, i * 16, c.map(|x| x * k), a * k);
+            }
+        }
         // 1 = colore di partenza con una tinta sua, 2 = segue il pezzo, 3 e 4 = segue il primo o il secondo dettaglio
         let base = z.and_then(|z| match i % zone::PER_ZONA {
             0 => z.medio.map(|c| (c, 1.0)),
-            j => z.dettagli[j - 1].map(|d| (d.colore, d.segue.filter(|_| tinte.get(i).copied().flatten().is_none()).map_or(1.0, |k| 2.0 + k as f32))),
+            j => z.dettagli[j - 1].map(|d| (d.colore, d.segue.filter(|_| d.come.is_none() && tinte.get(i).copied().flatten().is_none()).map_or(1.0, |k| 2.0 + k as f32))),
         });
         if let Some((c, a)) = base {
-            quattro(&mut v, MAPPA / 2 + i * 16, lab(c), a);
+            // un quarto in piu' = stoffa o cuoio, dove fili chiari e usura non prendono la tinta
+            let stoffa = z.is_some_and(|z| matches!(z.gruppo, 'V' | 'C'));
+            quattro(&mut v, MAPPA / 2 + i * 16, lab(c), if stoffa { a + 0.25 } else { a });
         }
+    }
+    if let Some(p) = t.and_then(|t| t.pesi()) {
+        v.truncate(MAPPA);
+        v.extend(p);
+        return (4, v);
     }
     match t.filter(|_| tinte.len() > zone::PER_ZONA).and_then(|t| t.mappa()) {
         Some(m) => {
@@ -205,6 +241,17 @@ fn dati_zone(l: &Lavoro) -> (u32, Vec<u8>) {
         }
         None => (0, v),
     }
+}
+/// Quanto dev'essere lucido ogni punto di una texture dei rilievi: un byte, 128 = com'era.
+fn dati_lucidi(nome: &str, t: &[Option<Rgb>]) -> Vec<u8> {
+    const N: usize = zone::LATO * zone::LATO;
+    let v = |i: usize| t.get(i).copied().flatten().map_or(128, |c| c[0]);
+    let z = crate::parti::di_colore(nome).and_then(|a| zone::di(&a));
+    if let Some(p) = z.and_then(|z| z.pesi()) {
+        // senza bordi netti (la bestia): ogni zona conta quanto pesa in quel punto
+        return (0..N).map(|i| (128 + (0..p.len() / N).map(|k| p[k * N + i] as i32 * (v(k) as i32 - 128)).sum::<i32>() / 255).clamp(0, 255) as u8).collect();
+    }
+    z.and_then(|z| z.mappa()).map_or_else(|| vec![v(0); N], |m| m.into_iter().map(|k| v(k as usize)).collect())
 }
 unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
     let p = r as *mut c_void;
@@ -268,7 +315,23 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
         })?;
         return Ok(info + " originale");
     }
-    let (modo, dati) = dati_zone(lavoro);
+    let lucida = match lavoro {
+        Lavoro::Skin(nome, t) if crate::parti::di_colore(nome).is_some() => Some(dati_lucidi(nome, t)),
+        _ => None,
+    };
+    if lucida.is_some() && bc1 {
+        return Ok(info + " non gestita");
+    }
+    let di_lucida = lucida.is_some();
+    let (modo, dati) = lucida.map_or_else(|| dati_zone(lavoro), |d| (0, d));
+    let extra = match lavoro {
+        _ if di_lucida => 0,
+        // quante zone ha la bestia
+        _ if modo == 4 => ((dati.len() - MAPPA) / (zone::LATO * zone::LATO)) as u32,
+        // quale zona e' il sangue, contando da 1
+        Lavoro::Skin(nome, _) if modo != 3 => zone::di(nome).and_then(|t| t.sangue()).map_or(0, |i| i as u32 + 1),
+        _ => 0,
+    };
     let n = d.MipLevels as usize;
     let mut piante = vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); n];
     let mut tot = 0u64;
@@ -309,11 +372,36 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: n as u32, ..Default::default() } },
     };
     g.dev.CreateShaderResourceView(orig, Some(&sv), heap.GetCPUDescriptorHandleForHeapStart());
+    // un livello della texture, fra la risorsa e il buffer
+    let copia = |l: &ID3D12GraphicsCommandList, tex: &ID3D12Resource, m: usize, verso_buffer: bool| {
+        let mut b = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: ManuallyDrop::new(Some(buf.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: piante[m] },
+        };
+        let mut t = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: ManuallyDrop::new(Some(tex.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: m as u32 },
+        };
+        if verso_buffer { l.CopyTextureRegion(&b, 0, 0, 0, &t, None) } else { l.CopyTextureRegion(&t, 0, 0, 0, &b, None) }
+        ManuallyDrop::drop(&mut b.pResource);
+        ManuallyDrop::drop(&mut t.pResource);
+    };
     g.esegui(|l| {
-        passa(l, &buf, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if di_lucida {
+            // qui servono i blocchi cosi' come sono, non i colori
+            passa(l, &buf, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+            passa(l, orig, LETTURA, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            (0..n).for_each(|m| copia(l, orig, m, true));
+            passa(l, orig, D3D12_RESOURCE_STATE_COPY_SOURCE, LETTURA);
+            passa(l, &buf, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        } else {
+            passa(l, &buf, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
         l.SetDescriptorHeaps(&[Some(heap.clone())]);
         l.SetComputeRootSignature(&g.firma);
-        l.SetPipelineState(&g.pso);
+        l.SetPipelineState(if di_lucida { &g.lucida } else { &g.pso });
         l.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
         l.SetComputeRootUnorderedAccessView(2, buf.GetGPUVirtualAddress());
         l.SetComputeRootShaderResourceView(3, zone.GetGPUVirtualAddress());
@@ -321,27 +409,13 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
             let (w, h) = ((d.Width as u32 >> m).max(1), (d.Height >> m).max(1));
             let mut k = vec![m as u32, w, h, f.Offset as u32, f.Footprint.RowPitch, bc1 as u32, n as u32 - 1, modo, tinta[0].to_bits(), tinta[1].to_bits(), tinta[2].to_bits(), tinta[3].to_bits()];
             k.extend(ferme.iter().chain(&dove_amici).flatten());
-            k.extend([compagni[0], compagni[1], compagni[2], 0]);
+            k.extend([compagni[0], compagni[1], compagni[2], extra]);
             l.SetComputeRoot32BitConstants(0, 48, k.as_ptr() as _, 0);
             l.Dispatch(w.div_ceil(4).div_ceil(8), h.div_ceil(4).div_ceil(8), 1);
         }
         passa(l, &buf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
         passa(l, &res, LETTURA, D3D12_RESOURCE_STATE_COPY_DEST);
-        for (m, f) in piante.iter().enumerate() {
-            let mut da = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: ManuallyDrop::new(Some(buf.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *f },
-            };
-            let mut a = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: ManuallyDrop::new(Some(res.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: m as u32 },
-            };
-            l.CopyTextureRegion(&a, 0, 0, 0, &da, None);
-            ManuallyDrop::drop(&mut da.pResource);
-            ManuallyDrop::drop(&mut a.pResource);
-        }
+        (0..n).for_each(|m| copia(l, &res, m, false));
         passa(l, &res, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
         Ok(())
     })?;
@@ -351,6 +425,7 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
 #[cfg(test)]
 mod prove {
     use super::*;
+    use crate::parti::Tinte;
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
     const PESI: [u32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
     fn leggi_blocco(b: u128) -> [[u32; 4]; 16] {
@@ -483,13 +558,116 @@ mod prove {
                     dentro += 1;
                     let c = leggi_blocco(v[i])[5];
                     assert!(match ricamo {
-                        // un dettaglio riconosciuto e non scelto resta com'era; una macchia qualsiasi segue il pezzo
+                        // un dettaglio riconosciuto e non scelto resta com'era; un ricamo che nessuno ha riconosciuto segue la luce
+                        // del pezzo ma resta blu, perche' sul cuoio la tinta prende solo dove c'era quella del cuoio
                         Some(r) if i % 5 == 0 => (0..3).all(|j| r[j].abs_diff(c[j]) < 30),
+                        None if i % 5 == 0 => c[2] > c[1] + 40 && c[2] > c[0] + 40,
                         _ => c[1] > c[0] + 40 && c[1] > c[2] + 40,
                     }, "{i}: {c:?}");
                 }
             }
             assert!(dentro > 20 && fuori > 50, "{dentro} {fuori}");
+            drop(tex);
+            libera();
+        }
+    }
+    /// Lucidita': su blocchi a caso di tutti i modi del BC7 cambia solo il blu, verso l'opaco e verso il lucido, e i rilievi restano identici.
+    #[test]
+    fn lucida_solo_il_blu() {
+        unsafe {
+            const L: u32 = 512;
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
+            let g = crea_gpu(dev.unwrap()).unwrap();
+            const DECODIFICA: &str = "Texture2D<float4> o : register(t0); RWByteAddressBuffer u : register(u0); cbuffer D : register(b0) { uint l; };
+                [numthreads(8, 8, 1)] void main(uint3 i : SV_DispatchThreadID) { uint4 q = (uint4)round(saturate(o.Load(int3(i.xy, 0))) * 255); u.Store((i.y * l + i.x) * 4, q.r | q.g << 8 | q.b << 16 | q.a << 24); }";
+            let mut cs = None;
+            D3DCompile(DECODIFICA.as_ptr() as _, DECODIFICA.len(), PCSTR::null(), None, None, s!("main"), s!("cs_5_0"), 0, 0, &mut cs, None).unwrap();
+            let cs = cs.unwrap();
+            let mut pd = D3D12_COMPUTE_PIPELINE_STATE_DESC { pRootSignature: ManuallyDrop::new(Some(g.firma.clone())), CS: D3D12_SHADER_BYTECODE { pShaderBytecode: cs.GetBufferPointer(), BytecodeLength: cs.GetBufferSize() }, ..Default::default() };
+            let pso: ID3D12PipelineState = g.dev.CreateComputePipelineState(&pd).unwrap();
+            ManuallyDrop::drop(&mut pd.pRootSignature);
+            let td = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: L as u64, Height: L, DepthOrArraySize: 1, MipLevels: 10, Format: DXGI_FORMAT_BC7_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, ..Default::default() };
+            let mut tex: Option<ID3D12Resource> = None;
+            g.dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COMMON, None, &mut tex).unwrap();
+            let tex = tex.unwrap();
+            let punti = (L * L * 4) as u64;
+            let fai = |t, s, w, f| {
+                let bd = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_BUFFER, Width: w, Height: 1, DepthOrArraySize: 1, MipLevels: 1, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR, Flags: f, ..Default::default() };
+                let mut b: Option<ID3D12Resource> = None;
+                g.dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: t, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &bd, s, None, &mut b).unwrap();
+                b.unwrap()
+            };
+            let nb = (L / 4 * L / 4) as usize;
+            let su = fai(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, nb as u64 * 16, D3D12_RESOURCE_FLAG_NONE);
+            let giu = fai(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, punti, D3D12_RESOURCE_FLAG_NONE);
+            let buf = fai(D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, punti, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            let mut seme = 11u128;
+            let blocchi: Vec<u128> = (0..nb).map(|i| {
+                seme = seme.wrapping_mul(0x2360ED051FC65DA44385DF649FCCF645).wrapping_add(0x5851F42D4C957F2D14057B7EF767814F);
+                let (r, modo) = (seme ^ (seme >> 61), i % 8);
+                r & !((2u128 << modo) - 1) | 1 << modo
+            }).collect();
+            let mut p = std::ptr::null_mut();
+            su.Map(0, None, Some(&mut p)).unwrap();
+            std::ptr::copy_nonoverlapping(blocchi.as_ptr() as *const u8, p as *mut u8, nb * 16);
+            su.Unmap(0, None);
+            copia(&g, &tex, &su, true);
+            let heap: ID3D12DescriptorHeap = g.dev.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, NumDescriptors: 1, Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, NodeMask: 0 }).unwrap();
+            g.dev.CreateShaderResourceView(&tex, None, heap.GetCPUDescriptorHandleForHeapStart());
+            let guarda = || {
+                g.esegui(|c| {
+                    passa(c, &buf, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    c.SetDescriptorHeaps(&[Some(heap.clone())]);
+                    c.SetComputeRootSignature(&g.firma);
+                    c.SetPipelineState(&pso);
+                    c.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
+                    c.SetComputeRootUnorderedAccessView(2, buf.GetGPUVirtualAddress());
+                    c.SetComputeRoot32BitConstants(0, 1, [L].as_ptr() as _, 0);
+                    c.Dispatch(L / 8, L / 8, 1);
+                    passa(c, &buf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    c.CopyResource(&giu, &buf);
+                    passa(c, &buf, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+                    Ok(())
+                }).unwrap();
+                let mut m = std::ptr::null_mut();
+                giu.Map(0, None, Some(&mut m)).unwrap();
+                let v = std::slice::from_raw_parts(m as *const [u8; 4], (L * L) as usize).to_vec();
+                giu.Unmap(0, None);
+                v
+            };
+            let prima = guarda();
+            let r = tex.as_raw() as usize;
+            // meta' delle zone cambia, le altre no
+            let t = zone::di("BD_M_5000_a").unwrap();
+            let mappa = t.mappa().unwrap();
+            for v in [1u8, 64, 200, 255] {
+                let quali: Tinte = (0..t.zone.len()).map(|i| (i % 2 == 0).then_some([v; 3])).collect();
+                lavora(r, &Lavoro::Skin("BD_M_5000_n".into(), quali)).unwrap();
+                let (dopo, s) = (guarda(), (v as f32 - 128.0) / 127.0);
+                let (mut errore, mut toccati) = (0.0f32, 0);
+                for (i, (a, b)) in prima.iter().zip(&dopo).enumerate() {
+                    let (x, y) = (i % L as usize, i / L as usize);
+                    let modo = (y / 4 * (L as usize / 4) + x / 4) % 8;
+                    assert_eq!((a[0], a[1]), (b[0], b[1]), "modo {modo}: rilievo cambiato a {x} {y}");
+                    // il blocco segue le zone che ha sotto: si controlla dove ce n'e' una sola
+                    let q: Vec<u8> = (0..16).map(|k| mappa[(y / 4 * 4 + k / 4) * zone::LATO + x / 4 * 4 + k % 4]).collect();
+                    if q.iter().any(|z| *z != q[0]) {
+                        continue;
+                    }
+                    let blu = a[2] as f32 / 255.0;
+                    let atteso = if q[0] % 2 == 1 { blu } else if s < 0.0 { blu * (1.0 + s) } else { blu + (0.7 + 0.28 * blu - blu) * s };
+                    let e = (atteso * 255.0 - b[2] as f32).abs();
+                    // mezzo gradino del modo (il bit in comune non si tocca) piu' gli arrotondamenti della lettura
+                    assert!(e <= [9.5, 3.5, 5.5, 2.5, 5.5, 2.5, 2.5, 5.5][modo], "modo {modo} s {s:.2}: {} -> {} invece di {:.1}", a[2], b[2], atteso * 255.0);
+                    errore += e;
+                    toccati += (q[0] % 2 == 0) as u32;
+                }
+                println!("lucidita' {s:.2}: errore medio {:.2} su {toccati} punti", errore / (L * L) as f32);
+                assert!(toccati > 40_000);
+            }
+            lavora(r, &Lavoro::Originale).unwrap();
+            assert!(guarda() == prima, "originale non ripristinato");
             drop(tex);
             libera();
         }
@@ -588,7 +766,7 @@ mod prove {
             }
         }
     }
-    /// Texture vere: DDSV = cartella dei .dds, LAVORI = righe "id<TAB>chiave<TAB>#RRGGBB" (id "=" : solo l'originale), USCITA = dove scrivere,
+    /// Texture vere: DDSV = cartella dei .dds, LAVORI = righe "id<TAB>chiave<TAB>#RRGGBB" oppure "id<TAB>@pronta<TAB>nome della variante", USCITA = dove scrivere,
     /// FILTRO = pezzi di nome separati da virgole. Per ognuna scrive nome.orig.rgba e nome.id.rgba (lato al massimo LATOV).
     #[test]
     fn skin_vere() {
@@ -600,8 +778,25 @@ mod prove {
         let mut lavori: std::collections::BTreeMap<String, std::collections::BTreeMap<String, [u8; 3]>> = Default::default();
         for r in std::fs::read_to_string(std::env::var("LAVORI").unwrap()).unwrap().lines() {
             let x: Vec<&str> = r.split('\t').collect();
-            if let [id, k, c] = x[..] {
-                lavori.entry(id.into()).or_default().insert(k.into(), crate::colore::da_hex(c).unwrap());
+            match x[..] {
+                // tutte le skin della cartella con una variante pronta
+                [id, "@pronta", nome] => {
+                    let i = crate::parti::pronte().1.iter().position(|p| p.nome == nome).unwrap_or_else(|| panic!("{nome}"));
+                    let mut di_skin: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+                    for f in std::fs::read_dir(&dir).unwrap().flatten() {
+                        let n = f.path().file_stem().unwrap().to_string_lossy().to_string();
+                        di_skin.entry(n.to_lowercase().chars().take(9).collect()).or_default().push(n);
+                    }
+                    for (k, nomi) in di_skin {
+                        let k = format!("prova {k}");
+                        crate::parti::usa_pronto(&k, &crate::parti::da_nomi(&nomi.iter().map(|x| x.as_str()).collect::<Vec<_>>()), i);
+                        lavori.entry(id.into()).or_default().extend(crate::parti::di(&k));
+                    }
+                }
+                [id, k, c] => {
+                    lavori.entry(id.into()).or_default().insert(k.into(), crate::colore::da_hex(c).unwrap());
+                }
+                _ => {}
             }
         }
         const DECODIFICA: &str = "Texture2D<float4> o : register(t0); RWByteAddressBuffer u : register(u0); cbuffer D : register(b0) { uint l, a, mip; };

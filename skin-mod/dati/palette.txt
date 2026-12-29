@@ -1,0 +1,272 @@
+# Nobili
+Bordeaux e oro|5d2a2d|3b181e|35261f|c1a466|bfa46c
+Viola reale|4a365e|2a1f3b|2d2633|bca46e|bba573
+Avorio e oro|e3dccd|beb193|857663|bea56e|bda672
+Zaffiro e rame|324163|1f293e|3f2d25|a06d55|9e6e58
+Smeraldo|2e5749|152d28|292421|b39d69|b29d6d
+Bianco e scarlatto|e4e1da|673535|352623|bcbec2|6c3232
+Giglio reale|324061|dfd8c7|534134|b69e68|dfd8c6
+Porpora imperiale|552c44|d4c9b3|3d282f|b99e65|dccca1
+Nero e oro|1d1b1d|3e3525|181413|b89c61|b69c66
+Corte d'argento|b4b8c2|6b5d82|464152|cdd1d9|8a7bab
+Rubino e perla|673237|dbd1c8|40292a|cbc4be|dbd1c8
+Ambasciatore|325048|5b2e31|382c25|af9768|5f2b30
+Tabarro crociato|dbd5c9|2b2d34|463a31|8e949b|7b3c3a
+Velluto prugna|4c2c3f|201b29|35272f|aaa4b5|b38da2
+Damasco pesca|bb9c86|66433d|513e36|c8b594|865e4f
+Corona d'ottanio|2a5057|a48f68|2a3638|b69b66|d9cfb4
+# Notte
+Notte e argento|252d46|171c2f|2a2b31|b4bac4|b4bac3
+Blu cobalto|3f5379|1f2a40|242936|a4adbb|c8ced7
+Ciliegio notturno|322a44|563d4f|211d2a|a29baf|bd9eaf
+Mezzanotte e rame|1a2135|4a332b|392925|a17357|9f745a
+Luna piena|2d344b|cfd3dd|3b3d48|b8bfcb|e3dfca
+Gufo|493c32|bcae96|29221e|8c8578|ae8f5f
+Falena|847e71|4c4756|48403a|a59d91|a69db8
+Via lattea|353251|16182e|232232|8488a6|d8d0e3
+Lanterna|2a2f3a|a98a5c|372d25|4a5158|e6c98a
+Eclissi|292133|0f0e14|191416|695a4a|be9d6f
+Pipistrello|4a3b3f|1e1a20|1d191d|3a343a|a06a6a
+Indaco di seta|373d62|ae9b92|2c2c3c|b5ae9f|cfc2b7
+Stella polare|172636|354f62|1f2a31|a1b8c5|d8e4e8
+Sonnambulo|676d82|b0b2bf|4b4d5a|8d93a6|d0cbdb
+Corvo|1b1c22|2f4551|1a1a1d|5d6671|90a3ac
+Fulmine|2e3a43|5a636a|242a2e|77838b|c9bf8a
+# Sangue e vino
+Cremisi e nero|6a3432|291b1b|201b1b|3b3b40|9b875f
+Vino e bronzo|45212d|2b1620|291e1d|8f724b|8e724e
+Melograno|784044|44212b|412b28|bfa789|d5c1a7
+Ossidiana e sangue|17141a|5c2328|161110|1f1b22|a04a44
+Carminio e acciaio|454a52|7a3336|2a2626|b4bac2|b4bac2
+Amarena|502533|7f535b|331f23|9a8c8a|cba8a9
+Vendemmia|4c2b39|5a5f41|3b2b25|887a55|90996d
+Rosa appassita|846062|4e3940|493934|a79486|c1a59e
+Boia|381d1c|847c73|281d1a|6a6664|6d332f
+Lacca rossa|774338|1c1a1a|221716|b1935e|d3c197
+Sangue antico|4b2420|745542|34241e|6f4a36|a8895d
+Corallo e vino|a47668|4c292e|523e38|cbb59f|4e272e
+Rosso e crema|653333|d8cdb5|533d34|9e8c6d|d8cdb4
+Garofano nero|241b20|36453b|1f1719|8a7d84|96555c
+Mattone reale|84524a|3d5272|3d2c26|86694e|c2ac8a
+Vampiro|31141b|121216|191214|b0b3bc|874043
+# Brace
+Fuoco|76493b|45261f|382521|5c4a45|ac8559
+Ruggine|8a5a40|45464a|3a2c25|6e4a39|c08a62
+Lava spenta|4e3834|1d1918|1b1615|6b5a52|bd7a53
+Carboni ardenti|2b2523|4d2c20|1b1614|6a625c|c98a58
+Fiamma dorata|9b7951|603b2d|463329|baa169|ddcfa9
+Fonderia|4b4642|6d4a39|2e2623|8a7d71|b2825b
+Zucca|8c6146|3a3b2c|433226|7d7a67|b7976c
+Rame lucente|8f6752|573c30|433028|ad7e60|60847a
+Cenere calda|847a73|5b504c|473b37|a89c94|99634a
+Fucina blu|303c48|1f262f|2b2421|60707f|b18159
+Zafferano|a5895d|dacfb6|624d3e|a28457|7e4c39
+Peperoncino|82443a|55613f|402a24|796a5a|ded0af
+Candela|dfd4b7|392c25|625344|a38559|bb8f62
+Braciere|56332a|2c3f3c|34231e|a87a5c|71988c
+Salamandra|211f1f|968257|29221e|4a4440|998250
+Magma|45221d|885744|261715|3a302e|c29968
+# Deserto
+Sabbia|c0b193|968369|715e4d|9d8b69|cec0a1
+Terracotta|986c5c|67473e|44332e|948779|ccaf9a
+Senape|927e55|58503a|45382c|777060|bfad80
+Carovana|cabca0|623b37|5b493b|a2895d|446468
+Oasi|cfc3a6|44685d|614e3f|ac9767|42685d
+Dune al tramonto|c08e6c|6a4a63|553d33|c2a183|9a7a90
+Scorpione|57442e|241c17|221b16|3c342c|a88e5a
+Tuareg|495973|222c42|604e3f|b4b4b0|bd9c79
+Datteri|462c26|977d5a|34231e|97815f|d5c3a0
+Argilla|a08670|5d686f|56453a|998c7d|d3c8b9
+Fico d'India|7a815c|7e5055|554b39|9e9371|824e54
+Faraone|ded5ba|364b6a|6d5b48|baa169|344b6d
+Miraggio|c9a98c|a9bcbf|6b5646|d3c3a2|6e8f94
+Spezie|78523c|a1875f|49362c|85785e|4c5b43
+Cannella|a98c73|553c30|36271f|7b6a56|ddccae
+Pietra rosa|b28f85|594c4c|4e3d39|a49c94|dbcfc5
+# Bosco
+Foresta|384d3b|27392c|493a2e|8c846b|a19067
+Muschio|5f6543|3f442f|393a2a|898767|a6a27d
+Salvia e cioccolato|95a798|574134|403228|8e846c|ccc3ab
+Bosco d'autunno|50573a|8a5c3c|3d3427|7d6d4e|c9a05c
+Cacciatore|3b4533|66533e|44362a|6f6a5b|7c4539
+Corteccia|574535|575f42|30271f|796a55|99a175
+Felce|617955|c8cbac|453b2d|898464|324932
+Volpe|885d45|dacfbc|352620|897a6a|dbcfbb
+Ghiandaia|b08f7d|3f5f86|332c2a|8e8a86|8fb0c8
+Porcino|63493a|a9a68d|3d2e26|8f7f69|dccfb8
+Bacche rosse|364938|592e32|362b23|84847a|8d4c48
+Nebbia nel bosco|89968e|b4beb6|555850|9ca49c|576f60
+Edera|2d4837|cec9b5|463b2f|7a8071|cec9b4
+Abete e neve|283f3a|dde0dc|372d26|a3abab|6f3a38
+Quercia d'oro|565536|9e895e|433526|968150|c7b581
+Lichene|9ba38f|a8854f|554b3f|8f938a|d9c68f
+# Mare
+Oceano|2e4f5d|1e3946|2b373c|90a5a9|b6a882
+Laguna|6c928b|3c5e5d|384648|a9b8b3|d3cbb3
+Nero e turchese|1c2224|507c76|1c292a|5d6c6e|93beb4
+Corallo|3c646d|ab7f71|473b37|c7bead|ae7d6e
+Marinaio|26344a|d8d4c7|513e33|a38b5d|844645
+Perla di mare|d9d6d0|6f9494|79746b|cfcdc4|dfb9b0
+Abisso|111f28|1a353d|12181c|324a56|6da19c
+Corsaro|231f22|5f3236|352820|ab9060|456f72
+Medusa|7e7a9a|bdc6d3|4b4a5c|aeb4c7|beaac8
+Alga|3c564b|5f6e4c|2d332a|7b8a7d|aeaa80
+Tempesta|374749|819390|2c302f|7c8a88|d4dad2
+Nautilo|a88772|ded4c3|604b42|a99c8f|495c6d
+Baia dorata|416f71|d9cfb1|614f40|bdab81|bda672
+Sirena|3b6265|94b2a8|2e393e|b8b8b0|dfcfc5
+Relitto|6d786d|3d4a51|3c352c|91634a|c5bfa6
+Sale e vento|bcc7ca|637785|867b6e|a3adb2|e2dccd
+# Gelo
+Ghiaccio|b6c8d1|8ea4af|717e89|c6ced4|92acba
+Spettro|9baca6|c0cdc6|59635f|b9c5c0|c3d4cc
+Brina|e2e6ea|a29fb3|6d7482|d6dce2|8a87a4
+Lupo bianco|d2d0cb|858890|595451|a5abb2|7993a9
+Iceberg|dde6e8|4f7f92|61737b|b1c6cd|8fc3cf
+Tundra|74735e|7a5547|595146|949992|d8d5c7
+Notte polare|1f2b3d|3f6a66|272d36|8695aa|a5d0bd
+Neve e sangue|e6e5e1|c0c3c8|555459|aab0b8|793737
+Fiordo|445968|c3cdd1|48413a|94a2aa|b8a77c
+Lago gelato|a8c1c4|283947|3d464d|8ba0a8|dfe8e6
+Ghiaccio nero|19242b|95afbb|22282c|5c707e|c7dae1
+Renna|715b4c|dcd8cd|523f35|a8a49c|7f4741
+Stalattite|7e8aa0|4d566e|3e4251|a6afc1|cfd7e3
+Vento del nord|627782|2e3a44|3c3a38|aab5ba|ccc097
+Vischio|6a7662|e2dfd3|484138|abb0a6|d5d0b6
+Volpe artica|e6e1d7|8a6f5a|5e4c3e|c6c2bc|34343c
+# Fiori
+Rosa e perla|b8939d|84616c|655258|cbc4c7|d6c0c4
+Lavanda|9c94af|6c6681|544e60|c0bccb|847c9e
+Papavero|874d45|2e2c28|382c24|848068|d6c8aa
+Girasole|ad9565|503a27|433326|848058|392a1c
+Glicine|827897|b5b79b|574b47|aca6b7|c4c7a9
+Ortensia|7485a0|a194af|4c5160|b2b8c5|d2ccdb
+Magnolia|e1d5d1|98707c|64524d|cabfb8|9b6e7c
+Peonia|8b5763|dcc5c7|4e363c|c0a796|dcc5c6
+Loto|cba9b1|4d6a60|5a5a4e|c1b596|4c6b60
+Iris|4f4f76|b9b9ca|393647|84869e|b19d6b
+Ninfea|68877b|dcd6da|3f4b45|aab6ac|b18599
+Camelia|764246|2c3b31|352623|b6a88c|dbc6bf
+Margherita|e2dfd3|647254|705f4c|c2bead|b7a269
+Fiordaliso|4b5a7f|d5ceb8|54483a|a5a9ae|d5ceb7
+Dalia|522e41|a47861|332128|a28773|a9765c
+Ciliegio in fiore|d6b8bb|52413b|44332f|b7aaa3|dfd0cc
+# Gemme
+Ametista|5b4b74|312642|2a2230|aea4ba|b5a1c5
+Topazio|a68d62|3d4853|423126|baae8d|e0d0a7
+Acquamarina|93b8b3|37585a|3d494b|c8d4d2|e4ece4
+Granato|5c2b31|28151a|261719|858589|a76669
+Lapislazzuli|334267|a8946f|2a2b36|868b97|aa936a
+Giada|85a491|324941|4a4a3e|b39b6b|d6d9c9
+Onice|131315|2a2a2f|121214|85858d|dcdce0
+Opale|ced2d6|bb9da8|7c787f|b7c8c2|8bafa9
+Tormalina|805162|416154|372c33|aca4a4|3f6154
+Malachite|346152|1b3934|222b28|6d8d80|a0bead
+Occhio di tigre|8d734f|2b1e16|34261c|aa8e5d|c8ae7e
+Rubino stellato|6b3540|3c1f35|27181f|c2bac2|d7afb8
+Pietra di luna|a0a8bb|d8dbe2|5c6170|b9c0cb|8c95b8
+Ambra del Baltico|94714d|c7b28e|4e3a2c|917a57|553321
+Peridoto|7e8d60|dbd6be|47422e|b6aa80|dbd6bd
+Spinello nero|272136|454067|191520|5a5465|8175a1
+# Metalli
+Ottone e grafite|43454c|2c2e34|26272b|b39b66|b19b6b
+Acciaio brunito|3b424b|78634f|2a2624|6b7a8a|ac9575
+Rame ossidato|5b7d74|674b3e|392d26|698f82|a77c61
+Argento e nero|abafb6|1c1c20|1c1c1f|c8ccd2|dfe2e6
+Oro rosa|caada2|775952|604944|be917e|dfccc1
+Ferro battuto|56544f|2f2823|2b2623|6e6c6a|887a67
+Bronzo antico|63553d|2d3a34|30291f|816b45|628171
+Peltro|7f8285|47302b|40322e|9a9c9e|ab966e
+Oro bianco|e1dbc8|6d677c|675b54|d6cba6|c0b188
+Acciaio azzurrato|374a63|85909e|2a2c32|617c9a|bdc8d7
+Ferro meteorico|3a3d42|6a5a74|25252a|a8adb3|c9b27a
+Stagno e cuoio|a39d95|6a4d3b|5c4537|acacac|6b4c39
+Oro e corvo|a18c61|1a1a1e|231c19|2a2a30|a28c5d
+Mercurio|89929b|2d363f|3e444b|b9c3cc|86afb5
+Titanio|686673|3a3843|2c2a31|9490a3|b690a6
+Smalto e ottone|36596a|7a4943|513e32|b39b68|ddd8c9
+# Ossa e cenere
+Ombra|34343a|18181b|1b1b1e|4c4d54|5f6068
+Perla nera|443a43|2c252d|252228|9b93a1|cec3ce
+Inchiostro e carta|ded6c3|3a342e|39322d|4a4640|77654d
+Osso|d7cdb8|aea28a|756b5b|c3b89c|594a3c
+Cenere|9a9a98|6a6a6a|4a4846|b4b4b2|d8d8d4
+Gesso e ardesia|eceae4|4d565f|5a5a5c|8a949c|4d565f
+Fuliggine|1a1918|3a3632|1c1816|2c2a28|9f9889
+Pergamena|d9caab|77624c|604e3e|ad9b77|532827
+Reliquia|b0a48c|483b4d|55483c|9e8e6c|897c9b
+Lapide|8a8f8a|566244|3f3e38|6c716c|a3ad8a
+Avorio nero|211e1c|392c27|231e1b|dfd4be|e5dcca
+Fumo|5c5a60|8a888e|363439|7a7880|c0bcc7
+Mummia|bdaf91|82765e|55493b|887a5a|588280
+Becchino|2e2a28|4e443a|2a211b|5f5b55|8f9974
+Scheletro|e7e1d1|2a2826|39342e|cbc0a5|2a2826
+Marmo verde|cfd3cb|334941|4a4a43|a0b0a4|c4b68b
+# Veleno
+Veleno|4f5c39|292335|2a2a1e|6b7454|aab97a
+Belladonna|372741|27372b|231c27|7a7086|8f76a4
+Palude|47503d|838061|2d2c22|5d6a5b|b3a3b3
+Rana freccia|1e1e22|384c70|1c1c1f|475067|b19d66
+Assenzio|94a781|25302a|2c3028|aab2a5|c6d6ad
+Cicuta|d2d5c4|627252|676252|a0a68c|7b5e83
+Amanita|8e584a|dfd6c3|564b3d|bbb29e|4c503b
+Vipera|636447|2a2a22|383226|837f60|9f654e
+Antidoto|a5af9b|532e37|392d2a|a6a69a|552c37
+Alchimista|2f4543|95855d|372b24|948155|8fbc9f
+Putredine|68553d|653c43|382d23|6a6852|aa745b
+Vedova nera|1f1a23|4c2d45|1b171d|4a4253|8a4f77
+Bile|85834f|3a2b33|2c2427|6f6a4c|bfbf84
+Laudano|745359|3a5750|2f2220|aa9a7d|8aae9d
+Zolfo|bbb584|7a7057|554d39|b3b08a|595a36
+Fiala viola|644b71|a8ae84|372d3d|9c96a7|a8af7f
+# Aurora
+Alba|d3b6a6|8b839e|725e5d|cfc2b5|ddcfac
+Tramonto|805350|bc987b|433032|b5967f|dec59b
+Cielo sereno|93a9bb|e2dfd3|766b5f|b9c3c9|d9cda9
+Cipria e cielo|d0b4bc|607484|574c56|cec6ca|e7dcd1
+Menta e crema|a7bfb1|dfd7c0|857b6b|c2c7b9|6a8b7d
+Pesco|d2b69d|dfd6c8|80695e|c8b59d|af7f71
+Aurora boreale|1f2d3b|6a9c86|272c36|8d8aa6|c9dccb
+Crepuscolo|5a556c|a58c97|3c3949|9c96a7|d0b99e
+Ora dorata|d0ba8f|815e51|5f4940|c1a26e|e9d8b5
+Nuvola rosa|d7c4c9|959aa7|736d77|c6c3c9|cea5a3
+Limone e cielo|d8cf9f|7d9cad|746b57|c2bfa6|7f9eae
+Sorbetto|bd8f8b|dfd0ba|715752|ceb7a4|95af9e
+Pervinca|8389ad|e4e2ea|4c4d5f|b6bac7|4f567d
+Acqua di rose|cfa9a6|8b9c8f|6b5553|c6bcb1|885f66
+Primo mattino|a9b8b5|e6cdb8|6b625a|d6cfc2|c98f78
+Sogno|a49dba|d2c1d2|645d6f|bdb7cb|e7dceb
+# Contrasti
+Blu e ruggine|2e3c55|90654d|372b27|a0a7ae|946348
+Vino e acqua|623437|62837d|352625|b5aea1|83a49c
+Viola e ocra|413455|a68f64|2a2332|aca6b3|a88e5d
+Nero e bianco|17171a|e4e3de|1a1a1c|94949a|e4e3de
+Nero e rame|1c1b1d|8a5f49|1e1a19|4a4a50|8e5d44
+Rosa antico e pino|b28c92|344d40|473b34|bfb8a9|334d3f
+Cielo e granato|8aa1af|65373a|453633|b8bcc0|693438
+Verde e rame|2e4733|99725b|35281f|9e6f55|cfb396
+Prugna e verderame|58344c|59817e|2a232d|9c9ca8|56827f
+Crema e blu notte|dfd6be|20293e|54463a|ab9e87|202840
+Nero e malva|18161a|7d576a|1b161b|504a57|a1758a
+Nero e salvia|181a1b|7e8b70|1c1e19|4c5048|a6b390
+Grigio e scarlatto|75777b|703b39|3a3634|94969a|753735
+Ottanio e prugna|2a5055|46293d|2b252e|a99c88|b48d9f
+Terra e cielo|614b3b|809bad|44352a|9f937e|7f9bae
+Carbone e menta|2b2e30|9dbdab|22201f|5a6264|9bbdaa
+# Leggende
+Albero dorato|bdaa79|e5ddc6|72634e|bda265|ede2bd
+Luna fredda|303b55|94a9bb|3b3d4d|a3aebf|c6dce5
+Marciume scarlatto|8d7a6a|8a3b34|43302b|6b5a4f|dba184
+Fiamma frenetica|a48b5b|291c15|413023|7d6741|d2ba7b
+Fiamma nera|1c1821|d4d0db|1c181d|3a3642|b4adc8
+Dinastia di sangue|1b1216|6a2226|211517|c0a05e|a03c3c
+Stella cadente|413a52|8c7fa0|292530|3a3843|e8d9b0
+Radice della morte|3a4038|9d8d63|2c2a24|5a5c50|bbad77
+Lacrima d'argento|c4cbd2|3d4452|4d505c|d0d6dc|a5bcca
+Drago antico|765849|c1b59b|433129|ad9775|b59061
+Accademia|293a4d|597b92|382f2a|968663|8eb3c0
+Villa del vulcano|4b2c28|978c85|291d1c|684238|aa7756
+Crogiolo|8a6b45|5a2a22|3b2a22|4a3d36|e0c995
+Signore della notte|171a2c|34406b|191a23|5a688c|8fa2d6
+Era delle stelle|272742|9692b0|2b2a3b|acacbf|d9cfa7
+Senzaluce|615647|2d343f|46392f|847c6f|bfad7e

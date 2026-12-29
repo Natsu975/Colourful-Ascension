@@ -51,7 +51,10 @@ pub struct Cambio {
 }
 #[derive(Default)]
 pub struct Schede {
+    /// Numeri di ogni arma alla sua rarita'.
     pub armi: HashMap<u32, Numeri>,
+    /// E con tanti gradini in piu'.
+    pub piu: HashMap<(u32, u32), Numeri>,
     pub effetti: HashMap<u32, Cambio>,
     pub poteri: Poteri,
 }
@@ -67,7 +70,7 @@ fn corto(r: &[u8], o: usize) -> u32 {
 fn stati(r: &[u8]) -> [f32; 6] {
     DOVE_STATI.map(|o| i(r, o).max(0) as f32)
 }
-/// `forza`: riga del potenziamento al livello massimo; `colpi`: gli effetti che l'arma da' colpendo.
+/// `forza`: riga del potenziamento; `colpi`: gli effetti che l'arma da' colpendo.
 fn arma_da(r: &[u8], forza: &[u8], colpi: &[&Vec<u8>]) -> Numeri {
     let base = [0xc8, 0xca, 0xcc, 0xce, 0x18c].map(|o| corto(r, o) as f32);
     let (per, quanto) = ([0, 1, 2, 3, 22].map(|k| f(forza, 4 * k)), [7, 8, 9, 10, 24].map(|k| f(forza, 4 * k)));
@@ -118,9 +121,11 @@ impl Schede {
         for (id, livello) in numeri {
             let Some(r) = armi.get(&id) else { continue };
             let tipo = corto(r, 0xda) as i32;
-            if let Some(forza) = (0..=livello as i32).rev().find_map(|l| forze.get(&(tipo + l))) {
-                let colpi: Vec<&Vec<u8>> = [0x44, 0x48, 0x4c].iter().filter_map(|o| sp.get(&i(r, *o))).collect();
-                t.armi.insert(id as u32, arma_da(r, forza, &colpi));
+            let colpi: Vec<&Vec<u8>> = [0x44, 0x48, 0x4c].iter().filter_map(|o| sp.get(&i(r, *o))).collect();
+            for l in 0..=livello {
+                let Some(forza) = forze.get(&(tipo + l as i32)) else { continue };
+                let n = arma_da(r, forza, &colpi);
+                if l == 0 { t.armi.insert(id as u32, n) } else { t.piu.insert((id as u32, l), n) };
             }
         }
         for (id, r) in &aggiunte {
@@ -131,7 +136,10 @@ impl Schede {
     }
     /// L'arma con gli effetti scelti sopra.
     pub fn con(&self, arma: u32, effetti: &[Option<u32>]) -> Option<Numeri> {
-        let mut n = *self.armi.get(&arma)?;
+        self.con_gradini(arma, 0, effetti)
+    }
+    pub fn con_gradini(&self, arma: u32, gradini: u32, effetti: &[Option<u32>]) -> Option<Numeri> {
+        let mut n = *self.piu.get(&(arma, gradini)).or(self.armi.get(&arma))?;
         let v: Vec<&Cambio> = effetti.iter().flatten().filter_map(|e| self.effetti.get(e)).collect();
         for k in 0..5 {
             // un'infusione toglie dal fisico quello che da': se il fisico non basta, da' di meno

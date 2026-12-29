@@ -1,9 +1,10 @@
 //! Livello, armi coi loro effetti e ampolle: nella stanza prima del boss ognuno riceve i suoi, una volta sola.
 //! Il motore dice quando ci si e' arrivati; a dare tutto pensa il gioco, con le sue funzioni e nel suo filo.
 use crate::{
-    arena_dati::{Catalogo, Posto, Scelta, SCELTE},
+    arena_dati::{Catalogo, Posto, Rarita, Scelta, SCELTE},
     boss::a_caso,
     gioco::*,
+    passive,
     poteri::Pronte,
     scrivi, tabelle,
 };
@@ -14,6 +15,8 @@ use std::{
 
 const DATI: usize = 0x3c078d0;
 const MONDO: usize = 0x3c0f0a8;
+/// Chi tiene l'elenco dei bonus mostrati nel menu.
+const MENU: usize = 0x3c14a70;
 /// Chi tiene gli oggetti vivi, armi comprese.
 const FABBRICA: usize = 0x3c131c8;
 /// Ampolle che si hanno di solito arrivando al giorno 3.
@@ -23,7 +26,7 @@ const OGGETTO: u32 = 0x4000_0000;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Arma {
-    /// Numero dell'arma, col livello gia' sommato.
+    /// Numero dell'arma, coi gradini di rarita' gia' sommati.
     id: u32,
     /// Riga di EquipParamCustomWeapon da cui escono abilita' ed effetti suoi; -1 = nessuna.
     riga: i32,
@@ -31,12 +34,17 @@ pub struct Arma {
     effetti: [Option<u32>; 3],
     /// Abilita' e due incantesimi; niente = quelli che escono dalla riga.
     poteri: [Option<u32>; 3],
+    /// Come quelle della Profondita'.
+    rossa: bool,
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Consegna {
     livello: u32,
     /// Una per posto della finestra; un posto senza arma resta a mani nude. Niente = si tengono le armi di partenza.
     armi: Option<Vec<Option<Arma>>>,
+    /// Bonus permanenti, e gli effetti dei conteggi.
+    passive: Vec<u32>,
+    conteggi: Vec<u32>,
 }
 /// Destra 1, 2, 3 e sinistra 1, 2, 3: il posto che hanno nel gioco.
 fn mano(posto: usize) -> i32 {
@@ -47,22 +55,22 @@ impl Consegna {
         Self::con(s, c, &Pronte::da(&tabelle::Gioco))
     }
     fn con(s: &Scelta, c: &Catalogo, p: &Pronte) -> Consegna {
-        let arma = |id: u32, effetti, poteri| {
+        let arma = |id: u32, effetti, poteri, r: Rarita| {
             let a = c.arma(id)?;
-            Some(Arma { id: id + a.livello, riga: p.riga_di(id, a.id), effetti, poteri })
+            Some(Arma { id: id + r.gradino().min(a.livello), riga: p.riga_di(id, a.id), effetti, poteri, rossa: r == Rarita::Rossa })
         };
         let una = || {
             let a = &c.armi[a_caso(c.armi.len())];
             let k = a_caso(a.varianti.len() + 1);
-            arma(if k == 0 { a.id } else { a.varianti[k - 1].0 }, [None; 3], [None; 3])
+            arma(if k == 0 { a.id } else { a.varianti[k - 1].0 }, [None; 3], [None; 3], Rarita::Sua)
         };
-        let armi: Vec<Option<Arma>> = s.armi.iter().zip(&s.effetti).zip(&s.poteri).map(|((posto, e), q)| match (s.modo, posto) {
+        let armi: Vec<Option<Arma>> = s.armi.iter().zip(&s.effetti).zip(&s.poteri).zip(&s.rarita).map(|(((posto, e), q), r)| match (s.modo, posto) {
             (SCELTE, Posto::Vuoto) => None,
-            (SCELTE, Posto::Arma(id)) => arma(*id, *e, *q),
+            (SCELTE, Posto::Arma(id)) => arma(*id, *e, *q, *r),
             _ => una(),
         }).collect();
         // a mani nude su tutti e sei i posti non si combatte: restano le armi di partenza
-        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())) }
+        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: passive::effetti_dei_conti(&s.conteggi) }
     }
 }
 
@@ -117,7 +125,10 @@ unsafe fn ricetta(a: &Arma) -> Ricetta {
     f::<unsafe extern "system" fn(*mut Riga, i32)>(0xe747f0)(&mut riga, a.riga);
     // ogni volta sorteggia abilita', effetti e incantesimi fra quelli possibili
     let estrai = |r: &mut Ricetta| {
-        if riga.dove != 0 {
+        if riga.dove != 0 && a.rossa {
+            // come quella sotto, ma di sicuro nella Profondita' (terzo e quarto) e di sicuro rossa (ultimo)
+            f::<unsafe extern "system" fn(*const Riga, *mut Ricetta, u8, u8, i32, u8) -> u8>(0xe74a10)(&riga, r, 1, 1, 1, 1);
+        } else if riga.dove != 0 {
             f::<unsafe extern "system" fn(*const Riga, *mut Ricetta, u8, u8)>(0xe74980)(&riga, r, 1, 0);
         }
     };
@@ -144,6 +155,9 @@ unsafe fn ricetta(a: &Arma) -> Ricetta {
         scrivi(&format!("[consegna] arma {} senza effetti: il gioco non li accetta", a.id));
         vuota(&mut r);
         r.0[0] = a.id as i32;
+    }
+    if a.rossa {
+        *(&mut r as *mut Ricetta as *mut u8).add(0x1e) |= 2;
     }
     r
 }
@@ -202,12 +216,34 @@ unsafe fn dai(c: &Consegna) -> bool {
         for (posto, a) in armi.iter().enumerate() {
             let Some(a) = a else { continue };
             let r = metti_in_mano(borsa, mano(posto), a);
-            scrivi(&format!("[consegna] posto {}, arma {} dalla riga {}, effetti {:?}, abilita' e incantesimi {:?}: {r:?}", posto + 1, a.id, a.riga, a.effetti, a.poteri));
+            scrivi(&format!("[consegna] posto {}, arma {} dalla riga {}, rossa {}, effetti {:?}, abilita' e incantesimi {:?}: {r:?}", posto + 1, a.id, a.riga, a.rossa, a.effetti, a.poteri));
         }
+    }
+    bonus(c, corpo);
+    if c.armi.is_some() || !c.passive.is_empty() || !c.conteggi.is_empty() {
         f::<unsafe extern "system" fn(usize)>(0x66eff0)(corpo);
     }
     ampolle(io, borsa);
     true
+}
+/// Le passive, come quando si raccolgono in partita (0x57a0f0): l'effetto sul personaggio e la voce fra i bonus nel menu.
+unsafe fn bonus(c: &Consegna, corpo: usize) {
+    let effetto = f::<unsafe extern "system" fn(usize, i32, u8)>(0x3c7fd0);
+    for id in &c.passive {
+        let Some(e) = passive::effetto_di(*id).filter(|e| *e > 0) else {
+            scrivi(&format!("[consegna] passiva {id} sconosciuta"));
+            continue;
+        };
+        effetto(corpo, e, 0);
+        let menu = leggi(rva(MENU));
+        if menu != 0 {
+            f::<unsafe extern "system" fn(usize, u32, u8)>(0x7c5080)(menu, *id, 0);
+        }
+    }
+    c.conteggi.iter().for_each(|e| effetto(corpo, *e as i32, 0));
+    if !c.passive.is_empty() || !c.conteggi.is_empty() {
+        scrivi(&format!("[consegna] passive {:?}, effetti dei conteggi {:?}", c.passive, c.conteggi));
+    }
 }
 /// Porta le ampolle a `AMPOLLE` e le riempie.
 unsafe fn ampolle(io: usize, borsa: usize) {
@@ -243,6 +279,9 @@ pub fn installa() -> Result<(), String> {
         (0x6c12f0, [0x48, 0x89, 0x5c, 0x24]),
         (0xe747f0, [0x48, 0x89, 0x5c, 0x24]),
         (0xe74980, [0x48, 0x89, 0x5c, 0x24]),
+        (0xe74a10, [0x48, 0x89, 0x5c, 0x24]),
+        (0x3c7fd0, [0x48, 0x8b, 0xc4, 0x48]),
+        (0x7c5080, [0x48, 0x89, 0x5c, 0x24]),
         (0x6a08b0, [0x48, 0x89, 0x5c, 0x24]),
         (0x1f0160, [0x48, 0x89, 0x5c, 0x24]),
         (0x1f3430, [0x48, 0x89, 0x5c, 0x24]),
@@ -292,8 +331,12 @@ mod prove {
         s.livello = 9;
         let p = Pronte::default();
         // armi di partenza
-        assert_eq!(Consegna::con(&s, &c, &p), Consegna { livello: 9, armi: None });
-        // scelte: numero col livello massimo, posti vuoti a mani nude, casuale mai vuota
+        assert_eq!(Consegna::con(&s, &c, &p), Consegna { livello: 9, armi: None, passive: vec![], conteggi: vec![] });
+        // anche con le armi di partenza le passive arrivano
+        (s.passive, s.conteggi[0]) = (vec![8000000], 2);
+        let v = Consegna::con(&s, &c, &p);
+        assert_eq!((v.armi, v.passive, v.conteggi), (None, vec![8000000], vec![7069004]));
+        // scelte: ognuna alla sua rarita', posti vuoti a mani nude, casuale mai vuota
         s.modo = SCELTE;
         assert_eq!(Consegna::con(&s, &c, &p).armi, None, "tutto vuoto: restano quelle di partenza");
         s.armi[0] = Posto::Arma(a.varianti[0].0);
@@ -301,11 +344,16 @@ mod prove {
         s.poteri[0] = [Some(4170), None, None];
         s.armi[4] = Posto::Caso;
         let v = Consegna::con(&s, &c, &p).armi.unwrap();
-        assert_eq!(v[0], Some(Arma { id: a.varianti[0].0 + a.livello, riga: -1, effetti: [Some(a.gruppo[0]), None, Some(0)], poteri: [Some(4170), None, None] }));
+        let attesa = |piu, rossa| Some(Arma { id: a.varianti[0].0 + piu, riga: -1, effetti: [Some(a.gruppo[0]), None, Some(0)], poteri: [Some(4170), None, None], rossa });
+        assert_eq!(v[0], attesa(0, false));
+        for (r, atteso) in [(Rarita::Piu(1), attesa(1, false)), (Rarita::Piu(9), attesa(a.livello, false)), (Rarita::Rossa, attesa(0, true))] {
+            s.rarita[0] = r;
+            assert_eq!(Consegna::con(&s, &c, &p).armi.unwrap()[0], atteso);
+        }
         assert_eq!(v.iter().map(|x| x.is_some()).collect::<Vec<_>>(), [true, false, false, false, true, false]);
         // tutte a caso: sei armi vere del catalogo, coi loro effetti
         s.modo = 1;
         let v = Consegna::con(&s, &c, &p).armi.unwrap();
-        assert!(v.len() == 6 && v.iter().flatten().filter(|x| x.effetti == [None; 3] && x.poteri == [None; 3] && (0..4).any(|l| c.arma(x.id - l).is_some_and(|a| a.livello == l))).count() == 6);
+        assert!(v.len() == 6 && v.iter().flatten().filter(|x| x.effetti == [None; 3] && x.poteri == [None; 3] && !x.rossa && c.arma(x.id).is_some()).count() == 6);
     }
 }

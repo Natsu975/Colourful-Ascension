@@ -2,7 +2,7 @@
 //! il gruppo dal boss col salto del giorno 3. Qui si tengono accesi gli interruttori, si prepara il boss scelto da chi
 //! ospita, si chiede la consegna delle armi e si scrive `stato.json`.
 use crate::{
-    arena_dati::{self, Catalogo, Scelta},
+    arena_dati::{self, Catalogo, Quale, Scelta},
     boss::{self, Dove},
     buio, cartella_dll, compagno, consegna,
     gioco::*,
@@ -27,6 +27,9 @@ const ARENA: u32 = 7525;
 const COLOSSEO: u32 = 7526;
 const BOSS: std::ops::Range<u32> = 7568..7576;
 const GRADO: std::ops::Range<u32> = 7584..7587;
+/// Boss Rush fatta dal giocatore: i numeri dei suoi tre boss, un byte ognuno. Prima quelli di questo PC, poi del gruppo.
+const MENU_TUA: std::ops::Range<u32> = 7376..7400;
+const TUA: std::ops::Range<u32> = 7256..7280;
 /// Solo su questo PC: si e' davanti al boss, passata la porta del giorno 3.
 const DAVANTI: u32 = 7528;
 /// Boss Rush: caduti il primo e il secondo boss, per tutto il gruppo (strumenti/crea_boss_rush.py).
@@ -83,13 +86,21 @@ fn metti(gestore: usize, n: u32, si: bool) -> bool {
 }
 
 /// Quello che vale per tutto il gruppo.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Sfida {
     /// Numero corto del boss.
     pub boss: u8,
     /// Profondita', 0 = normale.
     pub grado: u8,
     pub colosseo: bool,
+    /// I tre boss della Boss Rush fatta dal giocatore; zero per tutto il resto.
+    pub tua: [u8; 3],
+}
+impl Sfida {
+    /// I tre boss, se e' una Boss Rush.
+    fn tre(&self) -> Option<boss::Tre> {
+        boss::rush(self.boss, self.tua).filter(|_| self.colosseo)
+    }
 }
 /// La sfida scelta qui.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -103,11 +114,11 @@ pub struct Mia {
 impl Mia {
     fn da(v: &boss::Voce, difficolta: usize, segue: bool, c: &Catalogo) -> Mia {
         let riga = if let Dove::SuaArena(r) = v.dove { Some(r) } else { None };
-        Mia { sfida: Sfida { boss: v.numero, grado: grado_di(difficolta, c), colosseo: riga.is_none() }, segue, riga }
+        Mia { sfida: Sfida { boss: v.numero, grado: grado_di(difficolta, c), colosseo: riga.is_none(), tua: [0; 3] }, segue, riga }
     }
     /// Una serie del Boss Rush, dal suo numero corto: si combatte sempre al Colosseo.
-    fn rush(numero: u8, difficolta: usize, c: &Catalogo) -> Mia {
-        Mia { sfida: Sfida { boss: numero, grado: grado_di(difficolta, c), colosseo: true }, segue: false, riga: None }
+    fn rush(numero: u8, tua: [u8; 3], difficolta: usize, c: &Catalogo) -> Mia {
+        Mia { sfida: Sfida { boss: numero, grado: grado_di(difficolta, c), colosseo: true, tua }, segue: false, riga: None }
     }
 }
 fn grado_di(difficolta: usize, c: &Catalogo) -> u8 {
@@ -117,15 +128,23 @@ fn bit(v: u8, dove: std::ops::Range<u32>) -> impl Iterator<Item = (u32, bool)> {
     let da = dove.start;
     dove.map(move |n| (n, v >> (n - da) & 1 == 1))
 }
+/// I tre boss della serie del giocatore, uno per byte.
+fn bit_tua(v: [u8; 3], dove: std::ops::Range<u32>) -> impl Iterator<Item = (u32, bool)> {
+    dove.clone().step_by(8).zip(v).flat_map(|(da, v)| bit(v, da..da + 8))
+}
 /// Come stanno gli interruttori di chi ha premuto Avvia, tranne `MENU` che si accende per ultimo.
 fn da_accendere(m: Option<Mia>) -> Vec<(u32, bool)> {
-    let (s, segue) = m.map_or((Sfida { boss: 0, grado: 0, colosseo: false }, false), |m| (m.sfida, m.segue));
-    bit(s.boss, MENU_BOSS).chain(bit(s.grado, MENU_GRADO)).chain([(MENU_COLOSSEO, s.colosseo), (MENU_SEGUE, segue)]).collect()
+    let (s, segue) = m.map_or((Sfida::default(), false), |m| (m.sfida, m.segue));
+    bit(s.boss, MENU_BOSS).chain(bit(s.grado, MENU_GRADO)).chain(bit_tua(s.tua, MENU_TUA)).chain([(MENU_COLOSSEO, s.colosseo), (MENU_SEGUE, segue)]).collect()
 }
 /// La sfida di chi ospita, letta dagli interruttori del gruppo.
 fn del_gruppo(c: impl Fn(u32) -> bool) -> Sfida {
     let numero = |dove: std::ops::Range<u32>| dove.clone().filter(|n| c(*n)).map(|n| 1u8 << (n - dove.start)).sum();
-    Sfida { boss: numero(BOSS), grado: numero(GRADO), colosseo: c(COLOSSEO) }
+    let tua = std::array::from_fn(|k| {
+        let da = TUA.start + 8 * k as u32;
+        numero(da..da + 8)
+    });
+    Sfida { boss: numero(BOSS), grado: numero(GRADO), colosseo: c(COLOSSEO), tua }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -193,7 +212,7 @@ pub fn prepara(s: &Scelta, c: &Catalogo) -> Result<(), String> {
 fn prepara_rush(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     let mia = quale_rush(s, c)?;
     if !cfg!(test) {
-        boss::rush(mia.sfida.boss).ok_or("serie sconosciuta".into()).and_then(boss::prepara_rush).map_err(|e| {
+        mia.sfida.tre().ok_or("serie sconosciuta".into()).and_then(|t| boss::prepara_rush(&t)).map_err(|e| {
             scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
             "La Boss Rush non è installata: riavvia l'installatore"
         })?;
@@ -204,8 +223,13 @@ fn prepara_rush(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     Ok(())
 }
 fn quale_rush(s: &Scelta, c: &Catalogo) -> Result<Mia, String> {
-    let numero = boss::numero_serie(s.serie).ok_or("Questa serie di boss non c'è più: scegline un'altra")?;
-    Ok(Mia::rush(numero, s.difficolta_rush, c))
+    let quale = match s.serie {
+        Quale::Caso => boss::numero_serie(None).map(|n| (n, [0; 3])),
+        Quale::Pronta(ultimo) => boss::numero_serie(Some(ultimo)).map(|n| (n, [0; 3])),
+        Quale::Tua => boss::numeri_tua(s.tua).map(|t| (boss::TUA, t)),
+    };
+    let (numero, tua) = quale.ok_or("Questa serie di boss non c'è più: scegline un'altra")?;
+    Ok(Mia::rush(numero, tua, s.difficolta_rush, c))
 }
 /// Il boss scelto, o uno a caso fra quelli che si possono affrontare.
 fn scegli(s: &Scelta, c: &Catalogo, aperta: impl Fn(u32) -> bool) -> Result<&'static boss::Voce, String> {
@@ -220,10 +244,10 @@ fn scegli(s: &Scelta, c: &Catalogo, aperta: impl Fn(u32) -> bool) -> Result<&'st
 /// La scelta del compagno di prova, col suo nome: a caso, ma di un altro tipo e se si puo' di un'altra difficolta'.
 pub fn altra(s: &Scelta, c: &Catalogo) -> Option<(Mia, String)> {
     if s.rush {
-        let v: Vec<_> = boss::serie().iter().filter(|t| s.serie != Some(t[2].id)).collect();
+        let v: Vec<_> = boss::serie().iter().filter(|t| s.serie != Quale::Pronta(t[2].id)).collect();
         let ultimo = v.get(boss::a_caso(v.len()))?[2].id;
         let d = (s.difficolta_rush == 0) as usize;
-        return Some((Mia::rush(boss::numero_serie(Some(ultimo))?, d, c), format!("{} (Boss Rush), {}", c.nome_boss(Some(ultimo)), c.difficolta[d].1)));
+        return Some((Mia::rush(boss::numero_serie(Some(ultimo))?, [0; 3], d, c), format!("{} (Boss Rush), {}", c.nome_boss(Some(ultimo)), c.difficolta[d].1)));
     }
     let colosseo = |v: &boss::Voce| matches!(v.dove, Dove::Colosseo(..));
     let mio = s.boss.and_then(boss::cerca).map(colosseo);
@@ -269,7 +293,7 @@ fn quali(aperte: &[u32], tutte: bool, riga: Option<u32>) -> Vec<u32> {
 }
 /// Quella scelta qui e' un Boss Rush.
 pub fn e_rush() -> bool {
-    SCELTA.lock().unwrap().is_some_and(|m| boss::rush(m.sfida.boss).is_some())
+    SCELTA.lock().unwrap().is_some_and(|m| m.sfida.tre().is_some())
 }
 /// Si sta partendo, o si gioca, dal bottone dell'arena.
 pub fn verso_l_arena() -> bool {
@@ -328,7 +352,7 @@ fn segui() {
 /// Una spedizione normale non deve trovare niente di acceso da un'arena di prima: a fine giorno 3 porterebbe al Colosseo.
 /// Gli interruttori che usa anche il gioco non si toccano.
 fn spegni_gruppo(g: usize) {
-    for n in [ARENA, COLOSSEO].into_iter().chain(BOSS).chain(GRADO).chain(CADUTI) {
+    for n in [ARENA, COLOSSEO].into_iter().chain(BOSS).chain(GRADO).chain(CADUTI).chain(TUA) {
         if acceso(g, n) == Some(true) && metti(g, n, false) {
             scrivi(&format!("[motore] spento {n}, rimasto da un'arena"));
         }
@@ -352,7 +376,7 @@ fn accendi(g: usize, voluta: Option<Mia>) {
 /// Quello che fa il gioco sul PC di chi decide: la sua sfida vale per tutto il gruppo. `ARENA` si accende per ultimo.
 fn accendi_gruppo(g: usize, s: Sfida) {
     let mut giusti = true;
-    for (n, si) in bit(s.boss, BOSS).chain(bit(s.grado, GRADO)).chain([(COLOSSEO, s.colosseo)]) {
+    for (n, si) in bit(s.boss, BOSS).chain(bit(s.grado, GRADO)).chain(bit_tua(s.tua, TUA)).chain([(COLOSSEO, s.colosseo)]) {
         if acceso(g, n) != Some(si) {
             giusti = false;
             metti(g, n, si);
@@ -405,8 +429,7 @@ fn passo(fatto: &mut Fatto) {
         fatto.sfida = sfida;
         grado::metti(sfida.map_or(0, |s| s.grado));
         if let Some(s) = sfida {
-            let rush = boss::rush(s.boss).filter(|_| s.colosseo);
-            if let Some(Err(e)) = rush.map(boss::prepara_rush) {
+            if let Some(Err(e)) = s.tre().map(|t| boss::prepara_rush(&t)) {
                 scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
             }
             let b = boss::col_numero(s.boss);
@@ -416,7 +439,7 @@ fn passo(fatto: &mut Fatto) {
             }
         }
     }
-    let rush = sfida.is_some_and(|s| s.colosseo && boss::rush(s.boss).is_some());
+    let rush = sfida.is_some_and(|s| s.tre().is_some());
     if dentro && !fatto.consegnato && c(DAVANTI) {
         fatto.consegnato = true;
         match la_mia() {
@@ -507,11 +530,11 @@ mod prove {
         assert_eq!(posto(0, 7500), None);
         // quelli scritti dal gioco stanno in altri byte
         let miei: Vec<u32> = da_accendere(None).into_iter().map(|x| x.0).chain([MENU]).collect();
-        let suoi: Vec<u32> = [ARENA, COLOSSEO, DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS].into_iter().chain(CADUTI).chain(BOSS).chain(GRADO).collect();
-        assert!(miei.iter().all(|a| suoi.iter().all(|b| a / 8 != b / 8)) && miei.len() == 14);
+        let suoi: Vec<u32> = [ARENA, COLOSSEO, DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS].into_iter().chain(CADUTI).chain(BOSS).chain(GRADO).chain(TUA).collect();
+        assert!(miei.iter().all(|a| suoi.iter().all(|b| a / 8 != b / 8)) && miei.len() == 38);
 
         // MENU per ultimo, un giro dopo gli altri; se il gioco azzera tutto si ricomincia da capo
-        let s = Sfida { boss: 0b1010_0101, grado: 5, colosseo: true };
+        let s = Sfida { boss: 0b1010_0101, grado: 5, colosseo: true, tua: [1, 0b1000_0010, 214] };
         let mia = Some(Mia { sfida: s, segue: true, riga: None });
         let visti = |n: u32| acceso(b, n) == Some(true);
         for _ in 0..2 {
@@ -520,7 +543,7 @@ mod prove {
             accendi(b, mia);
             assert!(visti(MENU));
             // gli eventi copiano quelli di chi ospita su quelli del gruppo
-            for (da, a) in MENU_BOSS.zip(BOSS).chain(MENU_GRADO.zip(GRADO)).chain([(MENU_COLOSSEO, COLOSSEO)]) {
+            for (da, a) in MENU_BOSS.zip(BOSS).chain(MENU_GRADO.zip(GRADO)).chain(MENU_TUA.zip(TUA)).chain([(MENU_COLOSSEO, COLOSSEO)]) {
                 metti(b, a, visti(da));
             }
             assert_eq!(del_gruppo(visti), s);
@@ -546,7 +569,7 @@ mod prove {
     /// Comanda chi ospita, anche se gli altri hanno scelto altro; "Lo sceglie un compagno" passa la mano.
     #[test]
     fn comanda_chi_ospita() {
-        let m = |segue, riga| Mia { sfida: Sfida { boss: 1, grado: 0, colosseo: false }, segue, riga };
+        let m = |segue, riga| Mia { sfida: Sfida { boss: 1, ..Default::default() }, segue, riga };
         let t = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!([m(false, Some(10)), m(false, None), m(true, Some(3))].map(|m| dice(&m)), ["r10", "c", "s"]);
         for altri in [t(&[]), t(&["r4"]), t(&["c", "r4"])] {
@@ -572,8 +595,8 @@ mod prove {
         assert!(py.contains(&format!("MENU, ARENA, SALTO, FINE, DENTRO = {MENU}, {ARENA}, {SALTO}, {DAL_BOSS}, 9052")));
         assert!(py.contains(&format!("MENU_COLOSSEO, COLOSSEO, ARRIVATI, DAVANTI = {MENU_COLOSSEO}, {COLOSSEO}, 7527, {DAVANTI}")));
         assert!(py.contains(&format!("\nSEGUE = {MENU_SEGUE}\n")));
-        assert!(py.contains(&format!("COPIE = [({} + k, {} + k) for k in range({})] + [({} + k, {} + k) for k in range({})]", MENU_BOSS.start, BOSS.start, BOSS.len(), MENU_GRADO.start, GRADO.start, GRADO.len())));
-        assert!(BOSS.len() == MENU_BOSS.len() && GRADO.len() == MENU_GRADO.len());
+        assert!(py.contains(&format!("COPIE = [({} + k, {} + k) for k in range({})] + [({} + k, {} + k) for k in range({})] + [({} + k, {} + k) for k in range({})]", MENU_BOSS.start, BOSS.start, BOSS.len(), MENU_GRADO.start, GRADO.start, GRADO.len(), MENU_TUA.start, TUA.start, TUA.len())));
+        assert!(TUA.len() == 24 && MENU_TUA.len() == 24 && TUA.start % 8 == 0 && MENU_TUA.start % 8 == 0 && BOSS.len() == MENU_BOSS.len() && GRADO.len() == MENU_GRADO.len());
         let py = include_str!("../../strumenti/crea_boss_rush.py");
         assert!(py.contains(&format!("CADUTI = ({}, {})", CADUTI[0], CADUTI[1])) && CADUTI.iter().all(|n| !GRADO.contains(n) && !BOSS.contains(n)));
     }
@@ -586,18 +609,30 @@ mod prove {
         let mut visti = std::collections::HashSet::new();
         for _ in 0..200 {
             let m = quale_rush(&s, &c).unwrap();
-            assert!(m.sfida.colosseo && m.sfida.grado == 3 && !m.segue && m.riga.is_none() && boss::rush(m.sfida.boss).is_some());
+            assert!(m.sfida.colosseo && m.sfida.grado == 3 && !m.segue && m.riga.is_none() && m.sfida.tre().is_some());
             visti.insert(m.sfida.boss);
         }
         assert_eq!(visti.len(), boss::serie().len());
         for t in boss::serie() {
-            s.serie = Some(t[2].id);
-            assert_eq!(boss::rush(quale_rush(&s, &c).unwrap().sfida.boss).unwrap()[2].id, t[2].id);
+            s.serie = Quale::Pronta(t[2].id);
+            assert_eq!(quale_rush(&s, &c).unwrap().sfida.tre().unwrap()[2].id, t[2].id);
             // il compagno di prova fa la Boss Rush anche lui, ma un'altra serie
             let (lui, nome) = altra(&s, &c).unwrap();
-            assert!(boss::rush(lui.sfida.boss).is_some_and(|x| x[2].id != t[2].id) && lui.sfida.grado == 0 && nome.contains("Boss Rush"));
+            assert!(lui.sfida.tre().is_some_and(|x| x[2].id != t[2].id) && lui.sfida.grado == 0 && nome.contains("Boss Rush"));
         }
-        s.serie = Some(1);
+        s.serie = Quale::Pronta(1);
+        assert!(quale_rush(&s, &c).is_err());
+        // la propria serie arriva al gruppo coi suoi tre boss, e quelli a caso si decidono una volta sola
+        let (a, b) = (boss::serie()[1][2].id, boss::serie()[3][0].id);
+        (s.serie, s.tua) = (Quale::Tua, [Some(a), Some(b), None]);
+        let m = quale_rush(&s, &c).unwrap().sfida;
+        let accesi: Vec<u32> = da_accendere(Some(Mia { sfida: m, segue: false, riga: None })).into_iter().filter(|x| x.1).map(|x| x.0).collect();
+        let copia = |n: u32| MENU_BOSS.zip(BOSS).chain(MENU_GRADO.zip(GRADO)).chain(MENU_TUA.zip(TUA)).chain([(MENU_COLOSSEO, COLOSSEO)]).any(|(da, a)| a == n && accesi.contains(&da));
+        assert_eq!(del_gruppo(copia), m);
+        let t = del_gruppo(copia).tre().unwrap();
+        assert!(t[0].id == a && t[1].id == b && t[2].id != a && t[2].id != b);
+        assert!(altra(&s, &c).unwrap().0.sfida.tre().is_some());
+        s.tua[1] = Some(907500000);
         assert!(quale_rush(&s, &c).is_err());
     }
     #[test]

@@ -13,8 +13,12 @@ Avevi chiesto di non unire ancora `boss-rush` e di scriverti se cambiano `motore
   - **la grazia non faceva salire di livello**: il dialogo 1000 tace se è acceso il 7525, che per noi è "arena". Ora la nostra grazia ha una copia sua (1001320) che guarda il 6000, sempre spento;
   - c'è anche il tavolo per migliorare le armi (dialogo 602006000 copiato come 602001320, modello AEG576_601);
   - grazia, mercante e tavolo stanno vicino alla porta da cui si entra (z 26), non più al centro. Il potenziamento resta al centro.
+- **«La tua»**: in fondo alle serie pronte ce n'è una da fare a mano, tre boss qualsiasi fra quelli del Colosseo (o a caso).
+  - nel gruppo viaggia col numero corto 223 e coi tre boss negli interruttori 7376-7399 (chi ospita) e 7256-7279 (gruppo), copiati dall'evento 1290 (`crea_salto_arena.py`). I 7400-7467 no: sono in NpcParam 0x2dc;
+  - `scelta.json`, dentro `boss_rush`: `"ultimo": "tua"` e `"tua": [id, id, null]`. Se vuoi, aggiungilo tu ad `arena/LEGGIMI.md`;
+  - `boss_rush.txt` resta per le serie pronte: lì valgono ancora le tue regole su premio e vita. Nella serie a mano no, si può mettere qualunque boss.
 - `buio.rs`, `boss_rush.txt` e l'installatore sono i tuoi, senza modifiche.
 ## Soluzione proposta
 Prima di continuare porta `main` nel tuo ramo.
 ## Verificato
-Prove della mod tutte passate, anche coi file veri del Colosseo. In gioco, da solo: tasto nuovo, tre boss di fila, rune e mercante; la partenza senza aquile risulta dal registro. **Mai visto in gioco:** grazia corretta, tavolo, posizioni nuove, gruppo.
+Prove della mod tutte passate, anche coi file veri del Colosseo. In gioco, da solo: tasto nuovo, tre boss di fila, rune e mercante; la partenza senza aquile risulta dal registro. **Mai visto in gioco:** grazia corretta, tavolo, posizioni nuove, «La tua», gruppo.

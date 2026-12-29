@@ -11,6 +11,9 @@ const TRE: [u32; 3] = [13200810, 13200811, 13200812];
 const NOMI: [u32; 3] = [990000001, 990000002, 990000003];
 /// Numero corto della prima combinazione del Boss Rush: fra i nemici, che salgono, e i signori, che scendono.
 const PRIMA_RUSH: u8 = 224;
+/// Numero corto della serie fatta dal giocatore: i suoi tre boss viaggiano a parte.
+pub const TUA: u8 = PRIMA_RUSH - 1;
+pub type Tre = [&'static Voce; 3];
 /// Modelli che il Colosseo carica gia' per i suoi mostri.
 const DI_CASA: [&str; 3] = ["c3400", "c4270", "c4640"];
 
@@ -55,8 +58,8 @@ pub fn a_caso(n: usize) -> usize {
 }
 
 /// Combinazioni del Boss Rush: due boss minori e uno della notte 1.
-fn combinazioni() -> &'static [[&'static Voce; 3]] {
-    static T: OnceLock<Vec<[&'static Voce; 3]>> = OnceLock::new();
+fn combinazioni() -> &'static [Tre] {
+    static T: OnceLock<Vec<Tre>> = OnceLock::new();
     T.get_or_init(|| {
         include_str!("../../strumenti/boss_rush.txt").lines().filter(|r| !r.starts_with('#')).filter_map(|r| {
             let v: Vec<_> = r.split_whitespace().filter_map(|x| cerca(x.parse().ok()?)).collect();
@@ -64,11 +67,37 @@ fn combinazioni() -> &'static [[&'static Voce; 3]] {
         }).collect()
     })
 }
-pub fn rush(numero: u8) -> Option<&'static [&'static Voce; 3]> {
-    combinazioni().get(numero.checked_sub(PRIMA_RUSH)? as usize)
+/// `tua`: i numeri corti dei tre boss scelti a mano, che contano solo per la serie del giocatore.
+pub fn rush(numero: u8, tua: [u8; 3]) -> Option<Tre> {
+    if numero == TUA {
+        let v: Vec<_> = tua.iter().filter_map(|n| da_serie(col_numero(*n)?.id)).collect();
+        return v.try_into().ok();
+    }
+    combinazioni().get(numero.checked_sub(PRIMA_RUSH)? as usize).copied()
+}
+/// Un boss che si puo' mettere nella propria serie: tutti quelli che si affrontano al Colosseo.
+pub fn da_serie(id: u32) -> Option<&'static Voce> {
+    cerca(id).filter(|v| matches!(v.dove, Dove::Colosseo(..)))
+}
+/// I numeri corti di una serie fatta a mano. Dove non si e' scelto ne esce uno a caso, diverso dagli altri.
+pub fn numeri_tua(scelti: [Option<u32>; 3]) -> Option<[u8; 3]> {
+    let mut presi: Vec<u32> = scelti.iter().flatten().copied().collect();
+    let mut fuori = [0; 3];
+    for (k, x) in scelti.into_iter().enumerate() {
+        let v = match x {
+            Some(id) => da_serie(id)?,
+            None => {
+                let v: Vec<_> = tabella().iter().filter(|v| da_serie(v.id).is_some() && !presi.contains(&v.id)).collect();
+                *v.get(a_caso(v.len()))?
+            }
+        };
+        presi.push(v.id);
+        fuori[k] = v.numero;
+    }
+    Some(fuori)
 }
 /// Le serie che si possono scegliere, ognuna coi suoi tre boss in ordine. Il nome di una serie e' il suo ultimo boss.
-pub fn serie() -> &'static [[&'static Voce; 3]] {
+pub fn serie() -> &'static [Tre] {
     combinazioni()
 }
 /// Numero corto della serie che finisce con questo boss, o di una a caso.
@@ -153,21 +182,26 @@ fn mappa(m: &mut [u8], modello: &str, mente: i32, scheda: i32) -> Option<()> {
     };
     metti_mostro(m, parte, COPIA, quale, (modello, mente, scheda))
 }
-/// La mappa del Boss Rush coi suoi tre boss: ognuno ha gia' il suo posto fra i modelli.
+/// La mappa del Boss Rush coi suoi tre boss. I posti liberi fra i modelli sono i tre dei segnaposto: chi ha gia' il suo (un
+/// mostro di casa, un segnaposto, o lo stesso boss due volte) usa quello, gli altri prendono i posti che restano.
 fn mappa_rush(m: &mut [u8], tre: &[&Voce; 3]) -> Option<()> {
     let modelli = sezione(m, "MODEL_PARAM_ST")?;
+    let nomi = |m: &[u8]| modelli.iter().map(|o| parola(m, o + u64_(m, *o)?)).collect::<Option<Vec<_>>>();
+    let voluti = tre.iter().map(|v| if let Dove::Colosseo(m, ..) = v.dove { Some(m) } else { None }).collect::<Option<Vec<_>>>()?;
+    let posti = TRE.iter().map(|t| Some(u32_(m, parte_di(m, *t)? + 0x14)? as usize)).collect::<Option<Vec<_>>>()?;
+    let prima = nomi(m)?;
+    let mut liberi = posti.into_iter().filter(|q| prima.get(*q).is_some_and(|n| !voluti.contains(&n.as_str())));
     for (k, v) in tre.iter().enumerate() {
         let Dove::Colosseo(modello, mente, scheda) = v.dove else { return None };
-        let parte = parte_di(m, TRE[k])?;
-        let nomi = modelli.iter().map(|o| parola(m, o + u64_(m, *o)?)).collect::<Option<Vec<_>>>()?;
-        let quale = match nomi.iter().position(|n| n == modello) {
+        let quale = match nomi(m)?.iter().position(|n| n == modello) {
             Some(q) => q,
             None => {
-                let q = u32_(m, parte + 0x14)? as usize;
-                cambia_modello(m, *modelli.get(q)?, modello)?;
+                let q = liberi.next()?;
+                cambia_modello(m, modelli[q], modello)?;
                 q
             }
         };
+        let parte = parte_di(m, TRE[k])?;
         metti_mostro(m, parte, COPIA + k as u32, quale, (modello, mente, scheda))?;
     }
     Some(())
@@ -387,7 +421,7 @@ mod prove {
         assert_eq!(combinazioni().len(), 5);
         for (k, tre) in combinazioni().iter().enumerate() {
             let n = PRIMA_RUSH + k as u8;
-            assert!(rush(n) == Some(tre) && col_numero(n).is_none(), "numero gia' usato");
+            assert!(rush(n, [0; 3]) == Some(*tre) && col_numero(n).is_none(), "numero gia' usato");
             let mut m: Vec<&str> = tre.iter().map(|v| if let Dove::Colosseo(m, ..) = v.dove { m } else { panic!() }).collect();
             // categorie del catalogo: 4 boss minori, 2 boss della notte 1
             let cat = |i: usize, quale: usize| c.boss.iter().find(|b| b.id == tre[i].id).unwrap().categorie.contains(&quale);
@@ -398,10 +432,26 @@ mod prove {
             m.dedup();
             assert_eq!(m.len(), 6);
         }
-        assert!(rush(PRIMA_RUSH + 5).is_none() && rush(0).is_none() && (0..200).all(|_| rush(numero_serie(None).unwrap()).is_some()));
+        assert!(rush(PRIMA_RUSH + 5, [0; 3]).is_none() && rush(0, [0; 3]).is_none() && (0..200).all(|_| rush(numero_serie(None).unwrap(), [0; 3]).is_some()));
         // una serie si chiama come il suo ultimo boss: tutti diversi, e ognuno porta alla sua
-        assert!(serie().iter().all(|t| rush(numero_serie(Some(t[2].id)).unwrap()).unwrap()[2].id == t[2].id));
+        assert!(serie().iter().all(|t| rush(numero_serie(Some(t[2].id)).unwrap(), [0; 3]).unwrap()[2].id == t[2].id));
         assert!(numero_serie(Some(907500000)).is_none());
+    }
+    /// La serie del giocatore: i boss scelti restano al loro posto, gli altri escono a caso e diversi; i signori non ci vanno.
+    #[test]
+    fn serie_tua() {
+        assert!(col_numero(TUA).is_none(), "numero gia' usato");
+        let (a, b) = (904290310, 903050600);
+        for _ in 0..300 {
+            let t = rush(TUA, numeri_tua([Some(a), None, Some(b)]).unwrap()).unwrap();
+            assert!(t[0].id == a && t[2].id == b && t[1].id != a && t[1].id != b);
+            let t = rush(TUA, numeri_tua([None; 3]).unwrap()).unwrap();
+            assert!(t[0].id != t[1].id && t[1].id != t[2].id && t[0].id != t[2].id);
+        }
+        // lo stesso boss tre volte si puo'
+        assert_eq!(rush(TUA, numeri_tua([Some(a); 3]).unwrap()).unwrap().map(|v| v.id), [a; 3]);
+        assert!(numeri_tua([Some(907500000), None, None]).is_none() && numeri_tua([Some(1), None, None]).is_none());
+        assert!(rush(TUA, [255, 0, 0]).is_none() && rush(TUA, [TUA, 0, 0]).is_none());
     }
     /// Con COLOSSEO = cartella scritta da crea_boss_rush.py: tutte le combinazioni, e ritorno all'arena.
     #[test]
@@ -415,8 +465,21 @@ mod prove {
         }
         let leggi = |c: &str, f: &str| dcx::apri(&std::fs::read(qui.join(c).join(f)).unwrap()).unwrap();
         let prima = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
-        for tre in combinazioni() {
-            assert!(rush_in_cartella(&qui, da, tre).unwrap() && !rush_in_cartella(&qui, da, tre).unwrap());
+        // oltre alle serie pronte, quelle fatte a mano: boss di casa, uguali fra loro, coi modelli dei segnaposto, e ognuno in ogni posto
+        let col = |modello: &str| tabella().iter().find(|v| matches!(v.dove, Dove::Colosseo(m, ..) if m == modello));
+        let casa: Vec<_> = DI_CASA.iter().chain(&["c2130", "c2140", "c2190"]).filter_map(|m| col(m)).collect();
+        assert!(casa.len() >= 4, "{}", casa.len());
+        let mut serie: Vec<Tre> = combinazioni().to_vec();
+        let altro = combinazioni()[0][0];
+        for (k, a) in casa.iter().enumerate() {
+            let b = casa[(k + 1) % casa.len()];
+            serie.extend([[*a, b, altro], [altro, *a, b], [b, altro, *a], [*a, *a, altro], [*a, *a, *a], [altro, altro, *a]]);
+        }
+        let nemici: Vec<_> = tabella().iter().filter(|v| da_serie(v.id).is_some()).collect();
+        serie.extend((0..nemici.len()).step_by(5).map(|k| std::array::from_fn(|j| nemici[(k + j * 71) % nemici.len()])));
+        for tre in &serie {
+            rush_in_cartella(&qui, da, tre).unwrap();
+            assert!(!rush_in_cartella(&qui, da, tre).unwrap());
             let (m, e) = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
             let modelli = sezione(&m, "MODEL_PARAM_ST").unwrap();
             let nome = |o: usize| parola(&m, o + u64_(&m, o).unwrap()).unwrap();

@@ -12,6 +12,8 @@ Interruttori (nessun evento di Daybreak ne' il gioco li usa):
                          7576-7583 il numero del boss.
   7525, 7526             arena e Colosseo per tutto il gruppo: li accende chi decide il boss, copiandoli dai suoi.
   7568-7575, 7584-7586   numero del boss e difficolta' per tutto il gruppo, copiati allo stesso modo.
+  7376-7399, 7256-7279   Boss Rush fatta dal giocatore: i numeri dei suoi tre boss, i primi li scrive la mod e i secondi
+                         sono la copia per tutto il gruppo. (7400-7467 no: ci sono nelle schede dei nemici, NpcParam 0x2dc.)
   7527, 7528             solo su questo PC: arrivati alla porta del giorno 3, e davanti al boss: li' la mod da' livello e armi.
 Senza 7525 il giorno 3 resta quello normale; senza 7526 si combatte nell'arena del giorno 3.
 """
@@ -21,7 +23,7 @@ MENU, ARENA, SALTO, FINE, DENTRO = 7560, 7525, 7523, 7510, 9052
 MENU_COLOSSEO, COLOSSEO, ARRIVATI, DAVANTI = 7561, 7526, 7527, 7528
 SEGUE = 7565
 # quello che ha scelto chi decide: bit sul suo PC e bit uguale per tutto il gruppo
-COPIE = [(7576 + k, 7568 + k) for k in range(8)] + [(7562 + k, 7584 + k) for k in range(3)] + [(MENU_COLOSSEO, COLOSSEO)]
+COPIE = [(7576 + k, 7568 + k) for k in range(8)] + [(7562 + k, 7584 + k) for k in range(3)] + [(7376 + k, 7256 + k) for k in range(24)] + [(MENU_COLOSSEO, COLOSSEO)]
 
 
 def apri(p, oodle):

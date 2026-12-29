@@ -333,13 +333,25 @@ pub struct Scelta {
     pub respawn: bool,
     /// Boss Rush: una serie di tre boss al posto di uno solo.
     pub rush: bool,
-    /// L'ultimo boss della serie; niente = una a caso.
-    pub serie: Option<u32>,
+    pub serie: Quale,
+    /// I tre boss della propria serie; niente = uno a caso.
+    pub tua: [Option<u32>; 3],
     pub difficolta_rush: usize,
 }
+/// Quale serie della Boss Rush.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Quale {
+    #[default]
+    Caso,
+    /// Una di quelle pronte, dal suo ultimo boss.
+    Pronta(u32),
+    /// Quella fatta dal giocatore: i boss sono in `Scelta::tua`.
+    Tua,
+}
+const TUA: &str = "tua";
 impl Scelta {
     pub fn vuota(c: &Catalogo) -> Self {
-        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()], sei_reliquie: false, respawn: false, rush: false, serie: None, difficolta_rush: 0 }
+        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()], sei_reliquie: false, respawn: false, rush: false, serie: Quale::Caso, tua: [None; 3], difficolta_rush: 0 }
     }
     pub fn da(t: &str, c: &Catalogo) -> Option<Self> {
         let j = J::leggi(t)?;
@@ -352,7 +364,13 @@ impl Scelta {
         s.difficolta = grado(j.di("difficolta"));
         let r = j.di("boss_rush");
         s.rush = r.di("attivo").si() == Some(true);
-        s.serie = r.di("ultimo").num().filter(|u| crate::boss::numero_serie(Some(*u)).is_some());
+        s.serie = match r.di("ultimo") {
+            u if u.testo() == Some(TUA) => Quale::Tua,
+            u => u.num().filter(|u| crate::boss::numero_serie(Some(*u)).is_some()).map_or(Quale::Caso, Quale::Pronta),
+        };
+        for (p, x) in s.tua.iter_mut().zip(r.di("tua").lista()) {
+            *p = x.num().filter(|b| crate::boss::da_serie(*b).is_some());
+        }
         s.difficolta_rush = grado(r.di("difficolta"));
         s.livello = j.di("livello").num().unwrap_or(c.livelli).clamp(1, c.livelli);
         s.modo = MODI.iter().position(|m| Some(m.0) == a.di("modo").testo()).unwrap_or(0);
@@ -451,8 +469,8 @@ impl Scelta {
         }).collect();
         let numeri = |v: &[u32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
         format!(
-            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"boss_rush\": {{ \"attivo\": {}, \"ultimo\": {}, \"difficolta\": \"{}\" }},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
-            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, self.rush, numero(&self.serie), c.difficolta[self.difficolta_rush].0, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
+            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"boss_rush\": {{ \"attivo\": {}, \"ultimo\": {}, \"tua\": [{}], \"difficolta\": \"{}\" }},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
+            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, self.rush, match self.serie { Quale::Caso => "null".into(), Quale::Pronta(u) => u.to_string(), Quale::Tua => format!("\"{TUA}\"") }, self.tua.map(|b| numero(&b)).join(", "), c.difficolta[self.difficolta_rush].0, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
     }
 }
 /// Dove sta il malus fra i tre effetti di un'arma.

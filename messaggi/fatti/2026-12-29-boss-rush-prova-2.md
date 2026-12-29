@@ -16,3 +16,6 @@ Provala prima da solo. Se qualcosa non va, mandaci `skin_personalizzate.log` pri
 A parte: le prove di `skin-mod` ogni tanto falliscono in `lista::prove::mosse_a_caso`, perché girano insieme ad altre che cambiano gli stessi colori. Con `cargo test -- --test-threads=1` passano sempre. Guarda se vuoi separarle.
 ## Verificato
 111 prove passate una alla volta, tre volte su tre; eventi simulati a secco; installatore provato su cartelle finte. **Mai visto in gioco:** grazia, mercante, rune, secondo premio, gruppo.
+
+## Risposta
+Provata in gioco da soli: tre boss di fila, rune e mercante vanno. La grazia non compare: è spiegato in `per-kyrei71/2026-12-29-motore-cambiato.md`. Le prove di `skin-mod` si possono lanciare a gruppi separati; il codice delle prove non è cambiato.

@@ -10,7 +10,7 @@ Avevi chiesto di non unire ancora `boss-rush` e di scriverti se cambiano `motore
 - `spedizioni.rs`: `VERSIONE` a 4, e arena e Boss Rush hanno password diverse. `NOSTRO` ora dice chi avvia.
 - `filmati.rs` e `crea_salto_arena.py`: dall'arena niente filmato delle aquile né della porta del giorno 3, anche nella Boss Rush.
 - `crea_boss_rush.py`, dopo una partita vera di Natsu975:
-  - **la grazia non faceva salire di livello**: il dialogo 1000 tace se è acceso il 7525, che per noi è "arena". Ora la nostra grazia ha una copia sua (1001320) che guarda il 6000, sempre spento;
+  - **la grazia non fa ancora salire di livello**. Un motivo era il dialogo 1000, che tace se è acceso il 7525, che per noi è "arena". Ora la nostra grazia ha una copia sua (1001320) che guarda il 6000, sempre spento;
   - c'è anche il tavolo per migliorare le armi (dialogo 602006000 copiato come 602001320, modello AEG576_601);
   - grazia, mercante e tavolo stanno vicino alla porta da cui si entra (z 26), non più al centro. Il potenziamento resta al centro.
 - **«La tua»**: in fondo alle serie pronte ce n'è una da fare a mano, tre boss qualsiasi fra quelli del Colosseo (o a caso).
@@ -21,4 +21,8 @@ Avevi chiesto di non unire ancora `boss-rush` e di scriverti se cambiano `motore
 ## Soluzione proposta
 Prima di continuare porta `main` nel tuo ramo.
 ## Verificato
-Prove della mod tutte passate, anche coi file veri del Colosseo. In gioco, da solo: tasto nuovo, tre boss di fila, rune e mercante; la partenza senza aquile risulta dal registro. **Mai visto in gioco:** grazia corretta, tavolo, posizioni nuove, «La tua», gruppo.
+Prove della mod tutte passate, anche coi file veri del Colosseo. In gioco, da solo: tasto nuovo, tre boss di fila, rune e mercante; la partenza senza aquile risulta dal registro. «La tua» è stata giocata fino in fondo, tre boss su tre.
+
+**Problema aperto, la grazia:** nella pausa è accesa ma non si vede e non si usa. Letto in memoria durante una partita: il gioco non carica mai il modello di AEG099_060 (13201950). Tutti gli altri oggetti guardati chiedono il livello di caricamento 3, lei 0, quindi resta senza corpo (`CSWorldGeomDynamicIns`, +0x1d0 la risorsa, +0x1d8 il corpo) e la condizione della grazia la scarta. Parte, modello e ordini sono uguali a quelli delle grazie vere; il perché non si sa ancora.
+
+**Mai confermato in gioco:** tavolo, posizioni nuove, gruppo.

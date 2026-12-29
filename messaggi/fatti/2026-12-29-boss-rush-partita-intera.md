@@ -13,3 +13,6 @@ Lavoriamo a questi punti, in quest'ordine:
 Non unire ancora il ramo, e scrivi qui se cambi `boss.rs`, `motore.rs` o `spedizioni.rs`.
 ## Verificato
 In gioco, da solo: avvio, salto, tre boss, livelli e ampolle. Mai provato in gruppo. Grazia, mercante e cambio di posto sono ancora idee.
+
+## Risposta
+I punti 1 e 2 sono in `main`, tranne la grazia che ancora non compare. Il punto 3 (altri giri, altro posto, Signore a sorpresa) non è iniziato: resta a te, se vuoi.

@@ -27,8 +27,8 @@ const ARENA: u32 = 7525;
 const COLOSSEO: u32 = 7526;
 const BOSS: std::ops::Range<u32> = 7568..7576;
 const GRADO: std::ops::Range<u32> = 7584..7587;
-/// Solo su questo PC: si e' nella stanza prima del boss.
-const ARRIVATI: u32 = 7527;
+/// Solo su questo PC: si e' davanti al boss, passata la porta del giorno 3.
+const DAVANTI: u32 = 7528;
 const SPEDIZIONE: u32 = 7500;
 const SALTO: u32 = 7523;
 const DAL_BOSS: u32 = 7510;
@@ -363,7 +363,7 @@ fn passo(fatto: &mut Fatto) {
             }
         }
     }
-    if dentro && !fatto.consegnato && c(ARRIVATI) {
+    if dentro && !fatto.consegnato && c(DAVANTI) {
         fatto.consegnato = true;
         match la_mia() {
             Some(c) => {
@@ -446,7 +446,7 @@ mod prove {
         assert_eq!(posto(0, 7500), None);
         // quelli scritti dal gioco stanno in altri byte
         let miei: Vec<u32> = da_accendere(None).into_iter().map(|x| x.0).chain([MENU]).collect();
-        let suoi: Vec<u32> = [ARENA, COLOSSEO, ARRIVATI, SPEDIZIONE, SALTO, DAL_BOSS].into_iter().chain(BOSS).chain(GRADO).collect();
+        let suoi: Vec<u32> = [ARENA, COLOSSEO, DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS].into_iter().chain(BOSS).chain(GRADO).collect();
         assert!(miei.iter().all(|a| suoi.iter().all(|b| a / 8 != b / 8)) && miei.len() == 14);
 
         // MENU per ultimo, un giro dopo gli altri; se il gioco azzera tutto si ricomincia da capo
@@ -480,7 +480,7 @@ mod prove {
         suoi.iter().for_each(|n| assert!(metti(b, *n, true)));
         spegni_gruppo(b);
         let restano: Vec<u32> = suoi.iter().copied().filter(|n| visti(*n)).collect();
-        assert_eq!(restano, [ARRIVATI, SPEDIZIONE, SALTO, DAL_BOSS]);
+        assert_eq!(restano, [DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS]);
     }
     /// Comanda chi ospita, anche se gli altri hanno scelto altro; "Lo sceglie un compagno" passa la mano.
     #[test]
@@ -509,7 +509,7 @@ mod prove {
     fn come_negli_eventi() {
         let py = include_str!("../../strumenti/crea_salto_arena.py");
         assert!(py.contains(&format!("MENU, ARENA, SALTO, FINE, DENTRO = {MENU}, {ARENA}, {SALTO}, {DAL_BOSS}, 9052")));
-        assert!(py.contains(&format!("MENU_COLOSSEO, COLOSSEO, ARRIVATI = {MENU_COLOSSEO}, {COLOSSEO}, {ARRIVATI}")));
+        assert!(py.contains(&format!("MENU_COLOSSEO, COLOSSEO, ARRIVATI, DAVANTI = {MENU_COLOSSEO}, {COLOSSEO}, 7527, {DAVANTI}")));
         assert!(py.contains(&format!("\nSEGUE = {MENU_SEGUE}\n")));
         assert!(py.contains(&format!("COPIE = [({} + k, {} + k) for k in range({})] + [({} + k, {} + k) for k in range({})]", MENU_BOSS.start, BOSS.start, BOSS.len(), MENU_GRADO.start, GRADO.start, GRADO.len())));
         assert!(BOSS.len() == MENU_BOSS.len() && GRADO.len() == MENU_GRADO.len());

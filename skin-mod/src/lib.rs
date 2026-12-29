@@ -12,6 +12,7 @@ mod compagno;
 mod consegna;
 mod dcx;
 mod effetti;
+mod filmati;
 mod finestra;
 mod fuoco;
 mod gioco;
@@ -245,6 +246,9 @@ pub extern "C" fn skin_init() -> bool {
                     }
                     if let Err(x) = incontro::installa() {
                         scrivi(&format!("[online] chi resta da solo non ricomincia a cercare: {x}"));
+                    }
+                    if let Err(x) = filmati::installa() {
+                        scrivi(&format!("[filmati] le aquile restano: {x}"));
                     }
                     nuove::avvia(nuove::da_testo(&std::fs::read_to_string(io.with_file_name("skin_nuove.txt")).unwrap_or_default()));
                     "pronta".into()

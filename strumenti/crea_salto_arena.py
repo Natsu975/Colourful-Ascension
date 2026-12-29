@@ -12,13 +12,13 @@ Interruttori (nessun evento di Daybreak ne' il gioco li usa):
                          7576-7583 il numero del boss.
   7525, 7526             arena e Colosseo per tutto il gruppo: li accende chi decide il boss, copiandoli dai suoi.
   7568-7575, 7584-7586   numero del boss e difficolta' per tutto il gruppo, copiati allo stesso modo.
-  7527                   solo su questo PC: arrivati davanti al boss, la mod puo' dare livello e armi.
+  7527, 7528             solo su questo PC: arrivati alla porta del giorno 3, e davanti al boss: li' la mod da' livello e armi.
 Senza 7525 il giorno 3 resta quello normale; senza 7526 si combatte nell'arena del giorno 3.
 """
 import ctypes as C, os, struct, sys, zlib
 
 MENU, ARENA, SALTO, FINE, DENTRO = 7560, 7525, 7523, 7510, 9052
-MENU_COLOSSEO, COLOSSEO, ARRIVATI = 7561, 7526, 7527
+MENU_COLOSSEO, COLOSSEO, ARRIVATI, DAVANTI = 7561, 7526, 7527, 7528
 SEGUE = 7565
 # quello che ha scelto chi decide: bit sul suo PC e bit uguale per tutto il gruppo
 COPIE = [(7576 + k, 7568 + k) for k in range(8)] + [(7562 + k, 7584 + k) for k in range(3)] + [(MENU_COLOSSEO, COLOSSEO)]
@@ -143,6 +143,8 @@ SOLO_QUI = i(2000, 2, (0, 0, 0, 0))
 # il salto del gioco per il giorno 3, e l'attesa che nessuno sia piu' in volo com'e' scritta in 1111
 VAI = [accendi(DENTRO), i(2003, 93, 12, 12002310)]
 A_TERRA = [i(4, 5, (4, 0, 0, 0), 20000, e, 0, 1.0) for e in (99210, 102610)] + [i(0, 0, (0, 1, 4, 0))]
+# nel gruppo 1: si e' nella mappa della porta del giorno 3
+ALLA_PORTA = i(3, 8, (1, 1, 12, 0), 0)
 COMUNI = {
     # chi ha premuto Avvia nell'arena lo dice a tutto il gruppo, col suo boss e la sua difficolta'. ARENA per ultimo
     1290: [fine_se(SALTO, 1), fine_se(FINE, 1), flag(7500, 1), flag(MENU, 1), *DECIDE, fine_se(ARENA, 1),
@@ -154,10 +156,34 @@ COMUNI = {
     1291: [SOLO_QUI, fine_se(SALTO, 1), fine_se(FINE, 1), flag(ARENA, 1), flag(7500, 1), *SPEDIZIONE, i(1001, 0, 1.0),
            fine_se(SALTO, 1), qui(9011, 1), qui(9012, 0), qui(SALTO, 1), i(3, 6, (2, 4, 0, 0)), i(1000, 1, (2, 0, 2, 0)), *VAI,
            i(1001, 0, 15.0), fine_se(ARRIVATI, 1), fine_se(FINE, 1), *A_TERRA, i(1001, 0, 1.0), *VAI],
-    # il volo d'aquila lo fa partire il gioco, non gli eventi: fino al salto lo copre lo schermo nero, che non resta mai per sempre
-    1293: [SOLO_QUI, se_spento_salta(SALTO, 4), fine_se(ARENA, 0), i(1001, 0, 1.0), NERO_VIA, BASTA,
+    # il volo d'aquila lo fa partire il gioco, non gli eventi: fino al salto lo copre lo schermo nero, e anche la porta del
+    # giorno 3, che si passa da soli. Non resta mai per sempre: se si aspetta un compagno, dopo un po' si vede la stanza
+    1293: [SOLO_QUI, se_spento_salta(SALTO, 8), fine_se(ARENA, 0),
+           ALLA_PORTA, i(0, 0, (255, 0, 1, 0)), i(1, 0, (255, 0, 0, 0), 12.0), i(0, 0, (0, 1, 255, 0)),
+           i(1001, 0, 1.0), NERO_VIA, BASTA,
            flag(7500, 1), flag(ARENA, 1), NERO, i(1001, 0, 30.0), NERO_VIA],
+    # passata la porta tocca alla mod
+    1294: [SOLO_QUI, flag(ARENA, 1), flag(ARRIVATI, 1), flag(FINE, 1), ALLA_PORTA, i(0, 0, (0, 0, 1, 0)), i(1001, 0, 1.0), qui(DAVANTI, 1)],
 }
+
+
+def senza_filmato(porta, rientro):
+    """Nell'arena la porta del giorno 3 si passa a schermo nero, col passaggio che il gioco usa per chi rientra. Le partite
+    normali non hanno ARENA acceso e restano col loro filmato. Guardare SALTO non basta: lo accende anche il gioco."""
+    passaggi = [x for x in rientro if x[:2] == (2003, 93)]
+    fuori = []
+    for x in porta:
+        fuori.append(x)
+        if x[0] == 1014:  # un'etichetta per ogni arena, nello stesso ordine
+            fuori += [se_spento_salta(ARENA, 5), NERO, i(1001, 0, 2.0), accendi(FINE), passaggi.pop(0), BASTA]
+    assert not passaggi
+    return fuori
+
+
+def rimasto(rientro, colosseo):
+    """Chi nell'arena e' ancora alla porta quando gli altri sono passati: lo si fa passare come chi rientra."""
+    da = next(n for n, x in enumerate(rientro) if x[:2] == (3, 2))
+    return [0, [fine_se(ARENA, 0), fine_se(COLOSSEO, 1 - colosseo), flag(FINE, 1), i(1001, 0, 6.0)] + rientro[da:], []]
 
 
 def crea(gioco, daybreak, originali, prova, uscita):
@@ -176,7 +202,7 @@ def crea(gioco, daybreak, originali, prova, uscita):
         com.E[k] = [0, L, []]
         com.E[0][1].append(i(2000, 0, 0, k, 0))
     r, L, P = colosseo.E[12002001]
-    assert not P and not m12.E[12002001][2] and not m12.E[12002099][2] and not {12002005, 12002006, 12002007} & set(m12.E)
+    assert not P and not m12.E[12002001][2] and not m12.E[12002099][2] and not set(range(12002005, 12002010)) & set(m12.E)
     m12.E[12002005] = [r, [fine_se(COLOSSEO, 0)] + L, []]
     m12.E[12002001][1].insert(0, fine_se(COLOSSEO, 1))
     # chi rientra a combattimento gia' iniziato
@@ -185,9 +211,14 @@ def crea(gioco, daybreak, originali, prova, uscita):
     assert len(porte) == 4
     m12.E[12002006] = [r, [fine_se(COLOSSEO, 0)] + [i(2003, 93, (13, 20, 0, 0), 13202200) if n in porte else x for n, x in enumerate(L)], []]
     L.insert(0, fine_se(COLOSSEO, 1))
-    # la stanza prima del boss e' pronta: tocca alla mod
-    m12.E[12002007] = [0, [SOLO_QUI, fine_se(ARENA, 0), i(1001, 0, 1.0), qui(ARRIVATI, 1)], []]
-    for k in (12002005, 12002006, 12002007):
+    m12.E[12002007] = [0, [SOLO_QUI, fine_se(ARENA, 0), qui(ARRIVATI, 1)], []]
+    for porta, rientro, chi in ((12002001, 12002099, 12002008), (12002005, 12002006, 12002009)):
+        prima, L = m12.E[porta][1], m12.E[rientro][1]
+        m12.E[porta][1] = senza_filmato(prima, L)
+        m12.E[chi] = rimasto(L, porta == 12002005)
+        # senza ARENA si leggono le stesse righe di prima
+        assert [x for n, x in enumerate(m12.E[porta][1]) if not any(m12.E[porta][1][k] == se_spento_salta(ARENA, 5) for k in range(max(0, n - 5), n + 1))] == prima
+    for k in range(12002005, 12002010):
         m12.E[0][1].append(i(2000, 0, 0, k, 0))
     fuori = {'event/common.emevd.dcx': chiudi(com.scrivi(), oo), 'event/m12_00_00_00.emevd.dcx': chiudi(m12.scrivi(), oo)}
     for f in ('event/m13_20_00_00.emevd.dcx', 'map/mapstudio/m13_20_00_00.msb.dcx'):

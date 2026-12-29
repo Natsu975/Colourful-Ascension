@@ -27,7 +27,7 @@ pub enum Parte {
     /// In squadra: lui e' il capo, qui si preme solo "Pronto".
     Capo,
 }
-pub const PARTI: [(Parte, &str); 5] = [(Parte::Nessuno, "Nessuno"), (Parte::Segue, "Ti segue"), (Parte::Ospita, "Ospita lui"), (Parte::Insieme, "Insieme"), (Parte::Capo, "Capo squadra")];
+pub const PARTI: [(Parte, &str); 5] = [(Parte::Nessuno, "Nessuno"), (Parte::Segue, "Ti segue"), (Parte::Ospita, "Ospita lui"), (Parte::Insieme, "Insieme"), (Parte::Capo, "Capo")];
 
 struct Finto {
     parte: Parte,

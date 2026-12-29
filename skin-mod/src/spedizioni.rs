@@ -253,14 +253,14 @@ unsafe fn parti(d: usize) {
     NOSTRO.store(DEL_GIOCO, SeqCst);
 }
 /// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
-const VERSIONE: u8 = 2;
+const VERSIONE: u8 = 4;
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
-/// Maiuscole e spazi ai lati non contano: due amici che la scrivono un po' diversa si trovano lo stesso.
-fn password_arena(p: &[u16]) -> [u16; 9] {
+/// Chi fa il Boss Rush non incontra chi fa l'arena. Maiuscole e spazi ai lati non contano: due amici che la scrivono un po' diversa si trovano lo stesso.
+fn password_arena(p: &[u16], rush: bool) -> [u16; 9] {
     let p: Vec<u16> = String::from_utf16_lossy(p).trim().to_lowercase().encode_utf16().collect();
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let boss = include_str!("../../strumenti/boss_arena.txt").lines().filter(|r| !r.starts_with('#')).flat_map(|r| r.trim_end().bytes());
-    for b in [VERSIONE].into_iter().chain(boss).chain(p.iter().flat_map(|c| c.to_le_bytes())) {
+    for b in [VERSIONE, rush as u8].into_iter().chain(boss).chain(p.iter().flat_map(|c| c.to_le_bytes())) {
         h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
     }
     h ^= h >> 32;
@@ -299,7 +299,7 @@ unsafe fn da_soli_col_compagno(impostazioni: usize) -> Option<([usize; IMPOSTAZI
 unsafe fn parola(impostazioni: &[usize; IMPOSTAZIONI]) -> ([u16; 9], bool) {
     let scritta = if impostazioni[1] != 0 { impostazioni[1] } else { impostazioni[3] } as *const u16;
     let sua: Vec<u16> = if scritta.is_null() { vec![] } else { (0..16).map(|k| *scritta.add(k)).take_while(|c| *c != 0).collect() };
-    (password_arena(&sua), !sua.is_empty())
+    (password_arena(&sua, crate::motore::e_rush()), !sua.is_empty())
 }
 /// Cosa cercherebbero questo giocatore e il compagno di prova: stesse impostazioni, ognuno con la sua scelta. Non cerca nessuno.
 pub fn si_cercano() -> Result<[Cerca; 2], String> {
@@ -485,7 +485,7 @@ mod prove {
     /// Uguale per tutti a parita' di password, mai uguale a quella vera.
     #[test]
     fn password_solo_arena() {
-        let p = |t: &str| password_arena(&t.encode_utf16().collect::<Vec<_>>());
+        let p = |t: &str| password_arena(&t.encode_utf16().collect::<Vec<_>>(), false);
         assert_eq!(p("kite"), p("kite"));
         assert_eq!((p("kite"), p("")), (p(" Kite "), p(" ")));
         let tutte: Vec<_> = ["", "a", "b", "kite", "k ite", "etik", "12345678", "12345679"].map(|t| String::from_utf16(&p(t)[..8]).unwrap()).into();

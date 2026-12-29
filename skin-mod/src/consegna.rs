@@ -25,6 +25,11 @@ const MENU: usize = 0x3c14a70;
 const FABBRICA: usize = 0x3c131c8;
 /// Ampolle che si hanno di solito arrivando al giorno 3.
 const AMPOLLE: u8 = 7;
+/// Boss Rush, all'inizio e dopo ogni boss: ampolle e rune avute in tutto fin li', comprese quelle lasciate dai boss.
+/// Le rune bastano per arrivare alla grazia al livello 5 e all'8, piu' qualcosa per il mercante (12000, poi altre 25000).
+/// Al secondo boss del secondo giro si dovra' poter essere al 15.
+const RUSH: [(u8, u32); 3] = [(4, 0), (5, 50_000), (6, 155_000)];
+const LIVELLO_RUSH: u32 = 2;
 const MANI_NUDE: u32 = 110000;
 const OGGETTO: u32 = 0x4000_0000;
 
@@ -41,7 +46,7 @@ pub struct Arma {
     /// Come quelle della Profondita'.
     rossa: bool,
 }
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Consegna {
     livello: u32,
     /// Una per posto della finestra; un posto senza arma resta a mani nude. Niente = si tengono le armi di partenza.
@@ -53,12 +58,21 @@ pub struct Consegna {
     /// Gli effetti che sono malus: in un'arma rossa ce n'e' sempre uno.
     malus: HashSet<i32>,
     pub respawn: bool,
+    ampolle: u8,
+    /// Rune avute in tutto da inizio partita: si aggiungono quelle che mancano. `None` = non si toccano.
+    rune: Option<u32>,
 }
 /// Destra 1, 2, 3 e sinistra 1, 2, 3: il posto che hanno nel gioco.
 fn mano(posto: usize) -> i32 {
     if posto < 3 { 2 * posto as i32 + 1 } else { 2 * (posto as i32 - 3) }
 }
 impl Consegna {
+    /// Boss Rush, dopo `caduti` boss: livello solo all'inizio, poi ampolle e rune; le armi sono quelle del personaggio e quelle raccolte.
+    pub fn rush(caduti: usize) -> Consegna {
+        let (ampolle, rune) = RUSH[caduti.min(RUSH.len() - 1)];
+        // dopo l'inizio il livello lo sceglie chi gioca, alla grazia
+        Consegna { livello: if caduti == 0 { LIVELLO_RUSH } else { 0 }, ampolle, rune: Some(rune), ..Default::default() }
+    }
     pub fn da(s: &Scelta, c: &Catalogo) -> Consegna {
         Self::con(s, c, &Pronte::da(&tabelle::Gioco))
     }
@@ -78,7 +92,7 @@ impl Consegna {
             _ => una(),
         }).collect();
         // a mani nude su tutti e sei i posti non si combatte: restano le armi di partenza
-        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: s.conteggi.to_vec(), sei_reliquie: s.sei_reliquie, malus: p.malus(c), respawn: s.respawn }
+        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: s.conteggi.to_vec(), sei_reliquie: s.sei_reliquie, malus: p.malus(c), respawn: s.respawn, ampolle: AMPOLLE, rune: None }
     }
 }
 
@@ -243,7 +257,7 @@ unsafe fn dai(c: &Consegna) -> bool {
     let borsa = io + 0x1d8;
     // prima il livello: il gioco ritocca le armi di partenza quando si sale
     let da = numero(0x68);
-    if da != c.livello {
+    if c.livello > 0 && da != c.livello {
         f::<unsafe extern "system" fn(u32)>(0x7ecfd0)(c.livello);
     }
     scrivi(&format!("[consegna] livello da {da} a {}, vita {}/{}", numero(0x68), numero(0x10), numero(0x14)));
@@ -263,7 +277,10 @@ unsafe fn dai(c: &Consegna) -> bool {
     if bonus(c, corpo) || c.armi.is_some() {
         f::<unsafe extern "system" fn(usize)>(0x66eff0)(corpo);
     }
-    ampolle(io, borsa);
+    ampolle(io, borsa, c.ampolle);
+    if let Some(volute) = c.rune {
+        rune(io, volute);
+    }
     true
 }
 /// Le passive, come quando si raccolgono in partita (0x57a0f0): l'effetto sul personaggio e la voce fra i bonus nel menu.
@@ -287,11 +304,29 @@ unsafe fn bonus(c: &Consegna, corpo: usize) -> bool {
     scrivi(&format!("[consegna] passive {:?}, conteggi {:?}, reliquie {reliquie:?} (sei: {}): effetti {conti:?}", c.passive, c.conteggi, c.sei_reliquie));
     !c.passive.is_empty() || !conti.is_empty()
 }
-/// Porta le ampolle a `AMPOLLE` e le riempie.
-unsafe fn ampolle(io: usize, borsa: usize) {
+/// Rune avute in tutto quando e' cominciato il Boss Rush.
+static RUNE_PRIMA: AtomicU32 = AtomicU32::new(0);
+fn da_aggiungere(volute: u32, avute: u32) -> i32 {
+    volute.saturating_sub(avute).min(1_000_000) as i32
+}
+unsafe fn rune(io: usize, volute: u32) {
+    let numero = |o: usize| *((io + o) as *const u32);
+    // in mano 0x6c, avute in tutto 0x110: le tiene il gioco, e contano anche quelle gia' spese
+    if volute == 0 {
+        RUNE_PRIMA.store(numero(0x110), SeqCst);
+    }
+    let (prima, avute) = (numero(0x6c), numero(0x110).saturating_sub(RUNE_PRIMA.load(SeqCst)));
+    let n = da_aggiungere(volute, avute);
+    if n > 0 {
+        f::<unsafe extern "system" fn(usize, i32) -> i32>(0x2098c0)(io, n);
+    }
+    scrivi(&format!("[consegna] rune in mano da {prima} a {}, avute dai boss {avute}, aggiunte {n}", numero(0x6c)));
+}
+/// Porta le ampolle a `volute` e le riempie.
+unsafe fn ampolle(io: usize, borsa: usize, volute: u8) {
     let (quante, seconde) = (*((io + 0xff) as *const u8), *((io + 0x100) as *const u8));
-    if quante < AMPOLLE {
-        f::<unsafe extern "system" fn(usize, u8, u8)>(0x20d9d0)(io, AMPOLLE, seconde);
+    if quante < volute {
+        f::<unsafe extern "system" fn(usize, u8, u8)>(0x20d9d0)(io, volute, seconde);
     }
     let lista = borsa + 0x1c8;
     let n = f::<unsafe extern "system" fn(usize) -> i32>(0x1f5e00)(lista);
@@ -335,6 +370,7 @@ pub fn installa() -> Result<(), String> {
         (0x1f5e00, [0x8b, 0x41, 0x70, 0xff]),
         (0x5fdb10, [0x48, 0x89, 0x5c, 0x24]),
         (0x20d9d0, [0x48, 0x89, 0x5c, 0x24]),
+        (0x2098c0, [0x48, 0x89, 0x5c, 0x24]),
         (0x66eff0, [0x40, 0x53, 0x48, 0x83]),
     ] {
         controlla(r, &b)?;
@@ -349,6 +385,14 @@ mod prove {
     #[test]
     fn mani() {
         assert_eq!([0, 1, 2, 3, 4, 5].map(mano), [1, 3, 5, 0, 2, 4]);
+    }
+    #[test]
+    fn boss_rush() {
+        let v: Vec<_> = (0..5).map(Consegna::rush).collect();
+        assert!(v.windows(2).all(|x| x[0].rune <= x[1].rune && x[0].ampolle <= x[1].ampolle) && v.iter().all(|c| c.armi.is_none()));
+        assert_eq!(v.iter().map(|c| c.livello).collect::<Vec<_>>(), [2, 0, 0, 0, 0]);
+        // si aggiunge solo quello che manca
+        assert_eq!((da_aggiungere(50_000, 1_875), da_aggiungere(50_000, 60_000), da_aggiungere(0, 5)), (48_125, 0, 0));
     }
     #[test]
     fn incantesimi_diversi() {

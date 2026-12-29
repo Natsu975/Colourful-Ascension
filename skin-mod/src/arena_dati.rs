@@ -331,10 +331,15 @@ pub struct Scelta {
     pub sei_reliquie: bool,
     /// Ci si rialza ogni volta.
     pub respawn: bool,
+    /// Boss Rush: una serie di tre boss al posto di uno solo.
+    pub rush: bool,
+    /// L'ultimo boss della serie; niente = una a caso.
+    pub serie: Option<u32>,
+    pub difficolta_rush: usize,
 }
 impl Scelta {
     pub fn vuota(c: &Catalogo) -> Self {
-        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()], sei_reliquie: false, respawn: false }
+        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()], sei_reliquie: false, respawn: false, rush: false, serie: None, difficolta_rush: 0 }
     }
     pub fn da(t: &str, c: &Catalogo) -> Option<Self> {
         let j = J::leggi(t)?;
@@ -343,7 +348,12 @@ impl Scelta {
         j.di("attiva").si()?;
         s.boss = j.di("boss").num().filter(|b| c.boss(*b).is_some());
         s.segue = j.di("boss").testo() == Some(COMPAGNO);
-        s.difficolta = c.difficolta.iter().position(|d| Some(d.0.as_str()) == j.di("difficolta").testo()).unwrap_or(0);
+        let grado = |j: &J| c.difficolta.iter().position(|d| Some(d.0.as_str()) == j.testo()).unwrap_or(0);
+        s.difficolta = grado(j.di("difficolta"));
+        let r = j.di("boss_rush");
+        s.rush = r.di("attivo").si() == Some(true);
+        s.serie = r.di("ultimo").num().filter(|u| crate::boss::numero_serie(Some(*u)).is_some());
+        s.difficolta_rush = grado(r.di("difficolta"));
         s.livello = j.di("livello").num().unwrap_or(c.livelli).clamp(1, c.livelli);
         s.modo = MODI.iter().position(|m| Some(m.0) == a.di("modo").testo()).unwrap_or(0);
         // nei file di prima non c'e': "Di partenza" poteva essere solo perche' nessuno aveva scelto
@@ -441,8 +451,8 @@ impl Scelta {
         }).collect();
         let numeri = |v: &[u32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
         format!(
-            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
-            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
+            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"boss_rush\": {{ \"attivo\": {}, \"ultimo\": {}, \"difficolta\": \"{}\" }},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
+            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, self.rush, numero(&self.serie), c.difficolta[self.difficolta_rush].0, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
     }
 }
 /// Dove sta il malus fra i tre effetti di un'arma.

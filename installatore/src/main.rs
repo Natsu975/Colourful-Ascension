@@ -16,10 +16,17 @@ const FILE: [(&str, &[u8], bool); 8] = [
     ("arena/catalogo.json", include_bytes!("../../arena/catalogo.json"), true),
 ];
 /// Salto al Colosseo comandato dal menu Arena: vale solo per la versione di Daybreak da cui e' stato fatto.
-const SALTO: [(&str, &[u8]); 4] = [
+const SALTO: [(&str, &[u8]); 9] = [
     ("skin/mod/event/common.emevd.dcx", include_bytes!("../dati/salto/common.emevd.dcx")),
     ("skin/mod/event/m13_20_00_00.emevd.dcx", include_bytes!("../dati/salto/m13_20_00_00.emevd.dcx")),
     ("skin/mod/map/mapstudio/m13_20_00_00.msb.dcx", include_bytes!("../dati/salto/m13_20_00_00.msb.dcx")),
+    // da questi la mod prepara ogni partita: Colosseo con un boss, e Boss Rush
+    ("arena/colosseo/solo/m13_20_00_00.emevd.dcx", include_bytes!("../dati/colosseo/solo/m13_20_00_00.emevd.dcx")),
+    ("arena/colosseo/solo/m13_20_00_00.msb.dcx", include_bytes!("../dati/colosseo/solo/m13_20_00_00.msb.dcx")),
+    ("arena/colosseo/rush/m13_20_00_00.emevd.dcx", include_bytes!("../dati/colosseo/rush/m13_20_00_00.emevd.dcx")),
+    ("arena/colosseo/rush/m13_20_00_00.msb.dcx", include_bytes!("../dati/colosseo/rush/m13_20_00_00.msb.dcx")),
+    // dialoghi sempre caricati, piu' il mercante del Boss Rush
+    ("skin/mod/script/talk/m00_00_00_00.talkesdbnd.dcx", include_bytes!("../dati/colosseo/m00_00_00_00.talkesdbnd.dcx")),
     // per ultimo: la mod accende il motore solo se trova questo
     ("skin/mod/event/m12_00_00_00.emevd.dcx", include_bytes!("../dati/salto/m12_00_00_00.emevd.dcx")),
 ];

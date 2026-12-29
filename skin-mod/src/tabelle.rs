@@ -91,6 +91,14 @@ pub fn posto_riga(quale: usize, cerca: i32) -> Option<usize> {
     let t = blocco(a + 0x40, 3 * n);
     t.chunks(3).find(|r| r[0] as u32 as i32 == cerca).map(|r| a + r[1])
 }
+/// Indirizzo della prima riga della tabella con quel tipo, cercata per nome fra tutte: il suo posto non serve saperlo.
+pub fn per_tipo(tipo: &str) -> Option<usize> {
+    (0x88..0x5000).step_by(0x48).map(posto).filter(|p| *p != 0).map(leggi).find_map(|a| {
+        let nome = blocco(a + (leggi(a + 0x10) & 0xffff_ffff), tipo.len() / 8 + 1);
+        let mut nome = nome.iter().flat_map(|x| x.to_le_bytes());
+        (tipo.bytes().all(|c| nome.next() == Some(c)) && nome.next() == Some(0)).then(|| a + leggi(a + 0x48))
+    })
+}
 /// I primi `lunga` byte di tante righe insieme: l'indice si legge una volta sola.
 pub fn righe(quale: usize, cerca: &HashSet<i32>, lunga: usize) -> HashMap<i32, Vec<u8>> {
     let p = posto(quale);

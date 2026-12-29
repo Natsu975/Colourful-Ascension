@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, compagno::{self, Parte}, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
+use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, boss::serie, compagno::{self, Parte}, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -9,6 +9,18 @@ type Vista = finestra::Vista<Az>;
 /// Il punto da cui si allarga: il bottone "Arena" in fondo alla lista delle spedizioni.
 const NASCE: Riquadro = [85.0, 842.0, 470.0, 68.0];
 const NOMI_MENU: [&str; 4] = ["Boss", "Difficoltà", "Armi", "Passive"];
+/// I pannelli della Boss Rush, sempre aperti, e quanto sono larghi: sono tre, il quarto si chiude.
+const NOMI_RUSH: [&str; 4] = ["Serie", "Difficoltà", "Come funziona", ""];
+const LARGHI_RUSH: [f32; 4] = [4.6, 1.7, 2.7, 0.0];
+/// Un pannello piu' stretto di cosi' non si disegna.
+const STRETTO: f32 = 60.0;
+const COME_RUSH: [(&str, &str); 5] = [
+    ("Tre boss di fila al Colosseo", "L'ultimo è un boss della prima notte"),
+    ("Parti dal livello 2", "Con le armi del tuo personaggio e 4 ampolle"),
+    ("45 secondi di pausa", "Grazia per salire di livello, mercante e un potenziamento"),
+    ("Rune dopo ogni boss", "Da spendere nella pausa, con un'ampolla in più"),
+    ("Dopo il terzo si torna indietro", "Come nell'arena, niente premi"),
+];
 
 const QUANTE_RELIQUIE: [&str; 2] = ["3 reliquie", "6 reliquie"];
 /// Quanto resta ogni riga dell'incontro col compagno di prova.
@@ -126,6 +138,10 @@ pub enum Az {
     /// Tutte e sei le reliquie, o solo tre.
     Reliquie(bool),
     Respawn(bool),
+    /// Arena con un boss, o Boss Rush.
+    Rush(bool),
+    /// Una serie della Boss Rush: 0 a caso, poi le altre in ordine.
+    Serie(usize),
     /// Che parte fa il compagno di prova.
     Prova(Parte),
     Conferma,
@@ -437,7 +453,7 @@ impl Stato {
     }
     /// Perche' non si puo' confermare.
     fn perche(&self) -> &'static str {
-        if self.solo_ospite() {
+        if self.solo_ospite() || self.s.rush {
             return "";
         }
         match self.s.boss.and_then(|b| self.c.boss(b)) {
@@ -448,7 +464,11 @@ impl Stato {
     }
     /// Perche' non si puo' partire: oltre al boss servono le armi, che ognuno sceglie sul suo PC.
     fn fermo_qui(&self) -> &'static str {
-        Some(self.perche()).filter(|p| !p.is_empty()).unwrap_or(self.s.manca())
+        Some(self.perche()).filter(|p| !p.is_empty()).unwrap_or(self.manca())
+    }
+    /// Nella Boss Rush le armi non si scelgono.
+    fn manca(&self) -> &'static str {
+        if self.s.rush { "" } else { self.s.manca() }
     }
     fn cambiata(&self) -> bool {
         self.s != self.salvata
@@ -456,6 +476,7 @@ impl Stato {
     /// Senza nessuna scelta. Boss e difficolta' restano se li decide chi ospita.
     fn da_zero(&self) -> Scelta {
         let mut v = Scelta::vuota(&self.c);
+        (v.serie, v.difficolta_rush) = (self.s.serie, self.s.difficolta_rush);
         if self.solo_ospite() {
             (v.boss, v.segue, v.difficolta) = (self.s.boss, self.s.segue, self.s.difficolta);
         }
@@ -659,7 +680,7 @@ impl Stato {
                 self.vai(Az::Modo(self.s.modo));
             }
             Some(_) => self.vai(Az::Gruppo(self.gruppo)),
-            None => self.vai(Az::Capo(0)),
+            None => self.vai(self.inizio()),
         }
     }
     /// Si e' cambiato posto o arma: l'elenco mostra quello che c'e' dentro.
@@ -856,6 +877,28 @@ impl Stato {
                     self.scegli(cosa);
                 }
             }
+            Az::Rush(si) => {
+                if si != self.s.rush {
+                    let larghe = self.larghezze();
+                    self.allarga(None);
+                    self.s.rush = si;
+                    (self.da, self.t) = (larghe, 0.0);
+                    // il compagno di prova sceglie sempre lo stesso tipo di partita
+                    if self.prova && compagno::acceso() {
+                        compagno::metti(compagno::parte(), &self.s, &self.c);
+                    }
+                }
+                self.vai(Az::Rush(si));
+            }
+            Az::Serie(_) | Az::Diff(_) if self.s.rush && self.solo_ospite() => self.dice("Serie e difficoltà le decide chi ospita"),
+            Az::Serie(k) => {
+                self.s.serie = k.checked_sub(1).and_then(|k| serie().get(k)).map(|t| t[2].id);
+                self.vai(Az::Diff(self.s.difficolta_rush));
+            }
+            Az::Diff(k) if self.s.rush => {
+                self.s.difficolta_rush = k;
+                self.vai(Az::Conferma);
+            }
             Az::Diff(_) if self.solo_ospite() => self.dice("Boss e difficoltà li decide chi ospita"),
             Az::Diff(_) if self.s.segue => {
                 self.dice("La difficoltà la decide il compagno che sceglie il boss");
@@ -991,9 +1034,9 @@ impl Stato {
                 let p = self.perche();
                 if !p.is_empty() {
                     self.dice(p);
-                } else if a == Az::Conferma && !self.s.manca().is_empty() {
+                } else if a == Az::Conferma && !self.manca().is_empty() {
                     self.allarga(Some(2));
-                    self.dice(self.s.manca());
+                    self.dice(self.manca());
                 } else if a == Az::Conferma && !crate::motore::pronto() {
                     self.dice("Il salto al Colosseo non è installato: riavvia l'installatore");
                 } else {
@@ -1078,7 +1121,7 @@ impl Stato {
         self.avviso.clear();
         if self.fuoco.is_none() {
             // il primo tasto accende il riquadro e basta, ma indietro vale subito
-            self.fuoco = Some(Az::Capo(self.menu.unwrap_or(0)));
+            self.fuoco = Some(self.inizio());
             if m & fuoco::B == 0 {
                 return None;
             }
@@ -1095,6 +1138,8 @@ impl Stato {
             return self.fuoco.and_then(|a| self.usa(a));
         } else if m & fuoco::Y != 0 {
             return self.usa(Az::Salva);
+        } else if self.s.rush {
+            // niente menu da girare e niente da svuotare
         } else if m & fuoco::X != 0 {
             // sul posto dove si e' passati, o su quello aperto
             if self.menu == Some(2) && self.s.modo == SCELTE {
@@ -1152,6 +1197,10 @@ impl Stato {
     }
     // ---- come si vede ----
     fn larghezze_finali(&self) -> [f32; 4] {
+        if self.s.rush {
+            let tot: f32 = LARGHI_RUSH.iter().sum();
+            return LARGHI_RUSH.map(|p| (FINESTRA[2] - 48.0 - 2.0 * SPAZIO) * p / tot);
+        }
         let peso = |m: usize| if self.menu == Some(m) { [4.2, 2.1, if self.s.modo == SCELTE { 7.0 } else { 2.7 }, 4.6][m] } else { 1.0 };
         let tot: f32 = (0..4).map(peso).sum();
         std::array::from_fn(|m| (FINESTRA[2] - 48.0 - 3.0 * SPAZIO) * peso(m) / tot)
@@ -1670,7 +1719,7 @@ impl Stato {
             return vec![(vec!["Invio"], "Vai all'elenco"), (vec!["Esc"], "Annulla")];
         }
         let t = nomi_tasti(self.fonte, self.ps);
-        let mut v = vec![(vec![t.lb, t.rb], "Menu")];
+        let mut v = if self.s.rush { vec![] } else { vec![(vec![t.lb, t.rb], "Menu")] };
         match self.menu {
             Some(0) => v.push((vec![t.lt, t.rt], "Categoria")),
             Some(2) if self.s.modo == SCELTE => match self.lato {
@@ -1682,7 +1731,9 @@ impl Stato {
             Some(3) => v.push((vec![t.lt, t.rt], "Gruppo")),
             _ => {}
         }
-        if self.menu != Some(2) || self.s.modo != SCELTE {
+        if self.s.rush {
+            // qui non c'e' niente da svuotare
+        } else if self.menu != Some(2) || self.s.modo != SCELTE {
             v.push((vec![t.x], if self.si_rimette() { "Rimetti" } else { "Svuota tutto" }));
         } else if self.s.armi[self.posto] != Posto::Vuoto {
             v.push((vec![t.x], "Svuota il posto"));
@@ -1701,35 +1752,51 @@ impl Stato {
         z.cornice(P::Pannello, [x, y, w, h]);
         let mut elenco = None;
         if self.nata >= 1.0 {
-            z.scritta(x + 24.0, y + 40.0, 500.0, 30.0, false, "Arena");
+            z.scritta(x + 24.0, y + 40.0, 90.0, 30.0, false, "Arena");
+            for (k, (t, si)) in [("Un boss", false), ("Boss Rush", true)].into_iter().enumerate() {
+                z.tastino([x + 120.0 + 134.0 * k as f32, y + 22.0, 128.0, 34.0], t, self.s.rush == si, Az::Rush(si));
+            }
             let r = [x + w - 24.0 - 210.0, y + 18.0, 210.0, 42.0];
             z.cornice(P::Bottone, r);
             z.centro(r, 19.0, "Salva");
             z.zone.push((r, Az::Salva));
-            let r = [r[0] - 12.0 - 180.0, r[1], 180.0, r[3]];
-            z.cornice(P::Bottone, r);
-            z.centro(r, 19.0, if self.si_rimette() { "Rimetti" } else { "Svuota tutto" });
-            z.zone.push((r, Az::SvuotaTutto));
+            let mut r = r;
+            if !self.s.rush {
+                r = [r[0] - 12.0 - 180.0, r[1], 180.0, r[3]];
+                z.cornice(P::Bottone, r);
+                z.centro(r, 19.0, if self.si_rimette() { "Rimetti" } else { "Svuota tutto" });
+                z.zone.push((r, Az::SvuotaTutto));
+            }
             let sinistra = self.vite(&mut z, [r[0] - 40.0, r[1], r[3]]);
             if self.prova {
                 let v = compagno::PARTI.map(|(p, t)| (t, compagno::parte() == p, Az::Prova(p)));
-                Self::in_alto(&mut z, [sinistra - 40.0, r[1], r[3]], 112.0, "Compagno di prova", &v);
+                Self::in_alto(&mut z, [sinistra - 40.0, r[1], r[3]], 88.0, "Prova in due", &v);
             }
             z.linea(P::Linea, x + 24.0, y + 70.0, w - 48.0);
             let (fine, k) = (self.larghezze_finali(), morbido(t));
             let mut mx = x + 24.0;
             for m in 0..4 {
                 let l = misto(self.da[m], fine[m], k);
+                if l < STRETTO {
+                    continue;
+                }
                 let alto = MENU_Y[1] - MENU_Y[0];
                 z.cornice(P::Pannello, [mx, MENU_Y[0], l, alto]);
                 let capo = [mx + 6.0, MENU_Y[0] + 6.0, l - 12.0, 46.0];
                 if self.menu == Some(m) {
                     z.cornice(P::Cursore, capo);
                 }
-                z.scritta(mx + 20.0, MENU_Y[0] + 29.0, l - 40.0, 24.0, false, NOMI_MENU[m]);
+                z.scritta(mx + 20.0, MENU_Y[0] + 29.0, l - 40.0, 24.0, false, if self.s.rush { NOMI_RUSH[m] } else { NOMI_MENU[m] });
                 z.linea(P::Linea, mx + 14.0, MENU_Y[0] + 54.0, l - 28.0);
-                z.zone.push((capo, Az::Capo(m)));
                 let interno = [mx + 20.0, MENU_Y[0] + 68.0, l - 40.0, alto - 86.0];
+                mx += l + SPAZIO;
+                if self.s.rush {
+                    if t > 0.7 {
+                        self.boss_rush(&mut z, m, interno);
+                    }
+                    continue;
+                }
+                z.zone.push((capo, Az::Capo(m)));
                 if self.menu != Some(m) {
                     self.breve(&mut z, m, interno[0], interno[1], interno[2]);
                 } else if t > 0.7 {
@@ -1739,12 +1806,7 @@ impl Stato {
                             z.titolo(interno[0], interno[1], interno[2], self.altri().unwrap_or("Quanto è forte"));
                             for (n, d) in self.difficolta().into_iter().enumerate() {
                                 let r = [interno[0], interno[1] + 48.0 + n as f32 * 54.0, interno[2], 48.0];
-                                if d == self.s.difficolta && !self.s.segue {
-                                    z.cornice(P::Cursore, r);
-                                }
-                                z.linea(P::Tenue, r[0] + 8.0, r[1] + 50.0, r[2] - 16.0);
-                                z.scritta(r[0] + 16.0, r[1] + 24.0, r[2] - 30.0, 20.0, self.altri().is_some(), &self.c.difficolta[d].1);
-                                z.zone.push((r, Az::Diff(d)));
+                                self.riga_difficolta(&mut z, r, &self.c.difficolta[d].1, d == self.s.difficolta && !self.s.segue, self.altri().is_some(), d);
                             }
                             self.livelli(&mut z, interno);
                         }
@@ -1752,13 +1814,13 @@ impl Stato {
                         _ => elenco = self.largo_passive(&mut z, interno),
                     }
                 }
-                mx += l + SPAZIO;
             }
             // in fondo: cosa succede adesso, il motore, i tasti e la conferma
             let perche = self.fermo_qui();
             let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da salvare", true) } else { ("Scelta salvata", true) };
             z.scritta(x + 24.0, 896.0, 1200.0, 20.0, grigio, t);
-            let sotto = if let Some(t) = compagno::racconta(self.s.segue) { t } else if crate::spedizioni::da_solo() || !crate::motore::pronto() { Motore::dice(&self.motore) } else if crate::spedizioni::in_squadra() { "In squadra si parte quando siete tutti «Pronto»".into() } else { format!("Si cerca in {}. Il boss lo decide chi ospita", if crate::spedizioni::in_due() { "due" } else { "tre" }) };
+            let decide = if self.s.rush { "La serie la" } else { "Il boss lo" };
+            let sotto = if let Some(t) = compagno::racconta(self.s.segue && !self.s.rush) { t } else if crate::spedizioni::da_solo() || !crate::motore::pronto() { Motore::dice(&self.motore) } else if crate::spedizioni::in_squadra() { "In squadra si parte quando siete tutti «Pronto»".into() } else { format!("Si cerca in {}. {decide} decide chi ospita", if crate::spedizioni::in_due() { "due" } else { "tre" }) };
             z.scritta(x + 24.0, 921.0, 540.0, misura(&sotto, 540.0, &[16.0, 14.0, 12.5]), true, &sotto);
             z.guida(&self.guida());
             let r = [x + w - 24.0 - 210.0, 896.0, 210.0, 46.0];
@@ -1771,6 +1833,73 @@ impl Stato {
         }
         let coi_tasti = self.coi_tasti();
         z.finita(self.fuoco, coi_tasti, elenco)
+    }
+    /// I tre pannelli della Boss Rush: le serie coi loro boss in ordine, la difficolta' e come si gioca.
+    fn boss_rush(&self, z: &mut Tela, m: usize, [x, y, w, h]: Riquadro) {
+        let ospite = self.solo_ospite();
+        match m {
+            0 => {
+                let n = serie().len() + 1;
+                let passo = ((h + 8.0) / n as f32).min(100.0);
+                for k in 0..n {
+                    let r = [x, y + passo * k as f32, w, passo - 8.0];
+                    let tre = k.checked_sub(1).map(|k| &serie()[k]);
+                    z.cornice(P::Casella, r);
+                    if !ospite && self.s.serie == tre.map(|t| t[2].id) {
+                        z.cornice(P::Cursore, r);
+                    }
+                    let mezzo = r[1] + r[3] / 2.0;
+                    match tre {
+                        None => {
+                            z.scritta(x + 20.0, mezzo - 13.0, w - 40.0, 22.0, false, "Casuale");
+                            z.scritta(x + 20.0, mezzo + 15.0, w - 40.0, 17.0, true, "Una serie diversa a ogni partenza");
+                        }
+                        Some(t) => {
+                            let l = (w - 20.0) / 3.0;
+                            for (i, b) in t.iter().enumerate() {
+                                let bx = x + 20.0 + l * i as f32;
+                                z.colorata(bx, mezzo, 20.0, 26.0, ORO, &(i + 1).to_string());
+                                z.nome_lungo([bx + 26.0, r[1], l - 44.0, r[3]], 19.0, None, &self.c.nome_boss(Some(b.id)));
+                            }
+                        }
+                    }
+                    z.zone.push((r, Az::Serie(k)));
+                }
+            }
+            1 => {
+                z.titolo(x, y, w, if ospite { "Decide chi ospita" } else { "Quanto sono forti" });
+                for (d, nome) in self.c.difficolta.iter().enumerate() {
+                    self.riga_difficolta(z, [x, y + 48.0 + d as f32 * 54.0, w, 48.0], &nome.1, d == self.s.difficolta_rush && !ospite, ospite, d);
+                }
+            }
+            _ => {
+                let mut y1 = y + 8.0;
+                for (k, (t, sotto)) in COME_RUSH.iter().enumerate() {
+                    z.colorata(x, y1 + 8.0, 20.0, 22.0, ORO, &(k + 1).to_string());
+                    z.scritta(x + 30.0, y1 + 8.0, w - 30.0, 20.0, false, t);
+                    y1 += 34.0;
+                    for r in a_capo(sotto, 17.0, w - 30.0, 2) {
+                        z.scritta(x + 30.0, y1, w - 30.0, 17.0, true, &r);
+                        y1 += 22.0;
+                    }
+                    y1 += 18.0;
+                }
+                let y1 = y + h - 88.0;
+                z.titolo(x, y1, w, "Reliquie che valgono");
+                let l = (w - 8.0) / 2.0;
+                for (k, si) in [false, true].into_iter().enumerate() {
+                    z.tastino([x + (l + 8.0) * k as f32, y1 + 48.0, l, 40.0], QUANTE_RELIQUIE[k], self.s.sei_reliquie == si, Az::Reliquie(si));
+                }
+            }
+        }
+    }
+    fn riga_difficolta(&self, z: &mut Tela, r: Riquadro, nome: &str, scelta: bool, grigia: bool, d: usize) {
+        if scelta {
+            z.cornice(P::Cursore, r);
+        }
+        z.linea(P::Tenue, r[0] + 8.0, r[1] + 50.0, r[2] - 16.0);
+        z.scritta(r[0] + 16.0, r[1] + 24.0, r[2] - 30.0, 20.0, grigia, nome);
+        z.zone.push((r, Az::Diff(d)));
     }
     /// In alto, sempre in vista: a terra ci si rialza da soli, quante volte si vuole. `x`: dove finisce, a destra.
     fn vite(&self, z: &mut Tela, dove: [f32; 3]) -> f32 {
@@ -1863,6 +1992,9 @@ impl Schermo for Stato {
         Az::Cerca
     }
     fn inizio(&self) -> Az {
+        if self.s.rush {
+            return Az::Serie(serie().iter().position(|t| Some(t[2].id) == self.s.serie).map_or(0, |k| k + 1));
+        }
         Az::Capo(self.menu.unwrap_or(0))
     }
 }
@@ -1960,7 +2092,7 @@ mod prove {
         controlla(s, dove);
         s.fonte = Fonte::Tastiera;
         let tutte: Vec<Az> = s.vista().zone.iter().map(|z| z.1).collect();
-        let (mut viste, mut coda, scorri): (Vec<Az>, _, _) = (vec![], vec![Az::Capo(s.menu.unwrap_or(0))], s.scorri);
+        let (mut viste, mut coda, scorri): (Vec<Az>, _, _) = (vec![], vec![s.inizio()], s.scorri);
         while let Some(a) = coda.pop() {
             if viste.contains(&a) || !tutte.contains(&a) {
                 continue;
@@ -2301,6 +2433,72 @@ mod prove {
                 assert!(s.s.respawn == si && s.avviso.contains(if si { "accese" } else { "spente" }));
             }
         }
+    }
+    /// La Boss Rush sta nella stessa finestra: si sceglie la serie, la difficolta' e si parte, senza toccare le scelte dell'arena.
+    #[test]
+    fn boss_rush_nella_finestra() {
+        for fonte in [Fonte::Mouse, Fonte::Tastiera] {
+            let mut s = pronto(None);
+            let a = con_effetti(&mut s);
+            (s.s.boss, s.s.difficolta, s.s.confermate) = (Some(907500000), 2, false);
+            let arena = s.s.clone();
+            s.fonte = fonte;
+            s.usa(Az::Rush(true));
+            assert!(s.s.rush && s.menu.is_none() && s.t < 1.0);
+            // mentre i pannelli si spostano non esce niente
+            for t in 0..=10 {
+                s.t = t as f32 / 10.0;
+                controlla(&s, "verso la Boss Rush");
+            }
+            for prova in [false, true] {
+                s.prova = prova;
+                for k in 0..=serie().len() {
+                    s.usa(Az::Serie(k));
+                    assert_eq!(s.s.serie, k.checked_sub(1).map(|k| serie()[k][2].id));
+                    assert_eq!(s.inizio(), Az::Serie(k));
+                    raggiunge(&mut s, &format!("Boss Rush {k} prova {prova}"));
+                }
+            }
+            s.prova = false;
+            s.fonte = fonte;
+            // ogni boss delle serie si legge
+            let testi: String = s.vista().quadro.0.iter().filter_map(|e| e.testo.clone()).collect::<Vec<_>>().join(" ");
+            for b in serie().iter().flatten() {
+                let nome = s.c.nome_boss(Some(b.id));
+                assert!(nome.len() > 3 && nome.split_whitespace().all(|p| testi.contains(p)), "{nome}");
+            }
+            s.usa(Az::Diff(4));
+            assert_eq!((s.s.difficolta_rush, s.s.difficolta), (4, 2));
+            if fonte != Fonte::Mouse {
+                assert_eq!(s.fuoco, Some(Az::Conferma), "scelta la difficolta' si va ad Avvia");
+                // i tasti che qui non servono non fanno niente
+                let prima = s.s.clone();
+                for t in [fuoco::X, fuoco::LB, RB, LT, RT] {
+                    s.tasti(t);
+                    assert!(s.s == prima && s.menu.is_none());
+                }
+            }
+            // si parte anche senza aver scelto le armi, e il file la ricorda
+            let x = s.usa(Az::Conferma).expect("si parte");
+            assert!(s.avvia && Scelta::da(&x.testo(&s.c), &s.c).unwrap() == x && x.rush && x.serie == serie().last().map(|t| t[2].id));
+            s.salvato(Ok(()));
+            assert!(crate::motore::e_rush());
+            // l'arena di prima e' ancora li'
+            s.usa(Az::Rush(false));
+            assert_eq!(Scelta { serie: None, difficolta_rush: 0, ..s.s.clone() }, arena);
+            assert_eq!(s.s.armi[0], Posto::Arma(a));
+            raggiunge(&mut s, "di nuovo arena");
+            assert!(s.usa(Az::Conferma).is_none(), "nell'arena le armi servono");
+            s.s.confermate = true;
+            assert!(s.usa(Az::Conferma).is_some() && !crate::motore::e_rush());
+        }
+        // chi non ospita non sceglie
+        let mut s = pronto(Some(Motore { ospite: Some(false), ..Motore::default() }));
+        s.usa(Az::Rush(true));
+        s.usa(Az::Serie(2));
+        s.usa(Az::Diff(1));
+        assert!(s.s.serie.is_none() && s.s.difficolta_rush == 0 && s.avviso.contains("chi ospita"));
+        raggiunge(&mut s, "Boss Rush da ospite");
     }
     /// Il compagno di prova: il tasto c'e' solo se richiesto, ci si arriva da ogni menu e dice cosa deve succedere.
     #[test]
@@ -2690,6 +2888,20 @@ mod prove {
         s.allarga(Some(0));
         fermo(&mut s);
         foto(&s, "boss");
+        s.usa(Az::Rush(true));
+        s.usa(Az::Serie(2));
+        s.usa(Az::Serie(3));
+        s.usa(Az::Diff(1));
+        s.fuoco = Some(Az::Serie(4));
+        fermo(&mut s);
+        foto(&s, "rush");
+        s.prova = true;
+        s.usa(Az::Prova(Parte::Ospita));
+        foto(&s, "rush_prova");
+        s.usa(Az::Prova(Parte::Nessuno));
+        s.usa(Az::Rush(false));
+        s.allarga(Some(0));
+        fermo(&mut s);
         s.prova = true;
         s.usa(Az::Prova(Parte::Ospita));
         foto(&s, "prova");

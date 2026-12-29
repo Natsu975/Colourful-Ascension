@@ -6,6 +6,11 @@ use std::{path::Path, sync::OnceLock};
 /// Il boss del Colosseo negli eventi, e il numero della sua copia sulla mappa: 9001 lo usano gia' i mostri che c'erano.
 const NOSTRO: u32 = 13200810;
 const COPIA: u32 = 9050;
+/// I tre boss del Boss Rush (strumenti/crea_boss_rush.py), e i nomi segnaposto che hanno nei suoi eventi.
+const TRE: [u32; 3] = [13200810, 13200811, 13200812];
+const NOMI: [u32; 3] = [990000001, 990000002, 990000003];
+/// Numero corto della prima combinazione del Boss Rush: fra i nemici, che salgono, e i signori, che scendono.
+const PRIMA_RUSH: u8 = 224;
 /// Modelli che il Colosseo carica gia' per i suoi mostri.
 const DI_CASA: [&str; 3] = ["c3400", "c4270", "c4640"];
 
@@ -49,6 +54,32 @@ pub fn a_caso(n: usize) -> usize {
     std::hash::RandomState::new().build_hasher().finish() as usize % n.max(1)
 }
 
+/// Combinazioni del Boss Rush: due boss minori e uno della notte 1.
+fn combinazioni() -> &'static [[&'static Voce; 3]] {
+    static T: OnceLock<Vec<[&'static Voce; 3]>> = OnceLock::new();
+    T.get_or_init(|| {
+        include_str!("../../strumenti/boss_rush.txt").lines().filter(|r| !r.starts_with('#')).filter_map(|r| {
+            let v: Vec<_> = r.split_whitespace().filter_map(|x| cerca(x.parse().ok()?)).collect();
+            v.try_into().ok()
+        }).collect()
+    })
+}
+pub fn rush(numero: u8) -> Option<&'static [&'static Voce; 3]> {
+    combinazioni().get(numero.checked_sub(PRIMA_RUSH)? as usize)
+}
+/// Le serie che si possono scegliere, ognuna coi suoi tre boss in ordine. Il nome di una serie e' il suo ultimo boss.
+pub fn serie() -> &'static [[&'static Voce; 3]] {
+    combinazioni()
+}
+/// Numero corto della serie che finisce con questo boss, o di una a caso.
+pub fn numero_serie(ultimo: Option<u32>) -> Option<u8> {
+    let k = match ultimo {
+        Some(id) => combinazioni().iter().position(|t| t[2].id == id)?,
+        None => a_caso(combinazioni().len()),
+    };
+    Some(PRIMA_RUSH + k as u8)
+}
+
 // ---- i due file ----
 fn u32_(d: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
@@ -88,30 +119,73 @@ fn sezione(m: &[u8], nome: &str) -> Option<Vec<usize>> {
     }
     None
 }
-/// La mappa col boss chiesto. `None`: non e' il Colosseo dell'arena, e allora non va usata nemmeno a meta'.
-fn mappa(m: &mut [u8], modello: &str, mente: i32, scheda: i32) -> Option<()> {
-    let modelli = sezione(m, "MODEL_PARAM_ST")?;
-    let nomi = modelli.iter().map(|o| parola(m, o + u64_(m, *o)?)).collect::<Option<Vec<_>>>()?;
-    let nemico = |o: usize, dove: usize| u32_(m, o + dove) == Some(2);
-    let parte = sezione(m, "PARTS_PARAM_ST")?.into_iter().find(|o| nemico(*o, 0xc) && u64_(m, o + 0x60).and_then(|e| u32_(m, o + e)) == Some(NOSTRO))?;
-    let quale = if DI_CASA.contains(&modello) {
-        nomi.iter().position(|n| n == modello)?
-    } else {
-        // il posto lasciato libero per noi: l'unico mostro che non e' di casa
-        let k = (0..nomi.len()).find(|k| nemico(modelli[*k], 8) && !DI_CASA.contains(&nomi[*k].as_str()))?;
-        let o = modelli[k];
-        let percorso = o + u64_(m, o + 0x10)?;
-        let nuovo = parola(m, percorso)?.replace(&nomi[k], modello);
-        riscrivi(m, percorso, &nuovo)?;
-        riscrivi(m, o + u64_(m, o)?, modello)?;
-        k
-    };
-    riscrivi(m, parte + u64_(m, parte)?, &format!("{modello}_{COPIA}"))?;
-    metti(m, parte + 8, COPIA)?;
+/// Un modello prende il posto di un altro, nel nome e nel percorso.
+fn cambia_modello(m: &mut [u8], o: usize, nuovo: &str) -> Option<()> {
+    let vecchio = parola(m, o + u64_(m, o)?)?;
+    let percorso = o + u64_(m, o + 0x10)?;
+    let p = parola(m, percorso)?.replace(&vecchio, nuovo);
+    riscrivi(m, percorso, &p)?;
+    riscrivi(m, o + u64_(m, o)?, nuovo)
+}
+fn parte_di(m: &[u8], chi: u32) -> Option<usize> {
+    sezione(m, "PARTS_PARAM_ST")?.into_iter().find(|o| u32_(m, o + 0xc) == Some(2) && u64_(m, o + 0x60).and_then(|e| u32_(m, o + e)) == Some(chi))
+}
+fn metti_mostro(m: &mut [u8], parte: usize, copia: u32, quale: usize, (modello, mente, scheda): (&str, i32, i32)) -> Option<()> {
+    riscrivi(m, parte + u64_(m, parte)?, &format!("{modello}_{copia}"))?;
+    metti(m, parte + 8, copia)?;
     metti(m, parte + 0x14, quale as u32)?;
     let dati = parte + u64_(m, parte + 0x68)?;
     metti(m, dati + 8, mente as u32)?;
     metti(m, dati + 0xc, scheda as u32)
+}
+/// La mappa col boss chiesto. `None`: non e' il Colosseo dell'arena, e allora non va usata nemmeno a meta'.
+fn mappa(m: &mut [u8], modello: &str, mente: i32, scheda: i32) -> Option<()> {
+    let modelli = sezione(m, "MODEL_PARAM_ST")?;
+    let nomi = modelli.iter().map(|o| parola(m, o + u64_(m, *o)?)).collect::<Option<Vec<_>>>()?;
+    let parte = parte_di(m, NOSTRO)?;
+    let quale = if DI_CASA.contains(&modello) {
+        nomi.iter().position(|n| n == modello)?
+    } else {
+        // il posto lasciato libero per noi: l'unico mostro che non e' di casa
+        let k = (0..nomi.len()).find(|k| u32_(m, modelli[*k] + 8) == Some(2) && !DI_CASA.contains(&nomi[*k].as_str()))?;
+        cambia_modello(m, modelli[k], modello)?;
+        k
+    };
+    metti_mostro(m, parte, COPIA, quale, (modello, mente, scheda))
+}
+/// La mappa del Boss Rush coi suoi tre boss: ognuno ha gia' il suo posto fra i modelli.
+fn mappa_rush(m: &mut [u8], tre: &[&Voce; 3]) -> Option<()> {
+    let modelli = sezione(m, "MODEL_PARAM_ST")?;
+    for (k, v) in tre.iter().enumerate() {
+        let Dove::Colosseo(modello, mente, scheda) = v.dove else { return None };
+        let parte = parte_di(m, TRE[k])?;
+        let nomi = modelli.iter().map(|o| parola(m, o + u64_(m, *o)?)).collect::<Option<Vec<_>>>()?;
+        let quale = match nomi.iter().position(|n| n == modello) {
+            Some(q) => q,
+            None => {
+                let q = u32_(m, parte + 0x14)? as usize;
+                cambia_modello(m, *modelli.get(q)?, modello)?;
+                q
+            }
+        };
+        metti_mostro(m, parte, COPIA + k as u32, quale, (modello, mente, scheda))?;
+    }
+    Some(())
+}
+/// Gli eventi del Boss Rush coi nomi dei suoi tre boss.
+fn eventi_rush(d: &mut [u8], tre: &[&Voce; 3]) -> Option<()> {
+    let (l_arg, o_arg) = (u64_(d, 16 + 8 * 12)?, u64_(d, 16 + 8 * 13)?);
+    if !d.starts_with(b"EVD\0") {
+        return None;
+    }
+    for (n, v) in NOMI.iter().zip(tre) {
+        let posti: Vec<usize> = (o_arg..o_arg + l_arg).step_by(4).filter(|o| u32_(d, *o) == Some(*n)).collect();
+        if posti.is_empty() {
+            return None;
+        }
+        posti.iter().try_for_each(|o| metti(d, *o, v.id))?;
+    }
+    Some(())
 }
 /// Gli eventi col nome del boss chiesto, nella barra della vita e quando cade. Quante volte c'era.
 fn eventi(d: &mut [u8], id: u32) -> Option<usize> {
@@ -131,11 +205,15 @@ fn eventi(d: &mut [u8], id: u32) -> Option<usize> {
     posti.iter().try_for_each(|o| metti(d, *o, id))?;
     Some(posti.len())
 }
-/// Riscrive un archivio solo se cambia qualcosa, e controlla di rileggere quello che ha scritto.
-fn cambia(p: &Path, f: impl FnOnce(&mut [u8]) -> Option<()>) -> Result<bool, String> {
+/// Riscrive un archivio solo se cambia qualcosa, e controlla di rileggere quello che ha scritto. Si parte dal `modello`, che
+/// resta com'e'; se non c'e', da quello che si trova al suo posto.
+fn cambia(modello: &Path, p: &Path, f: impl FnOnce(&mut [u8]) -> Option<()>) -> Result<bool, String> {
     let e = |x: std::io::Error| x.to_string();
     let prima = dcx::apri(&std::fs::read(p).map_err(e)?)?;
-    let mut dopo = prima.clone();
+    let mut dopo = match std::fs::read(modello) {
+        Ok(m) => dcx::apri(&m)?,
+        Err(_) => prima.clone(),
+    };
     f(&mut dopo).ok_or("file diverso dal previsto")?;
     if dopo == prima {
         return Ok(false);
@@ -148,16 +226,43 @@ fn cambia(p: &Path, f: impl FnOnce(&mut [u8]) -> Option<()>) -> Result<bool, Str
     std::fs::write(&tmp, c).and_then(|_| std::fs::rename(&tmp, p)).map_err(e)?;
     Ok(true)
 }
-fn in_cartella(mod_: &Path, v: &Voce) -> Result<bool, String> {
+const MAPPA: &str = "m13_20_00_00.msb.dcx";
+const EVENTI: &str = "m13_20_00_00.emevd.dcx";
+/// `modelli`: la cartella coi due Colossei, "solo" e "rush".
+fn in_cartella(mod_: &Path, modelli: &Path, v: &Voce) -> Result<bool, String> {
     let Dove::Colosseo(modello, mente, scheda) = v.dove else { return Ok(false) };
-    let a = cambia(&mod_.join("map/mapstudio/m13_20_00_00.msb.dcx"), |m| mappa(m, modello, mente, scheda)).map_err(|e| format!("mappa: {e}"))?;
-    let b = cambia(&mod_.join("event/m13_20_00_00.emevd.dcx"), |d| eventi(d, v.id).map(|_| ())).map_err(|e| format!("eventi: {e}"))?;
+    let da = modelli.join("solo");
+    let a = cambia(&da.join(MAPPA), &mod_.join("map/mapstudio").join(MAPPA), |m| mappa(m, modello, mente, scheda)).map_err(|e| format!("mappa: {e}"))?;
+    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi(d, v.id).map(|_| ())).map_err(|e| format!("eventi: {e}"))?;
     Ok(a || b)
+}
+fn rush_in_cartella(mod_: &Path, modelli: &Path, tre: &[&Voce; 3]) -> Result<bool, String> {
+    let da = modelli.join("rush");
+    if !c_e_rush(modelli) {
+        return Err("mancano i file del Boss Rush".into());
+    }
+    let a = cambia(&da.join(MAPPA), &mod_.join("map/mapstudio").join(MAPPA), |m| mappa_rush(m, tre)).map_err(|e| format!("mappa: {e}"))?;
+    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, tre)).map_err(|e| format!("eventi: {e}"))?;
+    Ok(a || b)
+}
+/// Servono tutti e quattro: senza i due dell'arena dopo un Boss Rush non si potrebbe tornare indietro.
+fn c_e_rush(modelli: &Path) -> bool {
+    ["solo", "rush"].iter().all(|c| [MAPPA, EVENTI].iter().all(|f| modelli.join(c).join(f).is_file()))
+}
+fn cartelle() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    Some((cartella_dll()?.parent()?.join("mod"), crate::arena_dati::cartella()?.join("colosseo")))
+}
+/// Prepara il Colosseo per una combinazione del Boss Rush. Va fatto prima di arrivarci.
+pub fn prepara_rush(tre: &[&Voce; 3]) -> Result<(), String> {
+    let (m, da) = cartelle().ok_or("cartella della mod sconosciuta")?;
+    rush_in_cartella(&m, &da, tre)?;
+    scrivi(&format!("[boss] Boss Rush pronto: {:?}", tre.map(|v| v.id)));
+    Ok(())
 }
 /// Prepara il Colosseo per questo boss. Va fatto prima di arrivarci.
 pub fn prepara(v: &Voce) -> Result<(), String> {
-    let c = cartella_dll().and_then(|c| Some(c.parent()?.join("mod"))).ok_or("cartella della mod sconosciuta")?;
-    let cambiato = in_cartella(&c, v)?;
+    let (m, da) = cartelle().ok_or("cartella della mod sconosciuta")?;
+    let cambiato = in_cartella(&m, &da, v)?;
     scrivi(&format!("[boss] {} pronto al suo posto{}", v.id, if cambiato { "" } else { ", c'era gia'" }));
     Ok(())
 }
@@ -266,14 +371,75 @@ mod prove {
         let (m0, e0) = (leggi("map/mapstudio/m13_20_00_00.msb.dcx"), leggi("event/m13_20_00_00.emevd.dcx"));
         for v in tabella() {
             let Dove::Colosseo(modello, mente, scheda) = v.dove else { continue };
-            in_cartella(&qui, v).unwrap();
+            in_cartella(&qui, Path::new("non c'e'"), v).unwrap();
             let (m, mut e) = (leggi("map/mapstudio/m13_20_00_00.msb.dcx"), leggi("event/m13_20_00_00.emevd.dcx"));
             assert_eq!(letto(&m), (format!("{modello}_9050"), 9050, modello.to_string(), mente as u32, scheda as u32));
             assert!(m.len() == m0.len() && m.iter().zip(&m0).filter(|x| x.0 != x.1).count() < 60, "{}", v.id);
             // tornando al boss di partenza gli eventi sono quelli di kyrei71
             assert_eq!(eventi(&mut e, 902500300), Some(7));
-            assert!(e == e0 && !in_cartella(&qui, v).unwrap());
+            assert!(e == e0 && !in_cartella(&qui, Path::new("non c'e'"), v).unwrap());
         }
+        std::fs::remove_dir_all(qui).unwrap();
+    }
+    #[test]
+    fn combinazioni_buone() {
+        let c = catalogo(true);
+        assert_eq!(combinazioni().len(), 5);
+        for (k, tre) in combinazioni().iter().enumerate() {
+            let n = PRIMA_RUSH + k as u8;
+            assert!(rush(n) == Some(tre) && col_numero(n).is_none(), "numero gia' usato");
+            let mut m: Vec<&str> = tre.iter().map(|v| if let Dove::Colosseo(m, ..) = v.dove { m } else { panic!() }).collect();
+            // categorie del catalogo: 4 boss minori, 2 boss della notte 1
+            let cat = |i: usize, quale: usize| c.boss.iter().find(|b| b.id == tre[i].id).unwrap().categorie.contains(&quale);
+            assert!(cat(0, 4) && cat(1, 4) && cat(2, 2), "{k}");
+            // un segnaposto rimasto non deve essere uguale a un boss vero
+            m.extend(["c2130", "c2140", "c2190"]);
+            m.sort();
+            m.dedup();
+            assert_eq!(m.len(), 6);
+        }
+        assert!(rush(PRIMA_RUSH + 5).is_none() && rush(0).is_none() && (0..200).all(|_| rush(numero_serie(None).unwrap()).is_some()));
+        // una serie si chiama come il suo ultimo boss: tutti diversi, e ognuno porta alla sua
+        assert!(serie().iter().all(|t| rush(numero_serie(Some(t[2].id)).unwrap()).unwrap()[2].id == t[2].id));
+        assert!(numero_serie(Some(907500000)).is_none());
+    }
+    /// Con COLOSSEO = cartella scritta da crea_boss_rush.py: tutte le combinazioni, e ritorno all'arena.
+    #[test]
+    fn rush_vero() {
+        let Some(da) = std::env::var("COLOSSEO").ok().filter(|_| dcx::prove::oodle()) else { return };
+        let da = Path::new(&da);
+        let qui = std::env::temp_dir().join(format!("rush_prova_{}", std::process::id()));
+        for (c, f) in [("map/mapstudio", MAPPA), ("event", EVENTI)] {
+            std::fs::create_dir_all(qui.join(c)).unwrap();
+            std::fs::copy(da.join("solo").join(f), qui.join(c).join(f)).unwrap();
+        }
+        let leggi = |c: &str, f: &str| dcx::apri(&std::fs::read(qui.join(c).join(f)).unwrap()).unwrap();
+        let prima = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
+        for tre in combinazioni() {
+            assert!(rush_in_cartella(&qui, da, tre).unwrap() && !rush_in_cartella(&qui, da, tre).unwrap());
+            let (m, e) = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
+            let modelli = sezione(&m, "MODEL_PARAM_ST").unwrap();
+            let nome = |o: usize| parola(&m, o + u64_(&m, o).unwrap()).unwrap();
+            for (k, v) in tre.iter().enumerate() {
+                let Dove::Colosseo(modello, mente, scheda) = v.dove else { panic!() };
+                let p = parte_di(&m, TRE[k]).unwrap();
+                let y = p + u64_(&m, p + 0x68).unwrap();
+                assert_eq!((nome(p), nome(modelli[u32_(&m, p + 0x14).unwrap() as usize])), (format!("{modello}_{}", 9050 + k), modello.to_string()));
+                assert_eq!((u32_(&m, y + 8), u32_(&m, y + 0xc)), (Some(mente as u32), Some(scheda as u32)));
+                assert!(e.chunks_exact(4).any(|x| x == v.id.to_le_bytes()) && !e.chunks_exact(4).any(|x| x == NOMI[k].to_le_bytes()));
+            }
+            let mut tutti: Vec<String> = modelli.iter().map(|o| nome(*o)).collect();
+            let quanti = tutti.len();
+            tutti.sort();
+            tutti.dedup();
+            assert_eq!(tutti.len(), quanti, "modello doppio");
+        }
+        // dopo un Boss Rush l'arena torna com'era
+        assert!(in_cartella(&qui, da, cerca(902500300).unwrap()).unwrap());
+        let mut dopo = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
+        let mut p = prima.clone();
+        mappa(&mut p.0, "c2500", 1, 1).and(mappa(&mut dopo.0, "c2500", 1, 1)).unwrap();
+        assert!(p == dopo);
         std::fs::remove_dir_all(qui).unwrap();
     }
 }

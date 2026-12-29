@@ -292,7 +292,7 @@ fn passo(fatto: &mut Fatto) {
             None => scrivi("[motore] catalogo dell'arena non leggibile: niente armi"),
         }
     }
-    // dopo ogni boss si sale di livello: al Colosseo non c'e' un luogo di grazia dove spendere le rune
+    // dopo ogni boss: le rune da spendere alla grazia o dal mercante, e un'ampolla in piu'
     let caduti = CADUTI.iter().filter(|n| c(**n)).count();
     if dentro && rush && fatto.consegnato && caduti > fatto.caduti {
         fatto.caduti = caduti;

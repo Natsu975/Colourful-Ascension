@@ -257,7 +257,7 @@ unsafe fn parti(d: usize) {
     NOSTRO.store(false, SeqCst);
 }
 /// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
-const VERSIONE: u8 = 2;
+const VERSIONE: u8 = 3;
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
 fn password_arena(p: &[u16], rush: bool) -> [u16; 9] {
     let mut h = 0xcbf2_9ce4_8422_2325u64;

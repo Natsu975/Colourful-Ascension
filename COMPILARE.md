@@ -27,7 +27,7 @@ Incorpora dei file che qui non ci sono, perché derivano dal gioco o sono di alt
 - `item_dlc01.msgbnd.dcx` e `menu_dlc01.msgbnd.dcx`: testi in italiano, creati con `traduzione/crea.py` (vedi `traduzione/LEGGIMI.md`)
 - `pannello_reliquie.dll`: pannello delle reliquie
 - `salto/`: i quattro file dell'arena, creati con `strumenti/crea_salto_arena.py` (all'inizio dello script c'è come si usa)
-- `colosseo/`: i modelli dell'arena (`solo/`) e del Boss Rush (`rush/`), creati con `strumenti/crea_boss_rush.py`
+- `colosseo/`: i modelli dell'arena (`solo/`) e del Boss Rush (`rush/`), e i dialoghi col mercante, creati con `strumenti/crea_boss_rush.py`
 
 I testi vanno sempre ricreati: in una copia già installata possono esserci quelli vecchi. Il pannello si trova nella cartella `Italiano e reliquie`. Poi:
 

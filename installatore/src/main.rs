@@ -1,4 +1,5 @@
 //! Installatore da doppio clic: trova Daybreak, copia la mod e la aggiunge al profilo .me3 gia' usato per giocare.
+mod novita;
 use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
 
 const CASA: &str = "Italiano e reliquie";
@@ -219,11 +220,16 @@ fn scegli() -> Option<PathBuf> {
     e_daybreak(&p).then_some(p)
 }
 fn main() {
-    println!("SKIN E RELIQUIE PER NIGHTREIGN DAYBREAK\n");
-    let arg = std::env::args().nth(1);
+    println!("SKIN E RELIQUIE PER NIGHTREIGN DAYBREAK {}\n{}\n", novita::QUESTA, novita::SITO);
+    let (fatto, arg): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|a| a == novita::FATTO);
+    let arg = arg.into_iter().next();
     if arg.as_deref() == Some("--cerca") {
         println!("collegamenti: {:?}", dai_collegamenti());
         println!("dischi: {:?}", nei_dischi());
+        return;
+    }
+    novita::pulisci();
+    if fatto.is_empty() && novita::cerca(arg.as_deref()) {
         return;
     }
     match arg.map(PathBuf::from).filter(|p| e_daybreak(p)).or_else(scegli) {

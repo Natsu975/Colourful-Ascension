@@ -1,0 +1,209 @@
+//! Aggiornamento da solo: guarda l'ultima versione su GitHub e, se e' piu' nuova di questa, la scarica,
+//! le lascia il posto di questo exe e la avvia. Alla fine non restano zip ne' file vecchi.
+//!
+//! Per funzionare con le versioni future, a ogni release su GitHub servono: l'etichetta uguale alla versione
+//! in `installatore/Cargo.toml` (es. v1.8.0) e uno zip con dentro l'exe dell'installatore.
+use std::{env, ffi::c_void, fs, path::{Path, PathBuf}, process::Command, time::Duration};
+
+pub const SITO: &str = "https://github.com/Natsu975/Daybreak-Qol";
+const ULTIMA: &str = "https://api.github.com/repos/Natsu975/Daybreak-Qol/releases/latest";
+pub const QUESTA: &str = env!("CARGO_PKG_VERSION");
+/// Lo riceve la versione appena scaricata: non ricontrolla, o un numero sbagliato su GitHub girerebbe all'infinito.
+pub const FATTO: &str = "--aggiornato";
+
+#[derive(Debug, PartialEq)]
+struct Nuova {
+    versione: String,
+    zip: String,
+    /// SHA-256 calcolato da GitHub, in esadecimale.
+    impronta: String,
+}
+
+#[link(name = "bcrypt")]
+extern "system" {
+    fn BCryptHash(quale: *mut c_void, segreto: *const u8, lungo: u32, dati: *const u8, quanti: u32, esce: *mut u8, spazio: u32) -> i32;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetConsoleProcessList(chi: *mut u32, quanti: u32) -> u32;
+}
+fn sha256(d: &[u8]) -> Option<String> {
+    let mut h = [0u8; 32];
+    // 0x41: BCRYPT_SHA256_ALG_HANDLE
+    let r = unsafe { BCryptHash(0x41 as *mut c_void, std::ptr::null(), 0, d.as_ptr(), d.len().try_into().ok()?, h.as_mut_ptr(), 32) };
+    (r == 0).then(|| h.iter().map(|x| format!("{x:02x}")).collect())
+}
+/// "v1.8.0" -> [1, 8, 0]. Quello che non e' un numero vale zero: non sembra mai piu' nuovo.
+fn numeri(v: &str) -> [u32; 3] {
+    let mut p = v.trim_start_matches(['v', 'V']).split('.').map(|x| x.parse().unwrap_or(0));
+    std::array::from_fn(|_| p.next().unwrap_or(0))
+}
+/// Il testo fra virgolette all'inizio di `t`.
+fn fra_virgolette(t: &str) -> Option<&str> {
+    t.trim_start().strip_prefix('"')?.split('"').next()
+}
+/// La risposta di GitHub. Dentro un testo le virgolette sono precedute da una barra, quindi `"nome":` e' sempre un campo vero.
+fn leggi(t: &str) -> Option<Nuova> {
+    let versione = fra_virgolette(t.split_once("\"tag_name\":")?.1)?.to_string();
+    // ogni file della release finisce col suo indirizzo, e l'impronta viene prima
+    let pezzi: Vec<&str> = t.split_once("\"assets\":")?.1.split("\"browser_download_url\":").collect();
+    pezzi.windows(2).find_map(|p| {
+        let zip = fra_virgolette(p[1])?;
+        let impronta = fra_virgolette(p[0].rsplit_once("\"digest\":")?.1)?.strip_prefix("sha256:")?;
+        (zip.starts_with("https://github.com/") && zip.to_lowercase().ends_with(".zip") && impronta.len() == 64).then(|| Nuova { versione: versione.clone(), zip: zip.into(), impronta: impronta.to_lowercase() })
+    })
+}
+/// Programmi di Windows, presi dalla sua cartella e non da dove capita.
+fn di_windows(nome: &str) -> Command {
+    Command::new(PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(nome))
+}
+fn curl() -> Command {
+    let mut c = di_windows("curl.exe");
+    c.args(["-q", "-fL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "10"]);
+    c
+}
+fn ultima() -> Option<Nuova> {
+    let r = curl().args(["-s", "--max-time", "20", ULTIMA]).output().ok().filter(|r| r.status.success())?;
+    leggi(&String::from_utf8_lossy(&r.stdout))
+}
+fn appoggio() -> PathBuf {
+    env::temp_dir().join("installa-skin-nightreign")
+}
+/// Dove finisce questo exe mentre quello nuovo prende il suo nome.
+fn vecchio(io: &Path) -> PathBuf {
+    io.with_extension("vecchio")
+}
+/// Toglie zip ed exe di un aggiornamento, anche rimasto a meta'. L'exe di prima ci mette un attimo a chiudersi.
+pub fn pulisci() {
+    let vecchio = env::current_exe().map(|p| vecchio(&p)).unwrap_or_default();
+    for _ in 0..20 {
+        let _ = fs::remove_file(&vecchio);
+        let _ = fs::remove_dir_all(appoggio());
+        if !vecchio.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+/// Scarica lo zip, controlla che sia quello di GitHub e ne tira fuori l'exe.
+fn scarica(n: &Nuova) -> Result<PathBuf, String> {
+    let d = appoggio();
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let zip = d.join("nuova.zip");
+    let ok = curl().args(["-#", "--retry", "2", "--speed-limit", "1000", "--speed-time", "30", "-o"]).arg(&zip).arg(&n.zip).status().is_ok_and(|s| s.success());
+    if !ok {
+        return Err("il collegamento si e' interrotto".into());
+    }
+    if fs::read(&zip).ok().and_then(|t| sha256(&t)).as_ref() != Some(&n.impronta) {
+        return Err("il file scaricato e' rovinato".into());
+    }
+    if !di_windows("tar.exe").arg("-xf").arg(&zip).arg("-C").arg(&d).status().is_ok_and(|s| s.success()) {
+        return Err("non riesco ad aprire lo zip".into());
+    }
+    let _ = fs::remove_file(&zip);
+    fs::read_dir(&d).into_iter().flatten().flatten().map(|x| x.path()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).ok_or("nello zip non c'e' l'installatore".into())
+}
+/// Mette `nuovo` al posto di `io`, che e' in uso: un exe aperto si puo' rinominare, non sovrascrivere.
+fn scambia(io: &Path, nuovo: &Path) -> bool {
+    let via = vecchio(io);
+    if fs::rename(io, &via).is_err() {
+        return false;
+    }
+    let fatto = fs::copy(nuovo, io).is_ok();
+    if !fatto {
+        rimetti(io);
+    }
+    fatto
+}
+fn rimetti(io: &Path) {
+    let _ = fs::remove_file(io);
+    let _ = fs::rename(vecchio(io), io);
+}
+/// La finestra nera e' solo nostra (doppio clic), o c'e' un terminale che aspetta?
+fn doppio_clic() -> bool {
+    let mut chi = [0u32; 4];
+    unsafe { GetConsoleProcessList(chi.as_mut_ptr(), 4) == 1 }
+}
+/// Se c'e' una versione piu' nuova fa tutto lei, nella stessa finestra. `true`: qui non resta niente da fare.
+pub fn cerca(cartella: Option<&str>) -> bool {
+    println!("Guardo se c'e' una versione nuova...");
+    let Some(n) = ultima() else {
+        println!("Non riesco a guardare su GitHub: installo questa, la {QUESTA}.\n");
+        return false;
+    };
+    if numeri(&n.versione) <= numeri(QUESTA) {
+        println!("Questa e' l'ultima.\n");
+        return false;
+    }
+    println!("C'e' la {}: la scarico.", n.versione);
+    let (io, nuovo) = match env::current_exe().map_err(|e| e.to_string()).and_then(|io| Ok((io, scarica(&n)?))) {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = fs::remove_dir_all(appoggio());
+            println!("Non ci sono riuscito: {e}.\nInstallo questa, la {QUESTA}. L'ultima e' qui: {SITO}/releases/latest\n");
+            return false;
+        }
+    };
+    // se la cartella non si puo' scrivere la nuova parte da dov'e'
+    let al_posto = scambia(&io, &nuovo);
+    let parte = if al_posto { &io } else { &nuovo };
+    let conta = doppio_clic();
+    match Command::new(parte).args(cartella).arg(FATTO).spawn() {
+        Ok(mut figlio) => {
+            // chiudendosi subito lascia cancellare il proprio file; altrimenti si aspetta, per non litigarsi la tastiera
+            if !al_posto || !conta {
+                let _ = figlio.wait();
+                let _ = fs::remove_dir_all(appoggio());
+            }
+            true
+        }
+        Err(e) => {
+            if al_posto {
+                rimetti(&io);
+            }
+            let _ = fs::remove_dir_all(appoggio());
+            println!("La versione nuova non parte: {e}.\nInstallo questa, la {QUESTA}. L'ultima e' qui: {SITO}/releases/latest\n");
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    #[test]
+    fn versioni() {
+        assert!(numeri("v1.10.0") > numeri("1.9.9") && numeri("v2") > numeri("1.99.0") && numeri("v1.8") == numeri("1.8.0"));
+        assert!(numeri("prova-boss-rush") < numeri(QUESTA) && numeri(QUESTA) > [1, 0, 0]);
+    }
+    #[test]
+    fn risposta_di_github() {
+        let sha = "ab".repeat(32);
+        let t = format!(r#"{{"tag_name": "v9.1.0", "body": "finto \"tag_name\": \"v0\" e \"assets\": []", "assets": [
+            {{"name": "note.txt", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/note.txt"}},
+            {{"name": "vecchio.zip", "digest": null, "browser_download_url": "https://github.com/x/vecchio.zip"}},
+            {{"name": "Installa.zip", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/Installa.zip"}}]}}"#);
+        assert_eq!(leggi(&t), Some(Nuova { versione: "v9.1.0".into(), zip: "https://github.com/x/Installa.zip".into(), impronta: sha }));
+        assert_eq!(leggi(&t.replace("https://github.com/x/Installa", "https://altrove.example/Installa")), None);
+        assert_eq!(leggi(&t.replace("sha256:", "md5:")), None);
+        assert!(leggi("{\"message\":\"Not Found\"}").is_none() && leggi("").is_none());
+    }
+    #[test]
+    fn impronta_giusta() {
+        assert_eq!(sha256(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn scambio_e_ritorno() {
+        let d = env::temp_dir().join(format!("prova-scambio-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (io, nuovo) = (d.join("Installa skin.exe"), d.join("nuovo.exe"));
+        fs::write(&io, "prima").unwrap();
+        assert!(!scambia(&io, &nuovo) && fs::read(&io).unwrap() == b"prima" && !vecchio(&io).exists());
+        fs::write(&nuovo, "dopo").unwrap();
+        assert!(scambia(&io, &nuovo) && fs::read(&io).unwrap() == b"dopo" && vecchio(&io).exists());
+        rimetti(&io);
+        assert!(fs::read(&io).unwrap() == b"prima" && !vecchio(&io).exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+}

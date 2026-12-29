@@ -14,4 +14,4 @@ Cinque campi, tutti facoltativi: `versione` resta `2` e il catalogo non cambia.
 
 Il terzo effetto di un'arma ora accetta solo quelli della categoria "Svantaggi": se cambi quel nome nel catalogo, avvisami.
 ## Verificato
-Le prove passano, anche con le tabelle vere del gioco. In gioco: arena giocata più volte, con i conteggi. **Non ancora visto in gioco**: armi rosse, sei reliquie e vite infinite.
+Le prove passano, anche con le tabelle vere del gioco. In gioco: arena giocata più volte; i conteggi arrivano con la reliquia giusta e non arrivano senza. **Non ancora visto in gioco**: armi rosse, sei reliquie, rialzarsi con le vite infinite e il ritorno senza schermate. È tutto nella 1.7.0.

@@ -5,6 +5,7 @@ mod arena;
 mod arena_dati;
 mod arena_numeri;
 mod boss;
+mod buio;
 mod capelli;
 mod colore;
 mod comando;

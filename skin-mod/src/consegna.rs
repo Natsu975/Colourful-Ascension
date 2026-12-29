@@ -18,6 +18,8 @@ const MONDO: usize = 0x3c0f0a8;
 const FABBRICA: usize = 0x3c131c8;
 /// Ampolle che si hanno di solito arrivando al giorno 3.
 const AMPOLLE: u8 = 7;
+/// Boss Rush: livello e ampolle all'inizio e dopo ogni boss. Al secondo boss del secondo giro si dovra' essere al 15.
+const RUSH: [(u32, u8); 3] = [(2, 4), (5, 5), (8, 6)];
 const MANI_NUDE: u32 = 110000;
 const OGGETTO: u32 = 0x4000_0000;
 
@@ -37,12 +39,18 @@ pub struct Consegna {
     livello: u32,
     /// Una per posto della finestra; un posto senza arma resta a mani nude. Niente = si tengono le armi di partenza.
     armi: Option<Vec<Option<Arma>>>,
+    ampolle: u8,
 }
 /// Destra 1, 2, 3 e sinistra 1, 2, 3: il posto che hanno nel gioco.
 fn mano(posto: usize) -> i32 {
     if posto < 3 { 2 * posto as i32 + 1 } else { 2 * (posto as i32 - 3) }
 }
 impl Consegna {
+    /// Boss Rush, dopo `caduti` boss: solo livello e ampolle, le armi sono quelle del personaggio e quelle raccolte.
+    pub fn rush(caduti: usize) -> Consegna {
+        let (livello, ampolle) = RUSH[caduti.min(RUSH.len() - 1)];
+        Consegna { livello, armi: None, ampolle }
+    }
     pub fn da(s: &Scelta, c: &Catalogo) -> Consegna {
         Self::con(s, c, &Pronte::da(&tabelle::Gioco))
     }
@@ -62,7 +70,7 @@ impl Consegna {
             _ => una(),
         }).collect();
         // a mani nude su tutti e sei i posti non si combatte: restano le armi di partenza
-        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())) }
+        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), ampolle: AMPOLLE }
     }
 }
 
@@ -206,14 +214,14 @@ unsafe fn dai(c: &Consegna) -> bool {
         }
         f::<unsafe extern "system" fn(usize)>(0x66eff0)(corpo);
     }
-    ampolle(io, borsa);
+    ampolle(io, borsa, c.ampolle);
     true
 }
-/// Porta le ampolle a `AMPOLLE` e le riempie.
-unsafe fn ampolle(io: usize, borsa: usize) {
+/// Porta le ampolle a `volute` e le riempie.
+unsafe fn ampolle(io: usize, borsa: usize, volute: u8) {
     let (quante, seconde) = (*((io + 0xff) as *const u8), *((io + 0x100) as *const u8));
-    if quante < AMPOLLE {
-        f::<unsafe extern "system" fn(usize, u8, u8)>(0x20d9d0)(io, AMPOLLE, seconde);
+    if quante < volute {
+        f::<unsafe extern "system" fn(usize, u8, u8)>(0x20d9d0)(io, volute, seconde);
     }
     let lista = borsa + 0x1c8;
     let n = f::<unsafe extern "system" fn(usize) -> i32>(0x1f5e00)(lista);
@@ -270,6 +278,12 @@ mod prove {
         assert_eq!([0, 1, 2, 3, 4, 5].map(mano), [1, 3, 5, 0, 2, 4]);
     }
     #[test]
+    fn boss_rush() {
+        let v: Vec<_> = (0..5).map(Consegna::rush).collect();
+        assert!(v.windows(2).all(|x| x[0].livello <= x[1].livello && x[0].ampolle <= x[1].ampolle) && v.iter().all(|c| c.armi.is_none()));
+        assert_eq!((v[0].livello, v[2].livello, v[4].livello), (2, 8, 8));
+    }
+    #[test]
     fn incantesimi_diversi() {
         let mut volte = 0;
         let mut ancora = |v: &'static [[i32; 2]]| {
@@ -292,7 +306,7 @@ mod prove {
         s.livello = 9;
         let p = Pronte::default();
         // armi di partenza
-        assert_eq!(Consegna::con(&s, &c, &p), Consegna { livello: 9, armi: None });
+        assert_eq!(Consegna::con(&s, &c, &p), Consegna { livello: 9, armi: None, ampolle: 7 });
         // scelte: numero col livello massimo, posti vuoti a mani nude, casuale mai vuota
         s.modo = SCELTE;
         assert_eq!(Consegna::con(&s, &c, &p).armi, None, "tutto vuoto: restano quelle di partenza");

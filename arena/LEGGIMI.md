@@ -11,6 +11,8 @@ Dalla 1.6 finestra e motore stanno **tutti e due nella dll** (`skin-mod/`, di Na
 | Motore: boss, difficoltà, livello, armi | `skin-mod/src/motore.rs`, `boss.rs`, `grado.rs`, `consegna.rs` |
 | Eventi del salto | `strumenti/crea_salto_arena.py` |
 | Boss che il motore sa mettere | `strumenti/boss_arena.txt` |
+| Boss Rush: eventi e mappa, combinazioni | `strumenti/crea_boss_rush.py`, `strumenti/boss_rush.txt` |
+| Niente Buio da arena e Boss Rush | `skin-mod/src/buio.rs` |
 
 ## Dove stanno
 

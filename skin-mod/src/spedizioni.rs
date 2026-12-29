@@ -1,4 +1,4 @@
-//! Bottone "Arena" nella lista delle spedizioni, sotto "Profondo della notte" e con lo stesso sfondo animato.
+//! Bottoni "Arena" e "Boss Rush" nella lista delle spedizioni, sotto "Profondo della notte" e con lo stesso sfondo animato.
 //! La lista del gioco (MatchingBossSelectDialog) e' fatta di voci da 0x28 byte: il numero della voce a +0x10 (100 e'
 //! Profondo della notte, e solo lui da' lo sfondo animato), la sua riga di NightBossMenuParam a +0x18, poi otto
 //! segni da un byte. La nostra e' una voce 100 con una copia privata della riga: da quella la si riconosce.
@@ -17,17 +17,40 @@ const GRIGLIA: usize = 0xff0;
 /// La schermata con la lista, e dentro il riquadro dei dettagli a destra.
 const LISTA: usize = 0x2c5e408;
 const RIQUADRO: usize = 0x2010;
-const NOME: &str = "Arena";
-const TITOLO: &str = "Arena";
+/// Le nostre voci, nell'ordine in cui stanno in fondo alla lista.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Nostra {
+    Arena,
+    Rush,
+}
+const NOSTRE: [Nostra; 2] = [Nostra::Arena, Nostra::Rush];
+impl Nostra {
+    fn nome(self) -> &'static str {
+        match self {
+            Nostra::Arena => "Arena",
+            Nostra::Rush => "Boss Rush",
+        }
+    }
+    fn presente(self) -> bool {
+        match self {
+            Nostra::Arena => crate::arena::presente(),
+            Nostra::Rush => crate::motore::rush_pronto(),
+        }
+    }
+}
 const RIGA: usize = 0x44;
 
-/// Copia della riga di Profondo della notte: il suo indirizzo e' il segno della nostra voce.
-static NOSTRA: OnceLock<Box<[u64; RIGA.div_ceil(8)]>> = OnceLock::new();
-fn segno() -> usize {
-    NOSTRA.get().map_or(0, |r| r.as_ptr() as usize)
+/// Una copia a testa della riga di Profondo della notte: il suo indirizzo e' il segno della nostra voce.
+static COPIE: OnceLock<Box<[[u64; RIGA.div_ceil(8)]; 2]>> = OnceLock::new();
+fn segno(n: Nostra) -> usize {
+    COPIE.get().map_or(0, |r| r[n as usize].as_ptr() as usize)
+}
+fn quale(voce: usize) -> Option<Nostra> {
+    let riga = if voce != 0 { leggi(voce + 0x18) } else { 0 };
+    NOSTRE.into_iter().find(|n| riga != 0 && segno(*n) == riga)
 }
 fn e_nostra(voce: usize) -> bool {
-    segno() != 0 && voce != 0 && leggi(voce + 0x18) == segno()
+    quale(voce).is_some()
 }
 /// La voce nuova, partendo dall'ultima della lista (di solito Profondo della notte).
 fn voce_da(ultima: [u8; VOCE], riga: usize) -> [u8; VOCE] {
@@ -45,7 +68,8 @@ unsafe extern "system" fn in_ordine(elenco: usize) -> usize {
 }
 unsafe fn aggiungi(elenco: usize) {
     let (a, z) = (leggi(elenco + 0x10), leggi(elenco + 0x18));
-    if !crate::arena::presente() || a == 0 || z <= a || (z - a) % VOCE != 0 {
+    let nostre: Vec<Nostra> = NOSTRE.into_iter().filter(|n| n.presente()).collect();
+    if nostre.is_empty() || a == 0 || z <= a || (z - a) % VOCE != 0 {
         return;
     }
     if (a..z).step_by(VOCE).any(e_nostra) {
@@ -57,18 +81,20 @@ unsafe fn aggiungi(elenco: usize) {
     if copia.is_empty() {
         return scrivi("[arena] riga della lista spedizioni non leggibile");
     }
-    NOSTRA.get_or_init(|| Box::new(std::array::from_fn(|i| copia[i] as u64)));
+    COPIE.get_or_init(|| Box::new([std::array::from_fn(|i| copia[i] as u64); 2]));
     #[repr(align(16))]
     struct Voce(#[allow(dead_code)] [u8; VOCE]);
-    let v = Voce(voce_da(ultima, segno()));
-    f::<unsafe extern "system" fn(usize, *const Voce) -> usize>(0x9e77c0)(elenco, &v);
+    for n in &nostre {
+        let v = Voce(voce_da(ultima, segno(*n)));
+        f::<unsafe extern "system" fn(usize, *const Voce) -> usize>(0x9e77c0)(elenco, &v);
+    }
     static UNA: std::sync::Once = std::sync::Once::new();
-    UNA.call_once(|| scrivi(&format!("[arena] bottone aggiunto alla lista delle spedizioni, voci {}", (z - a) / VOCE + 1)));
+    UNA.call_once(|| scrivi(&format!("[arena] {nostre:?} in fondo alla lista delle spedizioni, voci {}", (z - a) / VOCE + nostre.len())));
 }
 /// Il gioco disegna una riga della lista. `oggetto` viene consumato: il testo si cerca prima.
 unsafe extern "system" fn disegna(voce: usize, oggetto: usize) -> usize {
-    let nostra = e_nostra(voce);
-    let testo = if nostra {
+    let nostra = quale(voce);
+    let testo = if nostra.is_some() {
         // sempre accesa, mai segnata come bersaglio scelto; il riquadro sulla riga (+0x24, +0x25) resta al gioco
         for k in [0x21, 0x22, 0x23, 0x26, 0x27] {
             *((voce + k) as *mut u8) = 0;
@@ -78,18 +104,18 @@ unsafe extern "system" fn disegna(voce: usize, oggetto: usize) -> usize {
         None
     };
     let r = f::<unsafe extern "system" fn(usize, usize) -> usize>(0x8db570)(voce, oggetto);
-    if let Some(t) = testo {
-        t.scrivi(NOME);
+    if let (Some(t), Some(n)) = (testo, nostra) {
+        t.scrivi(n.nome());
     }
     r
 }
 /// Riquadro a destra coi dettagli della riga su cui si e'.
 unsafe extern "system" fn dettagli(riquadro: usize, voce: usize) -> usize {
-    let nostra = e_nostra(voce);
+    let nostra = quale(voce);
     let r = f::<unsafe extern "system" fn(usize, usize) -> usize>(0x9ff3c0)(riquadro, voce);
-    if nostra {
+    if let Some(n) = nostra {
         if let Some(t) = Pezzo::trova(riquadro + 0x78, "ItemList/BossName/Value_1") {
-            t.scrivi(TITOLO);
+            t.scrivi(n.nome());
         }
     }
     r
@@ -141,8 +167,14 @@ pub unsafe fn rivela() {
         si_vede(d, true);
     }
 }
-/// Dove sta la nostra riga quando e' scelta: e' l'ultima, quindi sempre in fondo alla lista.
+/// Dove sta una nostra riga quando e' scelta: sono le ultime, quindi sempre in fondo alla lista. L'ultima e' proprio in
+/// fondo; quella prima puo' starci, se si e' scesi fin li', oppure essere una riga piu' su.
 const RIGA_IN_FONDO: [f32; 4] = [85.0, 842.0, 470.0, 70.0];
+fn sulla_riga(x: f32, y: f32, ultima: bool) -> bool {
+    let [rx, ry, w, h] = RIGA_IN_FONDO;
+    let da = if ultima { ry } else { ry - h };
+    x >= rx && x < rx + w && y >= da && y < ry + h
+}
 /// Pulsante premuto, e il clic sulla nostra riga a cui il gioco non ha ancora risposto.
 static CLIC: Mutex<(bool, Option<Instant>)> = Mutex::new((true, None));
 /// Se il gioco non raccoglie un clic sulla nostra riga, lo si fa valere qui.
@@ -154,9 +186,9 @@ unsafe fn clic(d: usize) {
         return;
     }
     let m = m.unwrap();
-    let [x, y, w, h] = RIGA_IN_FONDO;
-    let sopra = m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
-    if m.sinistro && !std::mem::replace(&mut c.0, m.sinistro) && sopra && scelta(d) {
+    let qui = scelta(d);
+    let sopra = qui.is_some_and(|n| sulla_riga(m.x, m.y, NOSTRE.into_iter().filter(|n| n.presente()).last() == Some(n)));
+    if m.sinistro && !std::mem::replace(&mut c.0, m.sinistro) && sopra {
         c.1 = Some(Instant::now());
     }
     c.0 = m.sinistro;
@@ -164,22 +196,22 @@ unsafe fn clic(d: usize) {
     if !m.sinistro && c.1.is_some_and(|t| t.elapsed().as_millis() > 180) {
         c.1 = None;
         drop(c);
-        if sopra && scelta(d) {
+        if sopra {
             scrivi("[arena] clic sulla riga non raccolto dal gioco");
             ok(d);
         }
     }
 }
-/// La riga su cui si e' e' la nostra, e si e' sulla lista.
-unsafe fn scelta(d: usize) -> bool {
+/// La nostra riga su cui si e', se si e' sulla lista.
+unsafe fn scelta(d: usize) -> Option<Nostra> {
     // 1: si e' sul bottone "Avvia spedizione"
     if *((d + 0xde8) as *const u8) == 1 {
-        return false;
+        return None;
     }
     let i = f::<unsafe extern "system" fn(usize) -> i32>(0x781a50)(d + GRIGLIA);
     let (a, z) = (leggi(d + ELENCO + 0x10), leggi(d + ELENCO + 0x18));
     let voce = a + i.max(0) as usize * VOCE;
-    i >= 0 && voce < z && e_nostra(voce)
+    if i >= 0 && voce < z { quale(voce) } else { None }
 }
 /// La schermata da cui avviare la spedizione dell'arena appena la nostra finestra non c'e' piu'; 0 = nessuna.
 static PARTE: AtomicUsize = AtomicUsize::new(0);
@@ -225,12 +257,12 @@ unsafe fn parti(d: usize) {
     NOSTRO.store(false, SeqCst);
 }
 /// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
-const VERSIONE: u8 = 1;
+const VERSIONE: u8 = 2;
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
-fn password_arena(p: &[u16]) -> [u16; 9] {
+fn password_arena(p: &[u16], rush: bool) -> [u16; 9] {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let boss = include_str!("../../strumenti/boss_arena.txt").lines().filter(|r| !r.starts_with('#')).flat_map(|r| r.trim_end().bytes());
-    for b in [VERSIONE].into_iter().chain(boss).chain(p.iter().flat_map(|c| c.to_le_bytes())) {
+    for b in [VERSIONE, rush as u8].into_iter().chain(boss).chain(p.iter().flat_map(|c| c.to_le_bytes())) {
         h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
     }
     h ^= h >> 32;
@@ -242,7 +274,7 @@ const IMPOSTAZIONI: usize = 0x70 / 8;
 const USA_PASSWORD: usize = 0x48;
 const QUANTI: usize = 0x49;
 /// Il gioco sta per cercare i compagni. Partendo dall'arena si usa una password sua: si incontra solo chi parte anche lui
-/// dall'arena, quindi con la stessa mod e le armi gia' scelte. Le impostazioni del giocatore non si toccano: si passa una copia.
+/// dall'arena, quindi con la stessa mod e le armi gia' scelte; Boss Rush e arena hanno password diverse. Le impostazioni del giocatore non si toccano: si passa una copia.
 unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
     let vera = f::<unsafe extern "system" fn(usize, usize) -> u8>(0xb67cc0);
     let byte = |o: usize| *((impostazioni + o) as *const u8);
@@ -252,7 +284,7 @@ unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
     let mut copia = *(impostazioni as *const [usize; IMPOSTAZIONI]);
     let scritta = if copia[1] != 0 { copia[1] } else { copia[3] } as *const u16;
     let sua: Vec<u16> = if byte(USA_PASSWORD) == 1 && !scritta.is_null() { (0..16).map(|k| *scritta.add(k)).take_while(|c| *c != 0).collect() } else { vec![] };
-    let parola = password_arena(&sua);
+    let parola = password_arena(&sua, crate::motore::e_rush());
     copia[1] = parola.as_ptr() as usize;
     *(copia.as_mut_ptr() as *mut u8).add(USA_PASSWORD) = 1;
     scrivi(&format!("[arena] si cercano solo compagni dell'arena, password di gruppo {}", if sua.is_empty() { "assente" } else { "presente" }));
@@ -285,14 +317,25 @@ unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
 /// OK, o clic, sulla lista.
 unsafe extern "system" fn ok(d: usize) {
     let aperta = catch_unwind(AssertUnwindSafe(|| {
-        if !scelta(d) {
-            return false;
+        let Some(n) = scelta(d) else { return false };
+        if crate::ripetuto() {
+            return true;
         }
-        if !crate::ripetuto() {
-            crate::ui::prepara_fogli();
-            if crate::arena::apri(d) {
-                nascondi_questa(d);
+        match n {
+            Nostra::Arena => {
+                crate::ui::prepara_fogli();
+                if crate::arena::apri(d) {
+                    nascondi_questa(d);
+                }
             }
+            // niente finestra: si parte subito, con le domande del gioco
+            Nostra::Rush => match crate::motore::prepara_rush() {
+                Ok(()) => {
+                    SOTTO.store(d, SeqCst);
+                    parti_dopo();
+                }
+                Err(e) => scrivi(&format!("[arena] Boss Rush non avviato: {e}")),
+            },
         }
         true
     }));
@@ -338,12 +381,22 @@ mod prove {
     /// Uguale per tutti a parita' di password, mai uguale a quella vera.
     #[test]
     fn password_solo_arena() {
-        let p = |t: &str| password_arena(&t.encode_utf16().collect::<Vec<_>>());
+        let p = |t: &str| password_arena(&t.encode_utf16().collect::<Vec<_>>(), false);
         assert_eq!(p("kite"), p("kite"));
         let tutte: Vec<_> = ["", "a", "b", "kite", "Kite", "etik", "12345678", "12345679"].map(|t| String::from_utf16(&p(t)[..8]).unwrap()).into();
         assert_eq!(tutte.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{tutte:?}");
         assert!(tutte.iter().all(|t| t.len() == 8 && t.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())));
         assert_eq!(p("")[8], 0);
+        // chi fa l'arena non incontra chi fa il Boss Rush
+        assert_ne!(p("kite"), password_arena(&"kite".encode_utf16().collect::<Vec<_>>(), true));
+    }
+    #[test]
+    fn clic_sulle_righe() {
+        // l'ultima solo in fondo; quella prima anche una riga piu' su; mai fuori dalla lista
+        assert!(sulla_riga(100.0, 850.0, true) && !sulla_riga(100.0, 800.0, true));
+        assert!(sulla_riga(100.0, 850.0, false) && sulla_riga(100.0, 800.0, false) && !sulla_riga(100.0, 760.0, false));
+        assert!(!sulla_riga(600.0, 850.0, true) && !sulla_riga(100.0, 915.0, false));
+        assert!(NOSTRE.iter().enumerate().all(|(k, n)| *n as usize == k));
     }
     #[test]
     fn voce_nuova() {

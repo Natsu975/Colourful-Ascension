@@ -1,0 +1,12 @@
+# Combinazioni del Boss Rush: primo boss, secondo boss, boss della notte 1 (numeri del catalogo).
+# L'ordine e' il numero che viaggia nel gruppo: aggiungere solo in fondo, e alzare VERSIONE in spedizioni.rs.
+# Duellante frenetico, Cavaliere nero, Maestro d'armi semiumano
+903400301 903800710 905810000
+# Guardiano sepolcrale dell'Albero Madre, Cavalier limiere, Cacciatore di globi cinerei
+904260307 904290310 903100600
+# Lupo rosso del re consorte, Cavaliere della morte, Regina semiumana
+903181300 905070000 904130700
+# Assassina dei Neri Coltelli, Cavaliere del Crogiolo, Comandante da battaglia
+902100600 902500301 903050600
+# Vergini rapitrici, Lama di sventura, Eroe di Zamor conquistatore di giganti
+904470003 905040000 907100301

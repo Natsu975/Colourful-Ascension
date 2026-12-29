@@ -40,6 +40,10 @@ pub fn tasto_premuto() -> bool {
     // 0x07 e 0xc3-0xda sono i tasti finti con cui Windows racconta il controller
     (1..0xff).filter(|t| *t != 7 && !(0xc3..=0xda).contains(t)).any(|t| unsafe { GetAsyncKeyState(t) } < 0)
 }
+/// Un pulsante del mouse premuto adesso.
+pub fn mouse_premuto() -> bool {
+    [1, 2, 4].into_iter().any(|t| unsafe { GetAsyncKeyState(t) } < 0)
+}
 impl Leve {
     fn aggiungi(&mut self, p: &Pad) {
         // tasti di Windows -> numeri del pannello: su, giu', sinistra, destra, LB, RB, A, B, X, Y

@@ -206,10 +206,11 @@ fn cerca(s: &mut Stato) {
         CERCA_TITOLI.store(true, SeqCst);
     }
     s.fogli = v;
-    for (_, gx) in &s.fogli {
-        if let Some(r) = tinta::risorsa(*gx) {
-            s.fatte.entry(r).or_insert((0, None)).0 += 1;
-        }
+    let ora: Vec<usize> = s.fogli.iter().filter_map(|x| tinta::risorsa(x.1)).collect();
+    // quelli spariti si dimenticano: il loro indirizzo puo' passare a un foglio nuovo, che deve aspettare di arrivare
+    s.fatte.retain(|r, f| f.1.is_some() || ora.contains(r));
+    for r in ora {
+        s.fatte.entry(r).or_insert((0, None)).0 += 1;
     }
 }
 /// Da chiamare quando si apre la finestra: i fogli sono li' da tempo, il primo colore deve vedersi subito.
@@ -234,7 +235,7 @@ fn porta_con(s: &mut Stato) {
         let voluto = Some((colore(&c, foglio), amici)).filter(|v| *v != (None, [None; 3]));
         if f.0 >= ATTESA && f.1 != voluto {
             f.1 = voluto;
-            parti::in_coda(*gx, voluto.map_or(parti::Lavoro::Originale, |(c, a)| parti::Lavoro::Interfaccia(c, da_salvare(foglio), a, dove)));
+            parti::in_coda(*gx, r, voluto.map_or(parti::Lavoro::Originale, |(c, a)| parti::Lavoro::Interfaccia(c, da_salvare(foglio), a, dove)));
         }
     }
 }
@@ -244,6 +245,13 @@ pub fn dimentica(via: &[usize]) {
     via.iter().for_each(|r| {
         s.fatte.remove(r);
     });
+}
+
+/// Il colore non e' riuscito: fra un po' si riprova. `originale`: era da rimettere com'era, quindi un colore ce l'ha ancora.
+pub fn riprova(r: usize, originale: bool) {
+    if let Some(f) = STATO.lock().unwrap().fatte.get_mut(&r) {
+        *f = (0, originale.then_some((None, [None; 3])));
+    }
 }
 
 /// Colore principale pronto per chi lo chiede di continuo: 0xAARRGGBB, 0 = originale.

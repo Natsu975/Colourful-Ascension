@@ -42,6 +42,9 @@ pub fn nomi_tasti(fonte: Fonte, ps: bool) -> Nomi {
         0 => fonte == Fonte::Controller,
         m => m == 2,
     };
+    nomi(pad, ps)
+}
+pub fn nomi(pad: bool, ps: bool) -> Nomi {
     let [lb, rb, lt, rt, x, y] = match (pad, ps) {
         (true, true) => ["L1", "R1", "L2", "R2", "Quadrato", "Triangolo"],
         (true, false) => ["LB", "RB", "LT", "RT", "X", "Y"],
@@ -471,6 +474,8 @@ pub trait Schermo {
         *m.scrive = false;
         *m.fonte = Fonte::Tastiera;
         *m.fuoco = Some(dove);
+        // senza aver scritto niente l'elenco poteva essere piu' in basso
+        *m.scorri = 0;
     }
     fn rotella(&mut self, scatti: i32) {
         if let Some((_, posti, _)) = self.finale().elenco {
@@ -554,9 +559,14 @@ fn premi_indietro() {
     });
 }
 /// Tastiera coi numeri del controller: frecce, F o Invio, Q o Esc, F1 F2, 1 2, 3, 4.
-fn da_tastiera() -> u32 {
+pub fn da_tastiera() -> u32 {
     [(0x26, fuoco::SU), (0x28, fuoco::GIU), (0x25, fuoco::SINISTRA), (0x27, fuoco::DESTRA), (0x46, fuoco::A), (0x0d, fuoco::A), (0x51, fuoco::B), (0x1b, fuoco::B), (0x70, fuoco::LB), (0x71, RB), (0x31, LT), (0x32, RT), (0x33, fuoco::Y), (0x34, X)]
         .into_iter().filter(|t| premuto(t.0)).fold(0, |m, t| m | t.1)
+}
+/// W A S D come la levetta destra, 1 e 2 come i grilletti.
+pub fn levette_da_tastiera() -> ([f32; 2], [f32; 2]) {
+    let v = |t: i32| premuto(t) as u8 as f32;
+    ([v(0x44) - v(0x41), v(0x57) - v(0x53)], [v(0x31), v(0x32)])
 }
 /// Tasti che servono a scrivere: cancella, Invio, Esc, spazio, freccia giu', numeri e lettere.
 fn di_scrittura() -> Vec<i32> {

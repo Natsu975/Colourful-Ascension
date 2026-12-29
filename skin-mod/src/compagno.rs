@@ -1,12 +1,13 @@
 //! Compagno di prova: fa la parte di un secondo giocatore dentro questo gioco, per provare l'arena in gruppo senza
-//! disturbare nessuno. La spedizione parte da soli, quindi non cerca nessuno online: qui si rifa' solo quello che
-//! arriverebbe dall'altro PC, cioe' la sua scelta e, se decide lui, gli interruttori del gruppo.
-//! Non prova l'incontro online: per quello c'e' `online`. Il personaggio dell'altro non si vede.
+//! disturbare nessuno. Prima si rifa' l'incontro, con le regole del gioco e quello che cercherebbero davvero i due
+//! (`incontro`); poi la spedizione parte da soli, senza cercare nessuno online, e qui si rifa' quello che arriverebbe
+//! dall'altro PC: la sua scelta e, se decide lui, gli interruttori del gruppo. Il suo personaggio non si vede.
 //! Il tasto compare solo se nella cartella `arena` c'e' il file `prova_in_due.txt`, e vale per una partita sola.
 use crate::{
     arena_dati::{self, Catalogo, Scelta},
+    incontro,
     motore::{self, Mia, Sfida},
-    scrivi,
+    scrivi, spedizioni,
 };
 use std::{
     sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex},
@@ -21,10 +22,12 @@ pub enum Parte {
     Segue,
     /// Senza invito, e ospita lui.
     Ospita,
+    /// Senza invito, premendo tutti e due nello stesso momento: ospita chi dei due resta in attesa.
+    Insieme,
     /// In squadra: lui e' il capo, qui si preme solo "Pronto".
     Capo,
 }
-pub const PARTI: [(Parte, &str); 4] = [(Parte::Nessuno, "Nessuno"), (Parte::Segue, "Ti segue"), (Parte::Ospita, "Ospita lui"), (Parte::Capo, "Capo squadra")];
+pub const PARTI: [(Parte, &str); 5] = [(Parte::Nessuno, "Nessuno"), (Parte::Segue, "Ti segue"), (Parte::Ospita, "Ospita lui"), (Parte::Insieme, "Insieme"), (Parte::Capo, "Capo squadra")];
 
 struct Finto {
     parte: Parte,
@@ -63,8 +66,31 @@ pub fn racconta(lascio: bool) -> Option<String> {
         (Parte::Segue, false) => format!("Prova in due: comandi tu. Lui ha scelto {nome}"),
         (Parte::Segue, true) => format!("Prova in due: lasci scegliere a lui, si va da {nome}"),
         (Parte::Ospita, _) => format!("Prova in due: ospita lui, si va da {nome}"),
+        (Parte::Insieme, _) => format!("Prova in due: premete insieme, ospita chi resta in attesa. Lui ha scelto {nome}"),
         _ => format!("Prova in due: il capo è lui, si va da {nome}"),
     })
+}
+/// I due si cercano, prima di partire: cosa succede, riga per riga, o perche' non ci si troverebbe. Da qui si sa chi ospita.
+pub fn incontro() -> Result<Vec<String>, String> {
+    let p = parte();
+    let da = match p {
+        Parte::Capo => return Ok(["Entri nella sua squadra", "Premi Pronto", "Lui preme Pronto e avvia: si parte"].map(String::from).into()),
+        Parte::Segue => [0.0, 12.0],
+        Parte::Ospita => [12.0, 0.0],
+        _ => [0.0, 0.0],
+    };
+    let [io, lui] = spedizioni::si_cercano()?;
+    let e = incontro::dal_vivo([&io, &lui], da).map_err(|x| format!("Non vi trovereste: {x}"))?;
+    if io.quanti > 2 {
+        return Err("Vi trovereste, ma cerchi in tre e il gioco aspetterebbe il terzo: metti due giocatori".into());
+    }
+    let comuni = io.in_comune(&lui).len();
+    let mut righe = e.righe;
+    righe.push(format!("Siete in due, spedizioni in comune {comuni}: pronti"));
+    righe.push(if e.ospita == 0 { "Ospiti tu: si parte" } else { "Ospita lui: si parte" }.into());
+    FINTO.lock().unwrap().parte = if e.ospita == 0 { Parte::Segue } else { Parte::Ospita };
+    scrivi(&format!("[prova] {p:?}, incontro dopo {} secondi simulati: {}", e.secondi, righe.join(" | ")));
+    Ok(righe)
 }
 /// Si e' premuto un bottone di avvio: `con_lui` solo se e' quello dell'arena col compagno acceso.
 pub fn avvio(con_lui: bool) {
@@ -116,6 +142,25 @@ mod prove {
         assert!(!decide(Parte::Nessuno, true));
         // un vero compagno aspetta quattro secondi, e chi gli lascia scegliere ne aspetta otto
         assert!(attesa(Parte::Segue) > Duration::from_secs(4) && attesa(Parte::Segue) < Duration::from_secs(8));
+    }
+    /// I due si cercano con quello che la mod passa davvero al gioco; alla fine si sa chi ospita.
+    #[test]
+    fn si_trovano() {
+        let c = arena_dati::prove::catalogo(true);
+        let mut s = Scelta::vuota(&c);
+        s.boss = Some(907500000);
+        let mut visti = vec![];
+        for (p, _) in PARTI.into_iter().skip(1).cycle().take(80) {
+            metti(p, &s, &c);
+            let r = incontro().unwrap();
+            assert!(r.len() >= 3 && r.last().unwrap().ends_with("si parte"), "{r:?}");
+            visti.push((p, parte()));
+            assert_eq!(r.last().unwrap().starts_with("Ospiti tu"), parte() == Parte::Segue, "{r:?}");
+        }
+        assert!(visti.iter().all(|(p, poi)| p == poi || *p == Parte::Insieme && matches!(poi, Parte::Segue | Parte::Ospita)));
+        // premendo insieme puo' ospitare l'uno o l'altro
+        assert!([Parte::Segue, Parte::Ospita].iter().all(|x| visti.contains(&(Parte::Insieme, *x))));
+        metti(Parte::Nessuno, &s, &c);
     }
     /// Una partita intera: scelta, avvio, attesa, interruttori, e alla fine si spegne da solo.
     #[test]

@@ -11,6 +11,8 @@ const NASCE: Riquadro = [85.0, 842.0, 470.0, 68.0];
 const NOMI_MENU: [&str; 4] = ["Boss", "Difficoltà", "Armi", "Passive"];
 
 const QUANTE_RELIQUIE: [&str; 2] = ["3 reliquie", "6 reliquie"];
+/// Quanto resta ogni riga dell'incontro col compagno di prova.
+const LEGGI: f32 = 1.3;
 /// Quanto ci mettono i numeri dell'arma a passare dai vecchi ai nuovi.
 const CONTA: f32 = 0.45;
 /// Altezza della scheda con immagine, numeri e abilita'.
@@ -201,6 +203,8 @@ pub struct Stato {
     tabella: Schede,
     /// C'e' il tasto del compagno di prova.
     prova: bool,
+    /// L'incontro col compagno di prova, da mostrare prima di partire: le righe e da quanti secondi si leggono.
+    incontro: Option<(Vec<String>, f32)>,
     /// Statistiche mostrate: da dove, verso dove e a che punto.
     conta: (Numeri, Numeri, f32),
 }
@@ -239,6 +243,7 @@ impl Stato {
             presa: None,
             tabella: Schede::default(),
             prova: false,
+            incontro: None,
             conta: (Numeri::default(), Numeri::default(), 1.0),
             c,
         };
@@ -998,6 +1003,15 @@ impl Stato {
                             self.dice(e);
                             return None;
                         }
+                        if self.prova && compagno::acceso() {
+                            match compagno::incontro() {
+                                Ok(r) => self.incontro = Some((r, 0.0)),
+                                Err(e) => {
+                                    self.dice(e);
+                                    return None;
+                                }
+                            }
+                        }
                     }
                     self.avvia = a == Az::Conferma;
                     return Some(self.s.clone());
@@ -1105,7 +1119,26 @@ impl Stato {
         }
         None
     }
+    /// Un tasto mentre i due si cercano: come annullare la ricerca.
+    fn annulla(&mut self) -> bool {
+        let si = self.incontro.take().is_some();
+        if si {
+            self.avvia = false;
+            self.dice("Prova annullata");
+        }
+        si
+    }
     fn avanza(&mut self, dt: f32) -> bool {
+        if let Some((righe, t)) = &mut self.incontro {
+            *t += dt;
+            let k = (*t / LEGGI) as usize;
+            if k < righe.len() {
+                self.avviso = format!("{} di {}: {}", k + 1, righe.len(), righe[k]);
+            } else {
+                self.incontro = None;
+            }
+            return true;
+        }
         let prima = (self.nata, self.t);
         self.nata = (self.nata + dt / APERTURA).min(1.0);
         self.t = (self.t + dt / ALLARGA).min(1.0);
@@ -1787,21 +1820,29 @@ impl Schermo for Stato {
         self.nata >= 1.0
     }
     fn premi(&mut self, tasti: u32) {
+        if tasti != 0 && self.annulla() {
+            return;
+        }
         let s = self.tasti(tasti);
         self.scrivi_scelta(s);
     }
     fn clicca(&mut self, a: Az) {
+        if self.annulla() {
+            return;
+        }
         let s = self.usa(a);
         self.scrivi_scelta(s);
     }
     fn indietro(&mut self) {
-        self.torna();
+        if !self.annulla() {
+            self.torna();
+        }
     }
     fn fuori(&self) -> bool {
-        self.fuori_dai_menu()
+        self.incontro.is_none() && self.fuori_dai_menu()
     }
     fn parte(&mut self) -> bool {
-        std::mem::take(&mut self.avvia)
+        self.incontro.is_none() && std::mem::take(&mut self.avvia)
     }
     fn ogni_secondo(&mut self) -> bool {
         let m = leggi_file("stato.json").and_then(|t| Motore::da(&t));
@@ -2273,7 +2314,7 @@ mod prove {
             fermo(&mut s);
             for (p, _) in compagno::PARTI {
                 s.usa(Az::Prova(p));
-                assert_eq!((ci_sono(&s), compagno::parte()), (4, p));
+                assert_eq!((ci_sono(&s), compagno::parte()), (5, p));
                 let detto = s.vista().quadro.0.iter().any(|e| e.testo.as_deref().is_some_and(|t| t.contains("Prova in due:")));
                 assert_eq!(detto, p != Parte::Nessuno, "{m:?} {p:?}");
                 raggiunge(&mut s, &format!("compagno di prova {p:?} {m:?}"));
@@ -2281,6 +2322,43 @@ mod prove {
             }
         }
         assert!(!s.cambiata(), "non e' una scelta da salvare");
+    }
+    /// Prima si legge l'incontro, poi si parte una volta sola; qualunque tasto lo annulla.
+    #[test]
+    fn incontro_prima_di_partire() {
+        let mut s = pronto(None);
+        s.prova = true;
+        for (p, _) in compagno::PARTI.into_iter().skip(1) {
+            for annulla in [false, true] {
+                s.usa(Az::Prova(p));
+                assert!(s.usa(Az::Conferma).is_some() && s.avvia, "{}", s.avviso);
+                assert!(!s.parte() && !s.fuori());
+                let mut lette = vec![];
+                for giro in 0..4000 {
+                    s.passa(0.05);
+                    if lette.last() != Some(&s.avviso) {
+                        lette.push(s.avviso.clone());
+                    }
+                    if annulla && giro == 40 {
+                        s.indietro();
+                        break;
+                    }
+                    if s.incontro.is_none() {
+                        break;
+                    }
+                }
+                assert_eq!(s.parte(), !annulla, "{p:?} {lette:?}");
+                assert!(!s.parte());
+                if annulla {
+                    assert_eq!(s.avviso, "Prova annullata");
+                } else {
+                    assert!(lette.len() >= 3 && lette.last().unwrap().contains("si parte"), "{lette:?}");
+                    assert!(lette.iter().all(|t| largo(t, 22.0) < 1000.0), "{lette:?}");
+                }
+            }
+        }
+        s.usa(Az::Prova(Parte::Nessuno));
+        assert!(s.usa(Az::Conferma).is_some() && s.parte(), "senza compagno si parte subito");
     }
     /// Da ogni menu, col clic o col tasto X: via tutto, e di nuovo per rimettere.
     #[test]

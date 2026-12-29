@@ -2,7 +2,7 @@
 //! La lista del gioco (MatchingBossSelectDialog) e' fatta di voci da 0x28 byte: il numero della voce a +0x10 (100 e'
 //! Profondo della notte, e solo lui da' lo sfondo animato), la sua riga di NightBossMenuParam a +0x18, poi otto
 //! segni da un byte. La nostra e' una voce 100 con una copia privata della riga: da quella la si riconosce.
-use crate::{boss::a_caso, compagno, gioco::*, scena::Pezzo, scrivi};
+use crate::{boss::a_caso, compagno, gioco::*, incontro::Cerca, scena::Pezzo, scrivi};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
@@ -295,9 +295,33 @@ unsafe fn da_soli_col_compagno(impostazioni: usize) -> Option<([usize; IMPOSTAZI
 }
 /// Il gioco sta per cercare i compagni. Partendo dall'arena si usa una password sua: si incontra solo chi parte anche lui
 /// dall'arena, quindi con la stessa mod e le armi gia' scelte. Le impostazioni del giocatore non si toccano: si passa una copia.
+/// Con che password si cerca davvero, e se il giocatore ne ha scritta una.
+unsafe fn parola(impostazioni: &[usize; IMPOSTAZIONI]) -> ([u16; 9], bool) {
+    let scritta = if impostazioni[1] != 0 { impostazioni[1] } else { impostazioni[3] } as *const u16;
+    let sua: Vec<u16> = if scritta.is_null() { vec![] } else { (0..16).map(|k| *scritta.add(k)).take_while(|c| *c != 0).collect() };
+    (password_arena(&sua), !sua.is_empty())
+}
+/// Cosa cercherebbero questo giocatore e il compagno di prova: stesse impostazioni, ognuno con la sua scelta. Non cerca nessuno.
+pub fn si_cercano() -> Result<[Cerca; 2], String> {
+    let d = SOTTO.load(SeqCst);
+    let finte = cfg!(test) && d == 0;
+    let i = blocco(leggi(d + 0xfc8), IMPOSTAZIONI);
+    let i: [usize; IMPOSTAZIONI] = if finte { [0; IMPOSTAZIONI] } else { i.try_into().map_err(|_| "Impostazioni di matchmaking non trovate")? };
+    let quanti = if finte { 2 } else { [3, 2, 1][quanti(d).min(2)] };
+    if quanti == 1 {
+        return Err("Hai messo un giocatore: così non si cerca nessuno. Metti due giocatori".into());
+    }
+    let aperte = if finte { (0..20).collect() } else { aperte(d) };
+    let parola = unsafe { parola(&i) }.0;
+    let mio = Cerca { parola, quanti, spedizioni: crate::motore::bersagli(&aperte, true) };
+    let mut suo = mio.clone();
+    suo.spedizioni.reverse();
+    Ok([mio, suo])
+}
 unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
     let vera = f::<unsafe extern "system" fn(usize, usize) -> u8>(0xb67cc0);
     let byte = |o: usize| *((impostazioni + o) as *const u8);
+    crate::incontro::ricerca_nostra(false);
     if compagno::in_corso() {
         // se qualcosa non torna non si parte: mai cercare qualcuno per sbaglio
         return da_soli_col_compagno(impostazioni).map_or(0, |(copia, _sue)| {
@@ -309,13 +333,12 @@ unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
         return vera(a, impostazioni);
     }
     let mut copia = *(impostazioni as *const [usize; IMPOSTAZIONI]);
-    let scritta = if copia[1] != 0 { copia[1] } else { copia[3] } as *const u16;
-    let sua: Vec<u16> = if scritta.is_null() { vec![] } else { (0..16).map(|k| *scritta.add(k)).take_while(|c| *c != 0).collect() };
-    let parola = password_arena(&sua);
+    let (parola, scritta) = parola(&copia);
     copia[1] = parola.as_ptr() as usize;
     // la chiede a tutti: nessuno sconosciuto senza mod al terzo posto
     *(copia.as_mut_ptr() as *mut u8).add(PASSWORD_A_DUE) = 0;
-    scrivi(&format!("[arena] si cercano solo compagni dell'arena, in {}, password di gruppo {}", if byte(QUANTI) == 1 { "due" } else { "tre" }, if sua.is_empty() { "assente" } else { "presente" }));
+    scrivi(&format!("[arena] si cercano solo compagni dell'arena, in {}, password di gruppo {}", if byte(QUANTI) == 1 { "due" } else { "tre" }, if scritta { "presente" } else { "assente" }));
+    crate::incontro::ricerca_nostra(!in_squadra());
     vera(a, copia.as_ptr() as usize)
 }
 /// Il numero con cui la ricerca chiama una spedizione (0xe7e150, 0xe7e1a0, 0xb46ef0): da 10 in su sono i Sovrani Oscuri.
@@ -469,6 +492,22 @@ mod prove {
         assert_eq!(tutte.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{tutte:?}");
         assert!(tutte.iter().all(|t| t.len() == 8 && t.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())));
         assert_eq!(p("")[8], 0);
+    }
+    /// La password si legge dove la legge il gioco, e chi la scrive in un altro modo trova lo stesso la stanza.
+    #[test]
+    fn stessa_parola() {
+        let v = |t: &str| t.encode_utf16().chain([0; 20]).collect::<Vec<u16>>();
+        let (a, b, c, no) = (v("Kite"), v("kite "), v("altra"), v(""));
+        let p = |k: usize, t: &Vec<u16>| {
+            let mut i = [0usize; IMPOSTAZIONI];
+            i[k] = t.as_ptr() as usize;
+            unsafe { parola(&i) }
+        };
+        assert_eq!((p(3, &a), p(1, &a)), (p(3, &b), p(3, &a)));
+        assert!(p(3, &a).1 && p(3, &a).0 != p(3, &c).0 && !p(3, &no).1);
+        assert_eq!(p(3, &no), unsafe { parola(&[0; IMPOSTAZIONI]) });
+        let [io, lui] = si_cercano().unwrap();
+        assert_eq!((io.parola, io.quanti, io.in_comune(&lui).len()), (lui.parola, 2, io.spedizioni.len()));
     }
     #[test]
     fn numeri_della_ricerca() {

@@ -17,6 +17,7 @@ mod fuoco;
 mod gioco;
 mod grado;
 mod icone;
+mod incontro;
 mod indietro;
 mod lista;
 mod misure;
@@ -241,6 +242,9 @@ pub extern "C" fn skin_init() -> bool {
                     }
                     if let Err(x) = online::installa() {
                         scrivi(&format!("[online] risposte del server non leggibili: {x}"));
+                    }
+                    if let Err(x) = incontro::installa() {
+                        scrivi(&format!("[online] chi resta da solo non ricomincia a cercare: {x}"));
                     }
                     nuove::avvia(nuove::da_testo(&std::fs::read_to_string(io.with_file_name("skin_nuove.txt")).unwrap_or_default()));
                     "pronta".into()

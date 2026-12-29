@@ -6,7 +6,7 @@ use crate::{
     boss::{self, Dove},
     buio, cartella_dll, compagno, consegna,
     gioco::*,
-    grado, online, regole, scrivi, spedizioni,
+    grado, online, premi, regole, scrivi, spedizioni, tregua,
 };
 use std::{
     sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex},
@@ -27,13 +27,15 @@ const ARENA: u32 = 7525;
 const COLOSSEO: u32 = 7526;
 const BOSS: std::ops::Range<u32> = 7568..7576;
 const GRADO: std::ops::Range<u32> = 7584..7587;
-/// Boss Rush: i numeri dei suoi tre boss, un byte ognuno. Prima quelli di questo PC, poi del gruppo.
+/// Boss Rush: i numeri dei tre boss del giorno 1, un byte ognuno. Prima quelli di questo PC, poi del gruppo.
 const MENU_TUA: std::ops::Range<u32> = 7376..7400;
 const TUA: std::ops::Range<u32> = 7256..7280;
 /// Solo su questo PC: si e' davanti al boss, passata la porta del giorno 3.
 const DAVANTI: u32 = 7528;
-/// Boss Rush: caduti il primo e il secondo boss, per tutto il gruppo (strumenti/crea_boss_rush.py).
-const CADUTI: [u32; 2] = [7587, 7588];
+/// Boss Rush: caduto il primo boss, il secondo e cosi' via, per tutto il gruppo (strumenti/crea_boss_rush.py).
+const CADUTI: std::ops::Range<u32> = 7587..7593;
+/// Boss Rush: nessun boss in campo, la grazia si puo' usare.
+const TREGUA: u32 = 7593;
 const SPEDIZIONE: u32 = 7500;
 const SALTO: u32 = 7523;
 const DAL_BOSS: u32 = 7510;
@@ -88,18 +90,18 @@ fn metti(gestore: usize, n: u32, si: bool) -> bool {
 /// Quello che vale per tutto il gruppo.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Sfida {
-    /// Numero corto del boss.
+    /// Numero corto del boss; nella Boss Rush del Signore della Notte che la chiude.
     pub boss: u8,
     /// Profondita', 0 = normale.
     pub grado: u8,
     pub colosseo: bool,
-    /// I tre boss della Boss Rush; zero per tutto il resto.
+    /// I tre boss del giorno 1 della Boss Rush; zero per tutto il resto.
     pub tua: [u8; 3],
 }
 impl Sfida {
-    /// I tre boss, se e' una Boss Rush.
-    fn tre(&self) -> Option<boss::Tre> {
-        boss::rush(self.boss, self.tua).filter(|_| self.colosseo)
+    /// I sei boss, se e' una Boss Rush: un Signore della Notte al Colosseo vuol dire quello.
+    fn sei(&self) -> Option<boss::Sei> {
+        boss::rush(self.boss, self.tua, self.grado).filter(|_| self.colosseo)
     }
 }
 /// La sfida scelta qui.
@@ -108,7 +110,7 @@ pub struct Mia {
     pub sfida: Sfida,
     /// Vale solo se nessun compagno ne sceglie una.
     pub segue: bool,
-    /// Riga del Signore della Notte, se si va nella sua arena.
+    /// Riga del Signore della Notte, se si va nella sua arena, subito o alla fine.
     pub riga: Option<u32>,
 }
 impl Mia {
@@ -116,9 +118,11 @@ impl Mia {
         let riga = if let Dove::SuaArena(r) = v.dove { Some(r) } else { None };
         Mia { sfida: Sfida { boss: v.numero, grado: grado_di(difficolta, c), colosseo: riga.is_none(), tua: [0; 3] }, segue, riga }
     }
-    /// Una Boss Rush, dai numeri corti dei suoi boss: si combatte sempre al Colosseo.
-    fn rush(tua: [u8; 3], difficolta: usize, c: &Catalogo) -> Mia {
-        Mia { sfida: Sfida { boss: boss::TUA, grado: grado_di(difficolta, c), colosseo: true, tua }, segue: false, riga: None }
+    /// Una Boss Rush, dai numeri corti dei suoi boss: si comincia al Colosseo e si finisce dal Signore, che e' quello della
+    /// spedizione.
+    fn rush(tua: [u8; 3], signore: &boss::Voce, difficolta: usize, c: &Catalogo) -> Mia {
+        let m = Mia::da(signore, difficolta, false, c);
+        Mia { sfida: Sfida { colosseo: true, tua, ..m.sfida }, ..m }
     }
 }
 fn grado_di(difficolta: usize, c: &Catalogo) -> u8 {
@@ -218,12 +222,12 @@ pub fn prepara(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     regole::reliquie(s.sei_reliquie);
     Ok(())
 }
-/// Una serie di tre boss, quella scelta o una a sorte. In gruppo vale quella di chi ospita. Livello e armi non si scelgono:
-/// si comincia con quelle del personaggio e si cresce fra un boss e l'altro.
+/// Due giorni da tre boss e poi il Signore della Notte; il giorno 1 e' quello scelto, o a sorte. In gruppo vale quella di chi
+/// ospita. Livello e armi non si scelgono: si comincia con quelle del personaggio e si cresce fra un boss e l'altro.
 fn prepara_rush(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     let mia = quale_rush(s, c)?;
     if !cfg!(test) {
-        mia.sfida.tre().ok_or("serie sconosciuta".into()).and_then(|t| boss::prepara_rush(&t, !spedizioni::da_solo())).map_err(|e| {
+        mia.sfida.sei().ok_or("serie sconosciuta".into()).and_then(|t| boss::prepara_rush(&t, !spedizioni::da_solo())).map_err(|e| {
             scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
             "La Boss Rush non è installata: riavvia l'installatore"
         })?;
@@ -235,8 +239,10 @@ fn prepara_rush(s: &Scelta, c: &Catalogo) -> Result<(), String> {
 }
 fn quale_rush(s: &Scelta, c: &Catalogo) -> Result<Mia, String> {
     let scelti = if s.serie == Quale::Tua { s.tua } else { [None; 3] };
-    let tua = boss::nuova_serie(scelti, grado_di(s.difficolta_rush, c), !spedizioni::da_solo()).ok_or("Uno di questi boss non c'è più: scegline un altro")?;
-    Ok(Mia::rush(tua, s.difficolta_rush, c))
+    let grado = grado_di(s.difficolta_rush, c);
+    let tua = boss::nuova_serie(scelti, grado).ok_or("Uno di questi boss non c'è più: scegline un altro")?;
+    let signore = boss::signore(grado, |r| cfg!(test) || spedizioni::nella_lista(r)).ok_or("Nessun Signore della Notte è ancora sbloccato")?;
+    Ok(Mia::rush(tua, signore, s.difficolta_rush, c))
 }
 /// Il boss scelto, o uno a caso fra quelli che si possono affrontare.
 fn scegli(s: &Scelta, c: &Catalogo, aperta: impl Fn(u32) -> bool) -> Result<&'static boss::Voce, String> {
@@ -252,9 +258,9 @@ fn scegli(s: &Scelta, c: &Catalogo, aperta: impl Fn(u32) -> bool) -> Result<&'st
 pub fn altra(s: &Scelta, c: &Catalogo) -> Option<(Mia, String)> {
     if s.rush {
         let d = (s.difficolta_rush == 0) as usize;
-        let tua = boss::sorteggia([None; 3], grado_di(d, c), true, &s.tua.iter().flatten().copied().collect::<Vec<_>>())?;
-        let ultimo = boss::rush(boss::TUA, tua)?[2].id;
-        return Some((Mia::rush(tua, d, c), format!("{} (Boss Rush), {}", c.nome_boss(Some(ultimo)), c.difficolta[d].1)));
+        let tua = boss::sorteggia([None; 3], grado_di(d, c), &s.tua.iter().flatten().copied().collect::<Vec<_>>())?;
+        let signore = boss::signore(grado_di(d, c), |r| cfg!(test) || spedizioni::nella_lista(r))?;
+        return Some((Mia::rush(tua, signore, d, c), format!("{} (Boss Rush), {}", c.nome_boss(Some(signore.id)), c.difficolta[d].1)));
     }
     let colosseo = |v: &boss::Voce| matches!(v.dove, Dove::Colosseo(..));
     let mio = s.boss.and_then(boss::cerca).map(colosseo);
@@ -300,7 +306,7 @@ fn quali(aperte: &[u32], tutte: bool, riga: Option<u32>) -> Vec<u32> {
 }
 /// Quella scelta qui e' un Boss Rush.
 pub fn e_rush() -> bool {
-    SCELTA.lock().unwrap().is_some_and(|m| m.sfida.tre().is_some())
+    SCELTA.lock().unwrap().is_some_and(|m| m.sfida.sei().is_some())
 }
 /// Si sta partendo, o si gioca, dal bottone dell'arena.
 pub fn verso_l_arena() -> bool {
@@ -359,7 +365,7 @@ fn segui() {
 /// Una spedizione normale non deve trovare niente di acceso da un'arena di prima: a fine giorno 3 porterebbe al Colosseo.
 /// Gli interruttori che usa anche il gioco non si toccano.
 fn spegni_gruppo(g: usize) {
-    for n in [ARENA, COLOSSEO].into_iter().chain(BOSS).chain(GRADO).chain(CADUTI).chain(TUA) {
+    for n in [ARENA, COLOSSEO].into_iter().chain(BOSS).chain(GRADO).chain(CADUTI).chain([TREGUA]).chain(TUA) {
         if acceso(g, n) == Some(true) && metti(g, n, false) {
             scrivi(&format!("[motore] spento {n}, rimasto da un'arena"));
         }
@@ -436,17 +442,18 @@ fn passo(fatto: &mut Fatto) {
         fatto.sfida = sfida;
         grado::metti(sfida.map_or(0, |s| s.grado));
         if let Some(s) = sfida {
-            if let Some(Err(e)) = s.tre().map(|t| boss::prepara_rush(&t, !SOLI.load(SeqCst))) {
+            if let Some(Err(e)) = s.sei().map(|t| boss::prepara_rush(&t, !SOLI.load(SeqCst))) {
                 scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
             }
             let b = boss::col_numero(s.boss);
             scrivi(&format!("[motore] sfida del gruppo: {s:?}, boss {:?}", b.map(|b| b.id)));
-            if let Some(Err(e)) = b.filter(|_| s.colosseo).map(boss::prepara) {
+            if let Some(Err(e)) = b.filter(|b| s.colosseo && matches!(b.dove, Dove::Colosseo(..))).map(boss::prepara) {
                 scrivi(&format!("[motore] boss non preparato: {e}"));
             }
         }
     }
-    let rush = sfida.is_some_and(|s| s.tre().is_some());
+    let sei = sfida.and_then(|s| s.sei());
+    let rush = sei.is_some();
     if dentro && !fatto.consegnato && c(DAVANTI) {
         fatto.consegnato = true;
         match la_mia() {
@@ -458,7 +465,10 @@ fn passo(fatto: &mut Fatto) {
         }
     }
     // dopo ogni boss: le rune da spendere alla grazia o dal mercante, e un'ampolla in piu'
-    let caduti = CADUTI.iter().filter(|n| c(**n)).count();
+    let caduti = CADUTI.filter(|n| c(*n)).count();
+    let schede: Option<Vec<i32>> = sei.map(|v| v.iter().filter_map(|v| if let Dove::Colosseo(_, _, scheda) = v.dove { Some(scheda) } else { None }).collect());
+    premi::metti(schede.as_deref().map(|s| (s, caduti)));
+    tregua::metti((rush && fatto.consegnato).then(|| c(TREGUA)));
     if dentro && rush && fatto.consegnato && caduti > fatto.caduti {
         fatto.caduti = caduti;
         scrivi(&format!("[motore] Boss Rush: boss caduti {caduti}"));
@@ -491,6 +501,7 @@ pub fn avvia() -> Result<(), String> {
     consegna::installa().map_err(|e| format!("consegna: {e}"))?;
     grado::installa().map_err(|e| format!("difficolta': {e}"))?;
     regole::installa().map_err(|e| format!("regole: {e}"))?;
+    tregua::installa().map_err(|e| format!("grazia: {e}"))?;
     std::thread::spawn(|| {
         let mut fatto = Fatto::default();
         loop {
@@ -537,7 +548,7 @@ mod prove {
         assert_eq!(posto(0, 7500), None);
         // quelli scritti dal gioco stanno in altri byte
         let miei: Vec<u32> = da_accendere(None).into_iter().map(|x| x.0).chain([MENU]).collect();
-        let suoi: Vec<u32> = [ARENA, COLOSSEO, DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS].into_iter().chain(CADUTI).chain(BOSS).chain(GRADO).chain(TUA).collect();
+        let suoi: Vec<u32> = [ARENA, COLOSSEO, DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS, TREGUA].into_iter().chain(CADUTI).chain(BOSS).chain(GRADO).chain(TUA).collect();
         assert!(miei.iter().all(|a| suoi.iter().all(|b| a / 8 != b / 8)) && miei.len() == 38);
 
         // MENU per ultimo, un giro dopo gli altri; se il gioco azzera tutto si ricomincia da capo
@@ -605,7 +616,7 @@ mod prove {
         assert!(py.contains(&format!("COPIE = [({} + k, {} + k) for k in range({})] + [({} + k, {} + k) for k in range({})] + [({} + k, {} + k) for k in range({})]", MENU_BOSS.start, BOSS.start, BOSS.len(), MENU_GRADO.start, GRADO.start, GRADO.len(), MENU_TUA.start, TUA.start, TUA.len())));
         assert!(TUA.len() == 24 && MENU_TUA.len() == 24 && TUA.start % 8 == 0 && MENU_TUA.start % 8 == 0 && BOSS.len() == MENU_BOSS.len() && GRADO.len() == MENU_GRADO.len());
         let py = include_str!("../../strumenti/crea_boss_rush.py");
-        assert!(py.contains(&format!("CADUTI = ({}, {})", CADUTI[0], CADUTI[1])) && CADUTI.iter().all(|n| !GRADO.contains(n) && !BOSS.contains(n)));
+        assert!(py.contains(&format!("CADUTI = tuple(range({}, {}))\nTREGUA = {TREGUA}\n", CADUTI.start, CADUTI.end)) && CADUTI.chain([TREGUA]).all(|n| !GRADO.contains(&n) && !BOSS.contains(&n)));
     }
     /// Boss Rush: la serie scelta o una a caso, sempre al Colosseo; le scelte dell'arena non contano, nemmeno se sbagliate.
     #[test]
@@ -616,13 +627,15 @@ mod prove {
         let mut visti = std::collections::HashSet::new();
         for _ in 0..200 {
             let m = quale_rush(&s, &c).unwrap();
-            assert!(m.sfida.colosseo && m.sfida.grado == 3 && !m.segue && m.riga.is_none() && m.sfida.tre().is_some());
+            assert!(m.sfida.colosseo && m.sfida.grado == 3 && !m.segue && m.riga.is_some() && m.sfida.sei().is_some());
+            // il Signore della spedizione e' quello che viaggia nel gruppo
+            assert_eq!(boss::col_numero(m.sfida.boss).unwrap().dove, Dove::SuaArena(m.riga.unwrap()));
             visti.insert(m.sfida.tua);
         }
         assert!(visti.len() > 180, "ogni partenza una serie diversa: {}", visti.len());
         // il compagno di prova fa la Boss Rush anche lui, ma un'altra serie
         let (lui, nome) = altra(&s, &c).unwrap();
-        assert!(lui.sfida.tre().is_some() && lui.sfida.grado == 0 && nome.contains("Boss Rush"));
+        assert!(lui.sfida.sei().is_some() && lui.sfida.grado == 0 && nome.contains("Boss Rush"));
         // la propria serie arriva al gruppo coi suoi tre boss, e quelli a caso si decidono una volta sola
         let (a, b) = (904580600, 904270600);
         (s.serie, s.tua) = (Quale::Tua, [Some(a), Some(b), None]);
@@ -630,9 +643,11 @@ mod prove {
         let accesi: Vec<u32> = da_accendere(Some(Mia { sfida: m, segue: false, riga: None })).into_iter().filter(|x| x.1).map(|x| x.0).collect();
         let copia = |n: u32| MENU_BOSS.zip(BOSS).chain(MENU_GRADO.zip(GRADO)).chain(MENU_TUA.zip(TUA)).chain([(MENU_COLOSSEO, COLOSSEO)]).any(|(da, a)| a == n && accesi.contains(&da));
         assert_eq!(del_gruppo(copia), m);
-        let t = del_gruppo(copia).tre().unwrap();
+        let t = del_gruppo(copia).sei().unwrap();
         assert!(t[0].id == a && t[1].id == b && t[2].id != a && t[2].id != b);
-        assert!(altra(&s, &c).unwrap().0.sfida.tre().is_some());
+        assert!(altra(&s, &c).unwrap().0.sfida.sei().is_some());
+        // un Signore della Notte da solo, senza Colosseo, resta un'arena
+        assert!(Mia::da(boss::cerca(907500000).unwrap(), 0, false, &c).sfida.sei().is_none());
         s.tua[1] = Some(907500000);
         assert!(quale_rush(&s, &c).is_err());
     }

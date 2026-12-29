@@ -14,6 +14,7 @@ Interruttori (nessun evento di Daybreak ne' il gioco li usa):
   7568-7575, 7584-7586   numero del boss e difficolta' per tutto il gruppo, copiati allo stesso modo.
   7376-7399, 7256-7279   Boss Rush fatta dal giocatore: i numeri dei suoi tre boss, i primi li scrive la mod e i secondi
                          sono la copia per tutto il gruppo. (7400-7467 no: ci sono nelle schede dei nemici, NpcParam 0x2dc.)
+  7587-7592, 7593        Boss Rush: boss caduti e pausa, per tutto il gruppo (crea_boss_rush.py).
   7527, 7528             solo su questo PC: arrivati alla porta del giorno 3, e davanti al boss: li' la mod da' livello e armi.
 Senza 7525 il giorno 3 resta quello normale; senza 7526 si combatte nell'arena del giorno 3.
 """
@@ -207,6 +208,10 @@ def crea(gioco, daybreak, originali, prova, uscita):
             assert (b, x, len(v)) in usate, (k, b, x, len(v))
         com.E[k] = [0, L, []]
         com.E[0][1].append(i(2000, 0, 0, k, 0))
+    # "Giorno 1" il gioco lo scriverebbe a ogni mappa: nell'arena no, nella Boss Rush lo scrivono i suoi eventi
+    r, L, P = com.E[1300]
+    assert not P and L[3][:2] == (1001, 0) and any(x == i(2007, 19, 4099) for x in L)
+    L.insert(4, fine_se(ARENA, 1))
     r, L, P = colosseo.E[12002001]
     assert not P and not m12.E[12002001][2] and not m12.E[12002099][2] and not set(range(12002005, 12002010)) & set(m12.E)
     m12.E[12002005] = [r, [fine_se(COLOSSEO, 0)] + L, []]

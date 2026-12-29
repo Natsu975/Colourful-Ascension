@@ -18,11 +18,11 @@ const QUALE_BOSS: [&str; 3] = ["Il tuo primo boss", "Il tuo secondo boss", "Il t
 /// Un pannello piu' stretto di cosi' non si disegna.
 const STRETTO: f32 = 60.0;
 const COME_RUSH: [(&str, &str); 5] = [
-    ("Tre boss di fila al Colosseo", "Sorteggiati a ogni partenza, oppure «La tua» coi boss che vuoi"),
+    ("Due giorni, poi il Signore della Notte", "Tre boss al giorno nel Colosseo, il secondo giorno più forti"),
     ("Parti dal livello 2", "Con le armi del tuo personaggio e 4 ampolle"),
-    ("45 secondi di pausa", "Alla porta grazia, mercante e incudine; da soli anche un potenziamento"),
-    ("Rune dopo ogni boss", "Da spendere nella pausa, con un'ampolla in più"),
-    ("Dopo il terzo si torna indietro", "Come nell'arena, niente premi"),
+    ("La grazia è al centro", "Spenta durante lo scontro, accesa nelle pause: 60 secondi, 90 a fine giorno"),
+    ("Rune dopo ogni boss", "Per salire di livello o per il mercante: per tutti e due non bastano"),
+    ("Da soli, due premi per boss", "Un potenziamento e un'arma; tre premi a fine giorno"),
 ];
 
 /// Le due righe della Boss Rush: 0 a caso, e quella del giocatore.
@@ -1948,7 +1948,7 @@ impl Stato {
     /// La serie del giocatore: i tre boss si cambiano uno per uno.
     fn riga_tua(&self, z: &mut Tela, r: Riquadro, scelta: bool) {
         let tre = self.s.tua.map(|b| b.map_or(("A caso".into(), true), |_| (self.c.nome_boss(b), false)));
-        let posti = self.riga_serie(z, r, scelta, ["La tua", "Scegli un posto e mettici il boss che vuoi"], tre);
+        let posti = self.riga_serie(z, r, scelta, ["La tua", "Il giorno 1, coi boss che vuoi"], tre);
         z.zone.push(([r[0], r[1], r[2], 38.0], Az::Serie(LA_TUA)));
         for (k, q) in posti.into_iter().enumerate() {
             if self.menu.is_some() && self.tuo == k {
@@ -1967,7 +1967,7 @@ impl Stato {
                 let mia = self.s.serie == Quale::Tua;
                 let notte = if self.s.difficolta_rush >= NOTTE_2_DA { "Un boss della notte 1 o 2" } else { "Un boss della notte 1" };
                 let gruppi = ["Un boss della mappa", "Un boss della mappa più forte", notte].map(|t| (t.to_string(), true));
-                self.riga_serie(z, caso, !ospite && !mia, ["Casuale", "Tre boss sorteggiati a ogni partenza"], gruppi);
+                self.riga_serie(z, caso, !ospite && !mia, ["Casuale", "Il giorno 1, a sorte a ogni partenza"], gruppi);
                 z.zone.push((caso, Az::Serie(0)));
                 self.riga_tua(z, tua, !ospite && mia);
             }

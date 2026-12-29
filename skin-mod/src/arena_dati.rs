@@ -341,7 +341,7 @@ pub struct Scelta {
 /// Quale serie della Boss Rush.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Quale {
-    /// Tre boss sorteggiati a ogni partenza.
+    /// I tre boss del giorno 1 sorteggiati a ogni partenza.
     #[default]
     Caso,
     /// Quella fatta dal giocatore: i boss sono in `Scelta::tua`.

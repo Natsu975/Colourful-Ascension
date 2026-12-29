@@ -93,11 +93,18 @@ pub fn posto_riga(quale: usize, cerca: i32) -> Option<usize> {
 }
 /// Indirizzo della prima riga della tabella con quel tipo, cercata per nome fra tutte: il suo posto non serve saperlo.
 pub fn per_tipo(tipo: &str) -> Option<usize> {
-    (0x88..0x5000).step_by(0x48).map(posto).filter(|p| *p != 0).map(leggi).find_map(|a| {
-        let nome = blocco(a + (leggi(a + 0x10) & 0xffff_ffff), tipo.len() / 8 + 1);
-        let mut nome = nome.iter().flat_map(|x| x.to_le_bytes());
-        (tipo.bytes().all(|c| nome.next() == Some(c)) && nome.next() == Some(0)).then(|| a + leggi(a + 0x48))
-    })
+    (0x88..0x5000).step_by(0x48).find_map(|q| di_tipo(q, tipo)).map(|a| a + leggi(a + 0x48))
+}
+/// Indirizzo della riga con quel numero, nella prima tabella di quel tipo che ce l'ha.
+pub fn riga_del_tipo(tipo: &str, cerca: i32) -> Option<usize> {
+    (0x88..0x5000).step_by(0x48).filter(|q| di_tipo(*q, tipo).is_some()).find_map(|q| posto_riga(q, cerca))
+}
+/// Dove comincia quella tabella, se e' di quel tipo.
+fn di_tipo(quale: usize, tipo: &str) -> Option<usize> {
+    let a = leggi(Some(posto(quale)).filter(|p| *p != 0)?);
+    let nome = blocco(a + (leggi(a + 0x10) & 0xffff_ffff), tipo.len() / 8 + 1);
+    let mut nome = nome.iter().flat_map(|x| x.to_le_bytes());
+    (tipo.bytes().all(|c| nome.next() == Some(c)) && nome.next() == Some(0)).then_some(a)
 }
 /// I primi `lunga` byte di tante righe insieme: l'indice si legge una volta sola.
 pub fn righe(quale: usize, cerca: &HashSet<i32>, lunga: usize) -> HashMap<i32, Vec<u8>> {

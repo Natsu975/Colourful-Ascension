@@ -26,9 +26,9 @@ const FABBRICA: usize = 0x3c131c8;
 /// Ampolle che si hanno di solito arrivando al giorno 3.
 const AMPOLLE: u8 = 7;
 /// Boss Rush, all'inizio e dopo ogni boss: ampolle e rune avute in tutto fin li', comprese quelle lasciate dai boss.
-/// Le rune bastano per arrivare alla grazia al livello 5 e all'8, piu' qualcosa per il mercante (12000, poi altre 25000).
-/// Al secondo boss del secondo giro si dovra' poter essere al 15.
-const RUSH: [(u8, u32); 3] = [(4, 0), (5, 50_000), (6, 155_000)];
+/// Chi mette tutto nei livelli arriva al 5, all'8, all'11, al 13 e, caduto il secondo boss del giorno 2, al 15; dal Signore
+/// gli restano 40 mila rune. Il mercante vende le armi a 12 mila l'una, piu' o meno: chi ne compra quattro al 15 non arriva.
+const RUSH: [(u8, u32); 7] = [(4, 0), (5, 50_000), (6, 155_000), (6, 285_000), (7, 400_000), (7, 525_000), (8, 550_000)];
 const LIVELLO_RUSH: u32 = 2;
 const MANI_NUDE: u32 = 110000;
 const OGGETTO: u32 = 0x4000_0000;
@@ -446,6 +446,12 @@ mod prove {
         let v: Vec<_> = (0..5).map(|k| Consegna::rush(k, true)).collect();
         assert!(v.windows(2).all(|x| x[0].rune <= x[1].rune && x[0].ampolle <= x[1].ampolle) && v.iter().all(|c| c.armi.is_none()));
         assert_eq!(v.iter().map(|c| c.livello).collect::<Vec<_>>(), [2, 0, 0, 0, 0]);
+        // quanto costa ogni livello, dal 3 al 15: a che livello si arriva spendendo tutto, e cosa resta
+        const COSTI: [u32; 13] = [7922, 12348, 16978, 21818, 26869, 32137, 37624, 43335, 49271, 55439, 61840, 68479, 75358];
+        let arriva = |rune: u32| COSTI.iter().fold((2, rune, true), |(l, r, ancora), c| if ancora && r >= *c { (l + 1, r - c, true) } else { (l, r, false) });
+        assert_eq!(RUSH.map(|x| arriva(x.1).0), [2, 5, 8, 11, 13, 15, 15]);
+        assert!((30_000..50_000).contains(&arriva(RUSH[6].1).1), "alla fine resta qualcosa: {}", arriva(RUSH[6].1).1);
+        assert!(arriva(RUSH[6].1 - 4 * 12_000).0 < 15, "quattro armi dal mercante costano un livello");
         // le reliquie si ricontano una volta sola, e la scelta resta
         assert_eq!(v.iter().map(|c| (c.reliquie, c.sei_reliquie)).collect::<Vec<_>>(), [(true, true), (false, true), (false, true), (false, true), (false, true)]);
         // si aggiunge solo quello che manca

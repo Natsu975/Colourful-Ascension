@@ -24,6 +24,6 @@
 1. **Fatto:** `arena/LEGGIMI.md` aggiornato.
 2. **Aperto:** boss doppi o con seconda fase, da guardare uno per uno.
 3. **Ricevuto:** se aggiungiamo boss al catalogo vi avvisiamo.
-4. **Aperto:** la tabella di `CLAUDE.md`, aspetta il sì di kyrei71.
+4. **Fatto:** kyrei71 è d'accordo, in `CLAUDE.md` il motore ora è di Natsu975. A kyrei71 resta il catalogo in `arena/`.
 
 La 1.6.1 è pubblicata: è la 1.6 con i colori corretti. Con i file veri (`GIOCO`, `ARENA_PROVA`, `PANNELLO`) le 106 prove passano anche qui.

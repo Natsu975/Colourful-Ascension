@@ -44,7 +44,7 @@ fn da_testo(t: &str) -> Option<Aspetto> {
     if skin.is_empty() || skin.len() > 64 || !skin.iter().all(|n| n.to_lowercase().ends_with("_a")) {
         return None;
     }
-    let colori = r.take(64).filter_map(|x| x.split_once('\t')).filter(|x| x.0.len() < 100).filter_map(|(n, c)| Some((n.to_string(), da_hex(c)?))).collect();
+    let colori = r.take(256).filter_map(|x| x.split_once('\t')).filter(|x| x.0.len() < 100).filter_map(|(n, c)| Some((n.to_string(), da_hex(c)?))).collect();
     Some(Aspetto { skin, colori })
 }
 /// Il proprio personaggio nel mondo: tutti i nomi delle sue texture (si scambiano) e la chiave dei colori salvati,
@@ -250,7 +250,7 @@ pub fn passo(specchio: bool, finto: Option<&str>) {
     }
     let tutte = parti::archivio();
     racconta(&tutte, &altri);
-    let n = parti::porta(tutte.into_iter().map(|t| (if parti::aquila(&t.nome) { aquile.map_or(vec![], |c| vec![Some(c)]) } else { colore(&t, &mio, &altri) }, t.nome, t.gx)).collect());
+    let n = parti::porta(parti::MONDO, tutte.into_iter().map(|t| (if parti::aquila(&t.nome) { aquile.map_or(vec![], |c| vec![Some(c)]) } else { colore(&t, &mio, &altri) }, t.nome, t.gx)).collect());
     capelli_nel_mondo(&mio, &altri);
     if n > 0 {
         scrivi(&format!("[amici] nel mondo: {n} texture cambiate"));
@@ -275,6 +275,9 @@ mod prove {
         assert!(da_testo("BD_1_a\nriga\nx\t\u{e8}\u{e8}\u{e8}\ny\t#12").unwrap().colori.is_empty());
         let molti = Aspetto { skin: nomi("BD_1_a"), colori: (0..500).map(|i| (format!("BD_{i}_a"), [0; 3])).collect() };
         assert!(da_testo(&in_testo(&molti)).is_some());
+        // una skin con tutte le parti e i dettagli colorati arriva intera
+        let piena = Aspetto { skin: nomi("BD_1_a"), colori: (0..120).map(|i| (format!("BD_{i}_a"), [1; 3])).collect() };
+        assert_eq!(da_testo(&in_testo(&piena)), Some(piena));
     }
     #[test]
     fn precedenze() {

@@ -1,42 +1,70 @@
 // Legge la texture originale, cambia colore e la ricomprime (BC7 modo 6 oppure BC1), un blocco 4x4 per volta.
 Texture2D<float4> orig : register(t0);
-// Skin: 16 zone, ognuna con tre tinte (pezzo e due dettagli, a = quanto cambiare) e i tre colori di partenza (a = 0: non c'e'),
-// poi la mappa delle zone 512x512, un byte per punto.
+// Skin: 16 zone, ognuna con cinque tinte (pezzo e quattro dettagli, a = 0: non scelta), poi i loro colori di partenza
+// (a = 0: non c'e', 2 e oltre: finche' non si sceglie segue il pezzo o uno dei primi due dettagli), tutti in OKLab, poi la mappa delle zone 512x512, un byte per punto.
 ByteAddressBuffer zone : register(t1);
 RWByteAddressBuffer uscita : register(u0);
 cbuffer Dati : register(b0) { uint mip, larg, alt, inizio, passo, bc1, pad0, blu; float4 tinta; uint4 salva[4]; uint4 amici[4]; uint4 colori; };
 
 float luce(float3 c) { return lerp(dot(c, float3(0.299, 0.587, 0.114)), max(c.r, max(c.g, c.b)), 0.5); }
 float gradino(float a, float b, float x) { return smoothstep(a, b, x); }
-// Il colore che domina la zona diventa quello scelto; le altre tinte restano diverse come prima:
-// quelle molto diverse (ricami d'oro su stoffa blu) sono i dettagli, con una tinta loro.
-float4 colora(float4 c, float4 t, float3 base) {
-    // Conta la luce rispetto a quella della zona: il colore scelto si vede uguale su stoffe chiare e scure, e restano pieghe e dettagli
-    float l = luce(c.rgb), lb = max(luce(base), 0.04), r = l / lb;
-    r = r < 1 ? pow(r, 0.8) : 1 + 0.5 * (1 - exp(1 - r)); // i punti molto chiari non diventano bianchi
-    float3 n = t.rgb * r;
-    n /= max(1, max(n.r, max(n.g, n.b)));
-    float visibile = gradino(0.03, 0.14, l); // nel buio la tinta e' solo rumore
-    float3 d = c.rgb / max(l, 0.04) - base / lb;
-    n += d * min(l, lb) * 0.2 * visibile; // appena un'ombra della tinta di prima: di piu' farebbe macchie
-    return float4(saturate(lerp(c.rgb, n, t.a)), c.a);
+// OKLab: le distanze fra i colori sono quelle che si vedono, sul chiaro come sullo scuro.
+float3 lineare(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float3 lab(float3 c) {
+    c = lineare(c);
+    float3 m = pow(max(float3(dot(c, float3(0.4122214708, 0.5363325363, 0.0514459929)), dot(c, float3(0.2119034982, 0.6806995451, 0.1073969566)), dot(c, float3(0.0883024619, 0.2817188376, 0.6299787005))), 0), 1 / 3.0);
+    return float3(dot(m, float3(0.2104542553, 0.7936177850, -0.0040720468)), dot(m, float3(1.9779984951, -2.4285922050, 0.4505937099)), dot(m, float3(0.0259040371, 0.7827717662, -0.8086757660)));
 }
-float4 caratteri(float3 c) { float l = luce(c); return float4(c / max(l, 0.04) * gradino(0.03, 0.14, l), log2(l + 0.05) * 0.12); }
+float3 luci(float3 c) {
+    float3 m = float3(c.x + 0.3963377774 * c.y + 0.2158037573 * c.z, c.x - 0.1055613458 * c.y - 0.0638541728 * c.z, c.x - 0.0894841775 * c.y - 1.2914855480 * c.z);
+    m = m * m * m;
+    return float3(dot(m, float3(4.0767416621, -3.3077115913, 0.2309699292)), dot(m, float3(-1.2684380046, 2.6097574011, -0.3413193965)), dot(m, float3(-0.0041960863, -0.7034186147, 1.7076147010)));
+}
+// Se il colore non esiste sullo schermo ne toglie un po' di tinta, non di luce.
+float3 da_lab(float3 c) {
+    float a = 0, b = 1;
+    float3 v = luci(c);
+    [branch] if (any(v < -0.0005) || any(v > 1.0005)) {
+        for (uint i = 0; i < 6; i++) {
+            float m = (a + b) / 2;
+            v = luci(float3(c.x, c.yz * m));
+            if (any(v < -0.0005) || any(v > 1.0005)) b = m; else a = m;
+        }
+        v = luci(float3(c.x, c.yz * a));
+    }
+    v = saturate(v);
+    return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055;
+}
+// Il colore che domina la zona (b) diventa quello scelto (t, a = fin dove si schiarisce senza sbiadire).
+// Pieghe, usura e sporco restano visibili quasi quanto prima: contarli in proporzione li farebbe diventare macchie,
+// quando su una stoffa scura si mette un colore chiaro.
+float3 colora(float3 c, float4 t, float3 b) {
+    t.x = max(t.x, 0.02);
+    float d = (c.x - b.x) * pow(t.x / max(b.x, 0.02), t.x < b.x ? 0.7 : 0.3);
+    float posto = d > 0 ? max(lerp(t.a, 1, 0.3) - t.x, 0.02) : t.x;
+    float l = t.x + sign(d) * posto * (1 - exp(-abs(d) / posto));
+    return float3(l, t.yz * l / t.x + 0.2 * (c.yz - b.yz)); // appena un'ombra della tinta di prima: di piu' farebbe macchie
+}
 // Ogni punto segue il colore di partenza a cui somiglia: cosi' i dettagli non prendono la tinta del pezzo.
 float4 colora_zona(float4 c, uint z, float3 media) {
-    float4 somma = 0, f = caratteri(c.rgb);
-    float tot = 0;
-    for (uint j = 0; j < 3; j++) {
-        uint q = (z * 3 + j) * 16;
-        float4 base = asfloat(zone.Load4(768 + q));
-        if (base.a <= 0) { if (j > 0) continue; base = float4(media, 1); }
-        float4 d = f - caratteri(base.rgb);
-        float p = dot(d, d);
-        p = 1 / (p * p * p + 1e-5);
-        somma += colora(c, asfloat(zone.Load4(q)), base.rgb) * p;
+    float3 v = lab(c.rgb), somma = 0;
+    float4 suo[3], sua[3]; // pezzo e primi due dettagli: colore di partenza e tinta
+    suo[0] = suo[1] = suo[2] = sua[0] = sua[1] = sua[2] = 0;
+    float tot = 0, cambia = 0;
+    for (uint j = 0; j < 5; j++) {
+        uint q = (z * 5 + j) * 16;
+        float4 t = asfloat(zone.Load4(q)), b = asfloat(zone.Load4(1280 + q));
+        if (b.a <= 0) { if (j > 0) continue; b = float4(media, 1); }
+        float3 d = v - b.xyz;
+        float p = d.x * d.x + 9 * dot(d.yz, d.yz); // la tinta conta piu' della luce
+        p = 1 / (p * p * p + 1e-9);
+        if (b.a > 1.5) { uint k = min((uint)(b.a - 1.5), 2); t = sua[k]; b.xyz = suo[k].xyz; }
+        if (j < 3) { suo[j] = b; sua[j] = t; }
+        somma += (t.a > 0 ? colora(v, t, b.xyz) : v) * p;
+        cambia += (t.a > 0) * p;
         tot += p;
     }
-    return somma / tot;
+    return cambia > 0 ? float4(da_lab(somma / tot), c.a) : c;
 }
 // Interfaccia: cambia solo le tinte blu, il resto (oro, bianco, rosso) rimane com'e'.
 // Il grigio azzurrato dei testi e' poco saturo e cambia poco; tinta.a = quanto cambiare.
@@ -158,6 +186,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         if (s.w >= 8) media = s.rgb / s.w;
     }
+    media = lab(media);
     float4 p[16];
     for (uint i = 0; i < 16; i++) {
         uint2 xy = min(id.xy * 4 + uint2(i & 3, i >> 2), uint2(larg, alt) - 1);
@@ -176,7 +205,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             [branch] if (blu == 2) {
                 uint2 u = uint2((float2(xy) + 0.5) / float2(larg, alt) * 512);
                 uint b = min(u.y, 511) * 512 + min(u.x, 511);
-                q = min(zone.Load(1536 + (b & ~3)) >> (8 * (b & 3)) & 255, 15);
+                q = min(zone.Load(2560 + (b & ~3)) >> (8 * (b & 3)) & 255, 15);
             }
             c = colora_zona(c, q, media);
         }

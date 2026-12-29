@@ -1,7 +1,7 @@
 //! Parti della skin mostrata e colore scelto per ognuna.
 use crate::{capelli, colore::{da_hex, hex, Rgb}, gioco::*, preset, scrivi, tinta, zone};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering::SeqCst},
@@ -53,7 +53,7 @@ fn etichetta(nome: &str) -> String {
     for (chiave, voce) in [
         ("hd", "Testa"), ("parts", "Dettagli"), ("other", "Dettagli"), ("cloth", "Vestiti"), ("robe", "Veste"), ("farbric", "Stoffa"), ("fabric", "Stoffa"), ("cape", "Mantello"), ("mantle", "Mantello"), ("head", "Testa"), ("cloak", "Mantello"), ("manteau", "Mantello"), ("hat", "Cappello"), ("hood", "Cappuccio"), ("helm", "Elmo"), ("mask", "Maschera"),
         ("face", "Volto"), ("hair", "Capelli"), ("beard", "Barba"), ("eyelash", "Ciglia"), ("eye", "Occhi"), ("upper", "Busto"), ("lower", "Gambe"), ("leg", "Gambe"),
-        ("arm", "Braccia"), ("hand", "Mani"), ("glove", "Guanti"), ("boot", "Stivali"), ("shoe", "Scarpe"), ("fur", "Pelliccia"), ("leather", "Cuoio"), ("bone", "Ossa"),
+        ("arm", "Braccia"), ("hand", "Mani"), ("glove", "Guanti"), ("boot", "Stivali"), ("shoe", "Scarpe"), ("fur", "Pelliccia"), ("braid", "Trecce"), ("stencil", "Decorazioni"), ("skin", "Pelle"), ("color", "Capelli"), ("leather", "Cuoio"), ("bone", "Ossa"),
         ("dress", "Veste"), ("skirt", "Gonna"), ("pattern", "Decorazioni"), ("quiver", "Faretra"), ("arrow", "Frecce"), ("metal", "Metallo"), ("feather", "Piume"), ("body", "Corpo"),
     ] {
         if z.contains(chiave) {
@@ -99,7 +99,7 @@ fn per_gruppo(c: &BTreeMap<String, Rgb>) -> Vec<(char, Rgb, usize)> {
     for (k, x) in c.iter().filter(|x| !x.0.contains('~') && !x.0.starts_with("c0010")) {
         let texture = k.split('#').next().unwrap();
         let gruppi: Vec<char> = match zone::di(texture) {
-            _ if k == "@capelli" => vec!['H'],
+            _ if k.starts_with('@') => capelli::CHIAVI.iter().filter(|x| x.0 == k && (x.2 != 'H' || k == "@capelli")).map(|x| x.2).collect(),
             Some(t) => (0..t.zone.len()).filter(|i| !k.contains('#') || chiave_zona(texture, t, *i) == *k).map(|i| t.zone[i].gruppo).collect(),
             None => vec![],
         };
@@ -149,7 +149,7 @@ pub fn tinte_bestia(nome: &str, c: &BTreeMap<String, Rgb>) -> Tinte {
         .flat_map(|i| {
             let k = chiave_zona(&nome, t, i);
             let suo = c.get(&k).copied().or(tutta).or_else(|| gruppi_bestia(t.zone[i].nome).iter().find_map(di_gruppo));
-            [suo, None, None]
+            [suo].into_iter().chain([None; zone::PER_ZONA - 1])
         })
         .collect();
     if v.iter().all(|x| x.is_none()) { vec![] } else { v }
@@ -234,7 +234,7 @@ pub fn texture(m: usize) -> Vec<Trama> {
     v
 }
 /// Nome con cui si salva il colore di una zona: quello della texture se e' tutta una zona, un numero distingue le omonime.
-/// Per i dettagli si aggiunge ~1 o ~2.
+/// Per i dettagli si aggiunge ~1, ~2...
 fn chiave_zona(nome: &str, t: &zone::Trama, i: usize) -> String {
     if t.zone.len() == 1 {
         return nome.into();
@@ -249,7 +249,7 @@ fn gruppo_di(etichetta: &str, nome: &str) -> char {
     }
     match etichetta {
         "Volto" | "Corpo" | "Pelle" | "Occhi" => 'P',
-        "Capelli" | "Barba" | "Ciglia" => 'H',
+        "Capelli" | "Barba" | "Ciglia" | "Trecce" => 'H',
         "Mantello" | "Cappello" | "Cappuccio" | "Veste" | "Gonna" | "Vestiti" | "Stoffa" | "Pelliccia" | "Decorazioni" => 'V',
         "Cuoio" | "Guanti" | "Stivali" | "Scarpe" => 'C',
         "Dettagli" | "Maschera" | "Ossa" | "Piume" => 'A',
@@ -276,17 +276,21 @@ pub fn elenca_modello(m: usize) -> Vec<Parte> {
     let capelli: Vec<&str> = capelli::trova(m).into_iter().map(|x| x.chiave).collect();
     voci(&nomi, &capelli)
 }
+#[cfg(test)]
+pub fn da_nomi(nomi: &[&str]) -> Vec<Parte> {
+    voci(nomi, &["@capelli"])
+}
 fn voci(nomi: &[&str], capelli: &[&str]) -> Vec<Parte> {
     // nome, gruppo, di che e' fatta, chiavi: la stessa cosa su due texture e' una voce sola
     type Voce = (String, char, &'static str, Vec<String>, Vec<(&'static str, Vec<String>)>);
     let mut v: Vec<Voce> = vec![];
-    let mut metti = |e: &str, g: char, f: &'static str, k: String, d: &[Rgb]| {
+    let mut metti = |e: &str, g: char, f: &'static str, k: String, d: &[Option<zone::Dettaglio>]| {
         let i = v.iter().position(|x| g != 'W' && x.0 == e && x.1 == g && x.2 == f).unwrap_or_else(|| {
             v.push((e.into(), g, f, vec![], vec![]));
             v.len() - 1
         });
-        for (j, c) in d.iter().enumerate() {
-            let (nome, k) = (zone::nome_colore(*c), format!("{k}~{}", j + 1));
+        for (j, c) in d.iter().enumerate().filter_map(|(j, d)| Some((j, d.filter(|d| !d.ombra)?.colore))) {
+            let (nome, k) = (zone::nome_colore(c), format!("{k}~{}", j + 1));
             match v[i].4.iter_mut().find(|x| x.0 == nome) {
                 Some(x) => x.1.push(k),
                 None => v[i].4.push((nome, vec![k])),
@@ -307,9 +311,9 @@ fn voci(nomi: &[&str], capelli: &[&str]) -> Vec<Parte> {
             }
         }
     }
-    for (k, e) in capelli::CHIAVI {
+    for (k, e, g) in capelli::CHIAVI {
         if capelli.contains(&k) {
-            metti(e, 'H', "", k.into(), &[]);
+            metti(e, g, "", k.into(), &[]);
         }
     }
     if crate::effetti::rediviva(nomi.iter().copied()) {
@@ -385,15 +389,85 @@ fn somigliante(k: &str, vecchie: &BTreeSet<String>) -> Option<String> {
 static SCELTE: Mutex<BTreeMap<(String, String), Rgb>> = Mutex::new(BTreeMap::new());
 /// Colore di ogni zona di una texture; vuoto = originale.
 pub type Tinte = Vec<Option<Rgb>>;
-/// risorsa -> colori gia' applicati o in arrivo.
-static APPLICATE: Mutex<Option<HashMap<usize, Tinte>>> = Mutex::new(None);
-/// risorsa -> da quando si vede.
-static VISTE: Mutex<Option<HashMap<usize, Instant>>> = Mutex::new(None);
 /// Una texture appena comparsa puo' non essere ancora arrivata sulla scheda video: copiarla subito darebbe un originale rovinato.
 const ATTESA: Duration = Duration::from_millis(150);
+/// Una texture del gioco, come si e' vista l'ultima volta.
+struct Vista {
+    da: Instant,
+    /// Chi l'ha vista (lo specchio o il mondo) e in quale suo giro.
+    giro: (usize, u64),
+    gx: usize,
+    nome: String,
+}
+/// Cosa si sa delle texture del gioco e cosa resta da fare, per indirizzo della risorsa.
+struct Registro {
+    /// Giri fatti dallo specchio e dal mondo.
+    giri: [u64; 2],
+    viste: BTreeMap<usize, Vista>,
+    /// Colori che hanno adesso; chi manca e' originale.
+    messi: BTreeMap<usize, Tinte>,
+    /// Lavori per la scheda video: per ogni texture conta solo l'ultimo.
+    coda: BTreeMap<usize, (usize, Lavoro)>,
+    in_corso: Option<(usize, Tinte)>,
+}
+static REGISTRO: (Mutex<Registro>, Condvar) = (Mutex::new(Registro::nuovo()), Condvar::new());
+impl Registro {
+    const fn nuovo() -> Self {
+        Registro { giri: [0; 2], viste: BTreeMap::new(), messi: BTreeMap::new(), coda: BTreeMap::new(), in_corso: None }
+    }
+    /// Si vede questa texture e la si vuole di questi colori: se non li ha gia' mette in coda il lavoro.
+    /// `tenuta`: ne abbiamo la copia originale, quindi il suo indirizzo non puo' essere passato a un'altra.
+    fn vuole(&mut self, chi: usize, gx: usize, r: usize, nome: &str, c: Tinte, ora: Instant, tenuta: bool) -> bool {
+        let giro = (chi, self.giri[chi]);
+        if !tenuta && !self.viste.get(&r).is_some_and(|v| v.gx == gx && v.nome == nome && v.giro.0 == chi && v.giro.1 + 1 >= giro.1) {
+            // se qui ce n'era una e' stata buttata: questa e' un'altra e deve ancora finire di arrivare
+            self.dimentica_una(r);
+        }
+        let v = self.viste.entry(r).or_insert_with(|| Vista { da: ora, giro, gx, nome: nome.into() });
+        v.giro = giro;
+        let adesso = match (self.coda.get(&r), &self.in_corso) {
+            (Some(x), _) => x.1.colori(),
+            (_, Some(x)) if x.0 == r => &x.1,
+            _ => self.messi.get(&r).map_or(&[][..], |x| x),
+        };
+        if adesso == c || ora - v.da < ATTESA {
+            return false;
+        }
+        self.coda.insert(r, (gx, if c.is_empty() { Lavoro::Originale } else { Lavoro::Skin(nome.into(), c) }));
+        true
+    }
+    fn prossimo(&mut self) -> Option<(usize, (usize, Lavoro))> {
+        let x = self.coda.pop_first()?;
+        self.in_corso = Some((x.0, x.1 .1.colori().to_vec()));
+        Some(x)
+    }
+    /// Com'e' andato il lavoro. Se non e' riuscito non si segna niente: rivedendo la texture si riprova.
+    fn finito(&mut self, r: usize, l: &Lavoro, esito: &Result<(), String>, ora: Instant) {
+        self.in_corso = None;
+        if esito.as_ref().is_err_and(|x| !x.contains("non gestit")) {
+            if let Some(v) = self.viste.get_mut(&r) {
+                v.da = ora;
+            }
+        } else if l.colori().is_empty() {
+            self.messi.remove(&r);
+        } else {
+            self.messi.insert(r, l.colori().to_vec());
+        }
+    }
+    fn dimentica_una(&mut self, r: usize) {
+        self.viste.remove(&r);
+        self.messi.remove(&r);
+        self.coda.remove(&r);
+    }
+    /// `via`: texture che il gioco ha buttato e di cui abbiamo appena lasciato la copia.
+    fn dimentica(&mut self, via: &[usize]) {
+        via.iter().for_each(|r| self.dimentica_una(*r));
+        let giri = self.giri;
+        self.viste.retain(|_, v| v.giro.1 == giri[v.giro.0]);
+    }
+}
 
-/// Lavori per la scheda video: per ogni texture conta solo l'ultimo.
-static CODA: (Mutex<BTreeMap<usize, Lavoro>>, Condvar) = (Mutex::new(BTreeMap::new()), Condvar::new());
+#[cfg_attr(test, derive(Clone))]
 pub enum Lavoro {
     Originale,
     /// Nome della texture e colore di ogni zona.
@@ -401,16 +475,30 @@ pub enum Lavoro {
     /// Solo le tinte blu, tranne che nelle zone indicate; poi i colori dei due compagni e il proprio, e dove stanno.
     Interfaccia(Option<Rgb>, tinta::Zone, [Option<Rgb>; 3], tinta::Zone),
 }
-pub fn in_coda(gx: usize, l: Lavoro) {
-    CODA.0.lock().unwrap().insert(gx, l);
-    CODA.1.notify_one();
+impl Lavoro {
+    fn colori(&self) -> &[Option<Rgb>] {
+        if let Lavoro::Skin(_, c) = self { c } else { &[] }
+    }
+}
+pub fn in_coda(gx: usize, r: usize, l: Lavoro) {
+    REGISTRO.0.lock().unwrap().coda.insert(r, (gx, l));
+    REGISTRO.1.notify_one();
 }
 
-/// Colori di una texture, tre per zona: il pezzo e i suoi due dettagli. Il colore di tutta la texture vale solo per i pezzi.
+/// Colori di una texture, per ogni zona il pezzo e poi i suoi dettagli. Il colore di tutta la texture vale solo per i pezzi.
 pub fn tinte(nome: &str, colore: impl Fn(&str) -> Option<Rgb>) -> Tinte {
     let tutta = colore(nome);
     let v: Tinte = match zone::di(nome) {
-        Some(t) => (0..t.zone.len()).map(|i| chiave_zona(nome, t, i)).flat_map(|k| [colore(&k).or(tutta), colore(&format!("{k}~1")), colore(&format!("{k}~2"))]).collect(),
+        Some(t) => (0..t.zone.len())
+            .flat_map(|i| {
+                let k = chiave_zona(nome, t, i);
+                // i colori salvati per le ombre non contano piu': seguono il pezzo
+                std::array::from_fn::<_, { zone::PER_ZONA }, _>(|j| match j {
+                    0 => colore(&k).or(tutta),
+                    _ => t.zone[i].dettagli[j - 1].filter(|d| !d.ombra).and_then(|_| colore(&format!("{k}~{j}"))),
+                })
+            })
+            .collect(),
         None => vec![tutta],
     };
     if v.iter().all(|x| x.is_none()) { vec![] } else { v }
@@ -419,7 +507,7 @@ pub fn tinte(nome: &str, colore: impl Fn(&str) -> Option<Rgb>) -> Tinte {
 pub fn compatta(c: BTreeMap<String, Rgb>) -> BTreeMap<String, Rgb> {
     let mut r = c.clone();
     for nome in c.keys().filter(|k| !k.contains('~')).filter_map(|k| k.split_once('#')).map(|x| x.0).collect::<BTreeSet<_>>() {
-        let t: Tinte = tinte(nome, |k| c.get(k).copied()).into_iter().step_by(3).collect();
+        let t: Tinte = tinte(nome, |k| c.get(k).copied()).into_iter().step_by(zone::PER_ZONA).collect();
         if let Some(Some(x)) = t.first().filter(|a| t.iter().all(|b| b == *a)) {
             r.retain(|k, _| k.contains('~') || k.split_once('#').is_none_or(|k| k.0 != nome));
             r.insert(nome.into(), *x);
@@ -461,7 +549,7 @@ pub fn scegli_parte(skin: &str, p: &Parte, c: Option<Rgb>) {
         scegli(skin, nome, c);
         // un gruppo che torna originale porta con se' anche i dettagli
         if c.is_none() && p.membri.len() > 1 {
-            (1..3).for_each(|j| scegli(skin, &format!("{nome}~{j}"), None));
+            (1..zone::PER_ZONA).for_each(|j| scegli(skin, &format!("{nome}~{j}"), None));
         }
     }
 }
@@ -616,22 +704,34 @@ pub fn usa_pronto(skin: &str, v: &[Parte], i: usize) {
         // I dettagli restano piu' chiari o piu' scuri come nell'originale, ma nella tinta del loro pezzo: niente macchie.
         let c = x.padre.and_then(|i| tinta(v[i].gruppo));
         for m in &x.membri {
-            let c = c.map(|c| sfuma(c, rapporto(m)));
+            // quelli che gia' seguono il pezzo lo fanno meglio da soli
+            let c = c.filter(|_| dettaglio(m).is_none_or(|(_, d)| d.segue.is_none())).map(|c| sfuma(c, rapporto(m)));
             scegli_parte(skin, &Parte { membri: vec![m.clone()], ..Parte::nuova(&x.etichetta, m) }, c);
         }
     }
 }
-/// Quanto un dettaglio (tex#Zona~1) e' piu' chiaro del suo pezzo.
+/// Il dettaglio di una chiave (tex#Zona~1) e la zona a cui appartiene.
+fn dettaglio(chiave: &str) -> Option<(&'static zone::Zona, zone::Dettaglio)> {
+    let (k, n) = chiave.rsplit_once('~')?;
+    let nome = k.split('#').next()?;
+    let t = zone::di(nome)?;
+    let z = &t.zone[(0..t.zone.len()).find(|i| chiave_zona(nome, t, *i) == k)?];
+    Some((z, (*z.dettagli.get(n.parse::<usize>().ok()?.checked_sub(1)?)?)?))
+}
+/// Il colore che una voce ha nel gioco; le categorie e le texture intere non ne hanno uno solo.
+pub fn originale(p: &Parte) -> Option<Rgb> {
+    let k = p.membri.first().filter(|_| p.apre.is_none() && p.gruppo != 'T')?;
+    if k.contains('~') {
+        return Some(dettaglio(k)?.1.colore);
+    }
+    let nome = k.split_once('#')?.0;
+    let t = zone::di(nome)?;
+    t.zone[(0..t.zone.len()).find(|i| chiave_zona(nome, t, *i) == *k)?].medio
+}
+/// Quanto un dettaglio e' piu' chiaro del suo pezzo.
 fn rapporto(chiave: &str) -> f32 {
     let luce = |c: Rgb| (c[0] as f32 * 0.299 + c[1] as f32 * 0.587 + c[2] as f32 * 0.114).max(12.0);
-    (|| {
-        let (k, n) = chiave.rsplit_once('~')?;
-        let nome = k.split('#').next()?;
-        let t = zone::di(nome)?;
-        let z = &t.zone[(0..t.zone.len()).find(|i| chiave_zona(nome, t, *i) == k)?];
-        Some(luce(*z.dettagli.get(n.parse::<usize>().ok()?.checked_sub(1)?)?) / luce(z.medio?))
-    })()
-    .unwrap_or(1.0)
+    dettaglio(chiave).and_then(|(z, d)| Some(luce(d.colore) / luce(z.medio?))).unwrap_or(1.0)
 }
 fn sfuma(c: Rgb, r: f32) -> Rgb {
     let r = r.powf(0.7).clamp(0.45, 1.6).min(255.0 / c.iter().copied().max().unwrap_or(1).max(1) as f32);
@@ -691,53 +791,34 @@ pub fn ricorda(p: PathBuf) {
 pub fn applica_modello(m: usize, capelli: bool) {
     let c = di(&chiave(m));
     let v: Vec<_> = texture(m).into_iter().map(|t| (tinte(&t.nome, |k| c.get(k).copied()), t.nome, t.gx)).collect();
-    porta(v);
+    porta(SPECCHIO, v);
     if capelli {
         capelli::porta(m, |k| c.get(k).copied(), &mut Default::default());
     }
 }
-/// Mette in coda solo le texture i cui colori sono cambiati.
-pub fn porta(v: Vec<(Tinte, String, usize)>) -> usize {
-    let mut n = 0;
-    let (mut fatte, mut viste) = (APPLICATE.lock().unwrap(), VISTE.lock().unwrap());
-    let (fatte, viste) = (fatte.get_or_insert_with(HashMap::new), viste.get_or_insert_with(HashMap::new));
+/// Chi guarda le texture: lo specchio e, quando e' chiuso, il mondo.
+pub const SPECCHIO: usize = 0;
+pub const MONDO: usize = 1;
+/// Un giro su tutte le texture che si vedono: mette in coda quelle i cui colori sono cambiati e dice quante sono.
+pub fn porta(chi: usize, v: Vec<(Tinte, String, usize)>) -> usize {
+    let (mut n, ora) = (0, Instant::now());
+    let mut reg = REGISTRO.0.lock().unwrap();
+    reg.giri[chi] += 1;
     for (c, nome, gx) in v {
         let Some(r) = tinta::risorsa(gx) else { continue };
-        let da = *viste.entry(r).or_insert_with(Instant::now);
-        if fatte.get(&r).map_or(&[][..], |x| x) == c || da.elapsed() < ATTESA {
-            continue;
-        }
-        if c.is_empty() {
-            fatte.remove(&r);
-            in_coda(gx, Lavoro::Originale);
-        } else {
-            fatte.insert(r, c.clone());
-            in_coda(gx, Lavoro::Skin(nome, c));
-        }
-        n += 1;
+        n += reg.vuole(chi, gx, r, &nome, c, ora, tinta::tenuta(r)) as usize;
+    }
+    drop(reg);
+    if n > 0 {
+        REGISTRO.1.notify_one();
     }
     n
 }
-/// Non riuscita: al prossimo giro si riprova.
-fn riprova(gx: usize) {
-    if let (Some(r), Some(f), Some(v)) = (tinta::risorsa(gx), APPLICATE.lock().unwrap().as_mut(), VISTE.lock().unwrap().as_mut()) {
-        f.remove(&r);
-        v.insert(r, Instant::now());
-    }
-}
 /// Dimentica le texture che il gioco ha gia' buttato: ne liberiamo anche la nostra copia.
 fn pulisci() {
-    let mut fatte = APPLICATE.lock().unwrap();
     let via = tinta::libera();
     crate::ui::dimentica(&via);
-    for r in &via {
-        if let Some(f) = fatte.as_mut() {
-            f.remove(r);
-        }
-        if let Some(v) = VISTE.lock().unwrap().as_mut() {
-            v.remove(r);
-        }
-    }
+    REGISTRO.0.lock().unwrap().dimentica(&via);
     if !via.is_empty() {
         scrivi(&format!("[tinta] liberate {} texture non piu' usate", via.len()));
     }
@@ -748,26 +829,32 @@ pub fn di(skin: &str) -> BTreeMap<String, Rgb> {
 }
 pub fn avvia() {
     std::thread::spawn(|| loop {
-        let (gx, l) = {
-            let mut q = CODA.0.lock().unwrap();
+        let (r, (gx, l)) = {
+            let mut q = REGISTRO.0.lock().unwrap();
             loop {
-                if let Some(x) = q.pop_first() {
+                if let Some(x) = q.prossimo() {
                     break x;
                 }
-                q = CODA.1.wait(q).unwrap();
+                q = REGISTRO.1.wait(q).unwrap();
             }
         };
-        if let Err(x) = tinta::ricolora(gx, &l) {
-            static DETTI: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-            let nome = if let Lavoro::Skin(n, _) = &l { n.as_str() } else { "" };
-            if DETTI.lock().unwrap().insert(format!("{nome} {x}")) {
-                scrivi(&format!("[tinta] {gx:#x} {nome}: {x}"));
-            }
-            if !nome.is_empty() && !x.contains("non gestit") {
-                riprova(gx);
-            }
+        let esito = esegui(tinta::risorsa(gx), r, || tinta::ricolora(r, &l));
+        REGISTRO.0.lock().unwrap().finito(r, &l, &esito, Instant::now());
+        let Err(x) = esito else { continue };
+        static DETTI: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+        let nome = if let Lavoro::Skin(n, _) = &l { n.as_str() } else { "" };
+        if x != CAMBIATA && DETTI.lock().unwrap().insert(format!("{nome} {x}")) {
+            scrivi(&format!("[tinta] {gx:#x} {nome}: {x}"));
+        }
+        if !x.contains("non gestit") {
+            crate::ui::riprova(r, matches!(l, Lavoro::Originale));
         }
     });
+}
+const CAMBIATA: &str = "cambiata mentre aspettava";
+/// Mentre il lavoro aspettava, il gioco puo' aver messo un'altra texture al suo posto: quei colori non sono i suoi.
+fn esegui(adesso: Option<usize>, r: usize, fai: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    if adesso == Some(r) { fai() } else { Err(CAMBIATA.into()) }
 }
 
 #[cfg(test)]
@@ -786,14 +873,14 @@ mod prove {
         c.insert("@capelli".into(), [9, 9, 9]);
         let p = PRONTI[0];
         let t = tinte_bestia("c0010_a", &c);
-        assert_eq!([t[0], t[3], t[6], t[12]], [Some(p.1), Some(p.2), Some(p.3), None]);
+        assert_eq!([0, 1, 2, 4].map(|i| t[i * zone::PER_ZONA]), [Some(p.1), Some(p.2), Some(p.3), None]);
         assert_eq!((tinte_bestia("c0010_shoulder_horn_a", &c)[0], tinte_bestia("c0010_fur_a", &c)[0]), (Some(p.3), Some([9, 9, 9])));
         // fiamme: tinta dei vestiti ma ben accesa; senza colori restano del gioco
         let f = colore_effetto(crate::effetti::FIAMME, &c).unwrap();
         assert!(f[0] > 200 && f[1] < 90 && f[2] < 110, "{f:?}");
         assert_eq!(colore_effetto(crate::effetti::FIAMME, &BTreeMap::new()), None);
         c.insert("c0010_a#Bocca".into(), [4; 3]);
-        assert_eq!(tinte_bestia("C0010_a", &c)[12], Some([4; 3]));
+        assert_eq!(tinte_bestia("C0010_a", &c)[4 * zone::PER_ZONA], Some([4; 3]));
         let v = voci(&[&[skin][..], &BESTIA].concat(), &[]);
         assert_eq!(v.iter().filter(|p| p.gruppo == 'B').map(|p| p.etichetta.as_str()).collect::<Vec<_>>(), ["Abilità", "Pelliccia della bestia", "Zampe e coda", "Maschera della bestia", "Cresta", "Bocca", "Criniera", "Corna", "Base delle corna"]);
         assert!(crate::misure::NOMI.contains(&"Abilità"));
@@ -839,9 +926,9 @@ mod prove {
         scegli_parte(k, prendi("Guanti"), None);
         assert_eq!((scelta(k, prendi("Guanti")), scelta(k, prendi("Corazza")), scelta(k, prendi("Tutta la skin"))), (None, Some([1, 2, 3]), None));
         let t = tinte("BD_M_5000_a", |n| di(k).get(n).copied());
-        assert!(t.len() > 24 && t.iter().step_by(3).filter(|x| x.is_none()).count() == 1);
+        assert!(t.len() > 24 && t.iter().step_by(zone::PER_ZONA).filter(|x| x.is_none()).count() == 1);
         // i dettagli restano com'erano quando si colora il pezzo, e si scelgono da soli
-        assert!(t.iter().enumerate().all(|(i, x)| i % 3 == 0 || x.is_none()));
+        assert!(t.iter().enumerate().all(|(i, x)| i % zone::PER_ZONA == 0 || x.is_none()));
         let d = v.iter().find(|p| p.padre.is_some()).expect("nessun dettaglio");
         scegli_parte(k, d, Some([5; 3]));
         assert_eq!((scelta(k, d), scelta(k, &v[d.padre.unwrap()]) == Some([5; 3])), (Some([5; 3]), false));
@@ -860,6 +947,92 @@ mod prove {
         }
         scegli_parte(k, prendi("Tutta la skin"), None);
         assert!(di(k).is_empty() && tinte("BD_M_5000_a", |n| di(k).get(n).copied()).is_empty());
+    }
+    /// Un gioco finto che cambia skin in fretta: butta le texture e ne carica altre, spesso agli stessi indirizzi.
+    /// Alla fine ogni texture deve avere i colori della sua skin, partendo da un originale arrivato per intero.
+    #[test]
+    fn cambi_veloci() {
+        struct Tex {
+            r: usize,
+            nome: String,
+            arriva: u64,
+        }
+        #[derive(Clone, Default)]
+        struct Foglio {
+            nome: String,
+            messi: Tinte,
+            rovinata: bool,
+        }
+        let mut caso = 12345u64;
+        let mut tira = |n: u64| {
+            caso = caso.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (caso >> 33) % n
+        };
+        let inizio = Instant::now();
+        let (mut sbagliate, mut rovinate, mut quante, mut colorate) = (0, 0, 0, 0);
+        for _ in 0..4000 {
+            let mut reg = Registro::nuovo();
+            let (mut video, mut tenute) = (BTreeMap::<usize, Foglio>::new(), BTreeSet::<usize>::new());
+            let (mut libere, mut modello): (Vec<usize>, Vec<(usize, Tex)>) = ((1..60).rev().collect(), vec![]);
+            let (mut skin, mut ms) = (0, 0);
+            // colore scelto per ogni skin, che cambia anche mentre la si guarda; 0 = originale
+            let mut scelto = [0, 1, 1, 1u8];
+            let voluti = |scelto: &[u8; 4], skin: u64, k: usize| if scelto[skin as usize] == 0 { vec![] } else { vec![Some([skin as u8, k as u8, scelto[skin as usize]])] };
+            for giro in 0..120 {
+                ms += 66;
+                if modello.is_empty() {
+                    skin = tira(4);
+                    for k in 0..6 {
+                        let (r, nome) = (libere.pop().unwrap(), format!("BD_M_5{skin}00[{k}]_a"));
+                        video.insert(r, Foglio { nome: nome.clone(), ..Default::default() });
+                        modello.push((1000 + k, Tex { r, nome, arriva: ms + tira(120) }));
+                    }
+                } else if giro < 45 && tira(3) == 0 {
+                    // il gioco butta la skin: torna libero solo l'indirizzo di chi non teniamo noi
+                    libere.extend(modello.drain(..).map(|x| x.1.r).filter(|r| !tenute.contains(r)));
+                }
+                if tira(20) == 0 {
+                    let via: Vec<usize> = tenute.iter().copied().filter(|r| modello.iter().all(|x| x.1.r != *r)).collect();
+                    via.iter().for_each(|r| assert!(tenute.remove(r)));
+                    reg.dimentica(&via);
+                    libere.extend(via);
+                }
+                if giro < 45 && tira(6) == 0 {
+                    scelto[tira(4) as usize] = tira(3) as u8;
+                }
+                let ora = inizio + Duration::from_millis(ms);
+                reg.giri[0] += 1;
+                for (k, (gx, t)) in modello.iter().enumerate() {
+                    reg.vuole(0, *gx, t.r, &t.nome, voluti(&scelto, skin, k), ora, tenute.contains(&t.r));
+                }
+                // la scheda video e' lenta: pochi lavori per giro, e ogni tanto uno non riesce
+                for _ in 0..tira(4) {
+                    let Some((r, (gx, l))) = reg.prossimo() else { break };
+                    let adesso = modello.iter().find(|x| x.0 == gx).map(|x| (x.1.r, x.1.arriva));
+                    let esito = esegui(adesso.map(|x| x.0), r, || {
+                        if tira(10) == 0 {
+                            return Err("scheda video occupata".into());
+                        }
+                        let f = video.get_mut(&r).unwrap();
+                        f.rovinata |= tenute.insert(r) && ms < adesso.unwrap().1;
+                        if let Lavoro::Skin(n, _) = &l {
+                            assert_eq!(*n, f.nome, "colori di un'altra skin");
+                        }
+                        f.messi = l.colori().to_vec();
+                        colorate += 1;
+                        Ok(())
+                    });
+                    reg.finito(r, &l, &esito, ora);
+                }
+            }
+            for (k, (_, t)) in modello.iter().enumerate() {
+                quante += 1;
+                sbagliate += (video[&t.r].messi != voluti(&scelto, skin, k)) as usize;
+                rovinate += video[&t.r].rovinata as usize;
+            }
+        }
+        assert_eq!((sbagliate, rovinate), (0, 0), "su {quante} texture");
+        assert!(quante > 20_000 && colorate > 30_000, "{quante} {colorate}");
     }
     #[test]
     fn colori_ritrovati() {

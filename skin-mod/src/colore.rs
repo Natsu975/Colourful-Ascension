@@ -23,6 +23,35 @@ pub fn in_hsv(c: Rgb) -> (f32, f32, f32) {
     };
     (h / 6.0, if v == 0.0 { 0.0 } else { d / v }, v)
 }
+/// OKLab: luce e tinta come si vedono, uguali sul chiaro e sullo scuro.
+pub fn lab(c: Rgb) -> [f32; 3] {
+    let [r, g, b] = c.map(|x| {
+        let x = x as f32 / 255.0;
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    });
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s]
+}
+/// Fin dove si puo' schiarire un colore (luce OKLab) prima che sbiadisca: il rosso resta rosso e non diventa rosa.
+pub fn vivo(c: Rgb) -> f32 {
+    let m = c.iter().copied().max().unwrap() as f32 / 255.0;
+    let m = if m <= 0.04045 { m / 12.92 } else { ((m + 0.055) / 1.055).powf(2.4) };
+    (lab(c)[0].max(0.02) / m.max(1e-4).cbrt()).clamp(0.02, 1.0)
+}
+/// Quanto due colori sono diversi: la tinta conta piu' della luce, come nello shader.
+pub fn distanza(a: Rgb, b: Rgb) -> f32 {
+    let (a, b) = (lab(a), lab(b));
+    (a[0] - b[0]).powi(2) + 9.0 * ((a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2))
+}
+/// Solo un'ombra o una sfumatura dello stesso colore, non una tinta diversa.
+pub fn sfumatura(a: Rgb, b: Rgb) -> bool {
+    let (a, b) = (lab(a), lab(b));
+    // fra colori quasi neri la tinta non si distingue: un blu scurissimo su grigio scuro e' solo ombra
+    let limite = if a[0].max(b[0]) < 0.32 { 0.06 } else { 0.05 };
+    (a[0] - b[0]).abs() < 0.25 && (a[1] - b[1]).hypot(a[2] - b[2]) < limite
+}
 pub fn hex(c: Rgb) -> String {
     format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
 }

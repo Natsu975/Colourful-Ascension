@@ -1793,6 +1793,74 @@ mod prove {
             raggiunge(&mut s, "ospite");
         }
     }
+    /// Mosse a caso con mouse, tastiera, controller e ricerca mescolati: niente si rompe, si copre o esce, e quello
+    /// che si salva si rilegge uguale.
+    #[test]
+    fn mosse_a_caso() {
+        let mut n = 0x9e37_79b9_7f4a_7c15u64;
+        let mut caso = move |k: usize| {
+            n ^= n << 13;
+            n ^= n >> 7;
+            n ^= n << 17;
+            (n >> 20) as usize % k
+        };
+        for giro in 0..12 {
+            let ospite = [None, Some(true), Some(false)][giro % 3];
+            let mut a = Aperta::nuova(pronto(Some(Motore { fase: "pronta".into(), messaggio: String::new(), ospite })), (0.0, 0.0));
+            a.col_mouse(crate::mouse::Mouse { x: 0.0, y: 0.0, sinistro: false, destro: false }, false, 0);
+            for passo in 0..400 {
+                match caso(8) {
+                    0..=3 if a.s.scrive => match caso(6) {
+                        0 => a.s.finito_di_scrivere(),
+                        1 => a.s.torna(),
+                        2 => a.s.digita('\u{8}'),
+                        _ => a.s.digita(['a', 'e', 'r', ' ', 's', '1'][caso(6)]),
+                    },
+                    0..=3 => {
+                        let t = 1 << [0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8, 9, 10, 11][caso(14)];
+                        // salvare scriverebbe un file: si controlla solo cosa si salverebbe
+                        let f = if caso(2) == 0 { Fonte::Tastiera } else { Fonte::Controller };
+                        if t != fuoco::A || a.s.fuoco != Some(Az::Conferma) {
+                            a.fai(f, t);
+                        } else if let Some(x) = a.s.tasti(t) {
+                            assert_eq!(Scelta::da(&x.testo(&a.s.c), &a.s.c).unwrap(), x);
+                            a.s.salvato(Ok(()));
+                        }
+                    }
+                    4 | 5 => {
+                        let v = a.s.finale();
+                        let (r, z) = v.zone[caso(v.zone.len())];
+                        if z != Az::Conferma {
+                            fermo(&mut a.s);
+                            let m = |sinistro, destro| crate::mouse::Mouse { x: r[0] + r[2] / 2.0, y: r[1] + r[3] / 2.0, sinistro, destro };
+                            let destro = caso(8) == 0;
+                            a.col_mouse(m(!destro, destro), true, 0);
+                            a.col_mouse(m(false, false), false, 0);
+                        }
+                    }
+                    6 => a.col_mouse(crate::mouse::Mouse { x: 700.0, y: 600.0, sinistro: false, destro: false }, false, caso(9) as i32 - 4),
+                    _ => {
+                        a.s.avanza(0.1);
+                    }
+                }
+                let s = &mut a.s;
+                if passo % 4 == 0 {
+                    fermo(s);
+                    controlla(s, "a caso");
+                    if let (Some(Az::Riga(i)), true) = (s.fuoco, s.coi_tasti()) {
+                        assert!(s.vista().zone.iter().any(|z| z.1 == Az::Riga(i)), "riga {i} non in vista: {} righe, da {}", s.righe().len(), s.scorri);
+                    }
+                }
+                assert!(s.posto < s.s.armi.len() && s.posto_effetto < 3 && s.tipo < s.c.tipi.len());
+                if let Some(b) = s.s.boss.and_then(|b| s.c.boss(b)) {
+                    assert!(b.difficolta.contains(&s.s.difficolta));
+                }
+                let mut pulita = s.s.clone();
+                pulita.sistema(&s.c);
+                assert_eq!(pulita, s.s, "la scelta contiene cose non ammesse");
+            }
+        }
+    }
     /// ANTEPRIMA = cartella: scrive com'e' la schermata, per strumenti/vedi.py.
     #[test]
     fn anteprima_arena() {

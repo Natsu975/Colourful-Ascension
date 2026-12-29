@@ -34,6 +34,7 @@ Nella lista delle spedizioni c'è la voce **Arena**: scegli contro chi combatter
 - **Passive:** quelle che si scelgono dopo i boss, e i conteggi (galere, invasori, torri), che valgono solo con la loro reliquia addosso
 - **3 o 6 reliquie:** porti quelle che hai già sul personaggio *(sei: ancora da provare)*
 - **Vite infinite:** un tasto in alto le accende e le spegne; a terra ti rialzi da solo *(ancora da provare)*
+- **Svuota tutto:** un tasto solo toglie boss, difficoltà, armi e passive; premuto di nuovo rimette com'era
 - Non è una caccia: niente premi, e alla fine si torna subito alla Tavola Rotonda, senza schermate *(ancora da provare)*
 - In gruppo ognuno sceglie le sue armi e il suo livello; boss e difficoltà sono di chi ospita. Si incontra solo chi parte dall'Arena con la stessa versione della mod *(in gruppo è ancora da provare)*
 

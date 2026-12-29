@@ -102,6 +102,8 @@ pub enum Az {
     Posto(usize),
     TutteCasuali,
     Svuota,
+    /// Via tutte le scelte, di ogni menu; premuto di nuovo le rimette.
+    SvuotaTutto,
     Lato(Lato),
     /// Tipo di arma o categoria di effetti: prima, elenco, dopo.
     Giro(i32),
@@ -162,6 +164,8 @@ pub struct Stato {
     c: Catalogo,
     s: Scelta,
     salvata: Scelta,
+    /// Com'era prima di "Svuota tutto".
+    svuotata: Option<Scelta>,
     motore: Option<Motore>,
     menu: Option<usize>,
     categoria: usize,
@@ -201,6 +205,7 @@ impl Stato {
         let s = scelta.unwrap_or_else(|| Scelta::vuota(&c));
         let mut r = Stato {
             salvata: s.clone(),
+            svuotata: None,
             s,
             motore,
             menu: None,
@@ -437,6 +442,33 @@ impl Stato {
     }
     fn cambiata(&self) -> bool {
         self.s != self.salvata
+    }
+    /// Senza nessuna scelta. Boss e difficolta' restano se li decide chi ospita.
+    fn da_zero(&self) -> Scelta {
+        let mut v = Scelta::vuota(&self.c);
+        if self.solo_ospite() {
+            (v.boss, v.segue, v.difficolta) = (self.s.boss, self.s.segue, self.s.difficolta);
+        }
+        v
+    }
+    /// Appena svuotato tutto: si puo' ancora rimettere com'era.
+    fn si_rimette(&self) -> bool {
+        self.svuotata.is_some() && self.s == self.da_zero()
+    }
+    fn svuota_tutto(&mut self) {
+        let zero = self.da_zero();
+        let (nuova, prima, dice) = if self.si_rimette() {
+            (self.svuotata.take().unwrap_or(zero), None, "Tutto rimesso com'era")
+        } else if self.s == zero {
+            return self.dice("È già tutto vuoto");
+        } else {
+            (zero, Some(self.s.clone()), "Svuotato tutto. Premi «Rimetti» per tornare com'era")
+        };
+        self.allarga(None);
+        (self.s, self.svuotata) = (nuova, prima);
+        (self.categoria, self.posto, self.lato, self.posto_potere, self.posto_effetto) = (0, 0, Lato::Arma, 0, 0);
+        self.vai(Az::SvuotaTutto);
+        self.dice(dice);
     }
     fn arma(&self) -> Option<&Arma> {
         match self.s.armi[self.posto] {
@@ -901,6 +933,7 @@ impl Stato {
                 self.s.rarita.fill(Rarita::Sua);
                 self.al_posto();
             }
+            Az::SvuotaTutto => self.svuota_tutto(),
             Az::Lato(l) => {
                 self.lato = l;
                 self.al_posto();
@@ -1045,6 +1078,7 @@ impl Stato {
                 let i = if let Some(Az::Posto(i) | Az::VuotaPosto(i)) = self.fuoco { i } else { self.posto };
                 return self.usa(Az::VuotaPosto(i));
             }
+            return self.usa(Az::SvuotaTutto);
         } else if m & (fuoco::LB | RB) != 0 {
             let avanti = m & RB != 0;
             self.allarga(Some(match self.menu {
@@ -1606,7 +1640,9 @@ impl Stato {
             Some(3) => v.push((vec![t.lt, t.rt], "Gruppo")),
             _ => {}
         }
-        if self.menu == Some(2) && self.s.modo == SCELTE && self.s.armi[self.posto] != Posto::Vuoto {
+        if self.menu != Some(2) || self.s.modo != SCELTE {
+            v.push((vec![t.x], if self.si_rimette() { "Rimetti" } else { "Svuota tutto" }));
+        } else if self.s.armi[self.posto] != Posto::Vuoto {
             v.push((vec![t.x], "Svuota il posto"));
         }
         v.push((vec![t.y], "Salva"));
@@ -1628,6 +1664,10 @@ impl Stato {
             z.cornice(P::Bottone, r);
             z.centro(r, 19.0, "Salva");
             z.zone.push((r, Az::Salva));
+            let r = [r[0] - 12.0 - 180.0, r[1], 180.0, r[3]];
+            z.cornice(P::Bottone, r);
+            z.centro(r, 19.0, if self.si_rimette() { "Rimetti" } else { "Svuota tutto" });
+            z.zone.push((r, Az::SvuotaTutto));
             self.vite(&mut z, [r[0] - 40.0, r[1], r[3]]);
             z.linea(P::Linea, x + 24.0, y + 70.0, w - 48.0);
             let (fine, k) = (self.larghezze_finali(), morbido(t));
@@ -2201,6 +2241,54 @@ mod prove {
                 assert!(s.s.respawn == si && s.avviso.contains(if si { "accese" } else { "spente" }));
             }
         }
+    }
+    /// Da ogni menu, col clic o col tasto X: via tutto, e di nuovo per rimettere.
+    #[test]
+    fn svuota_tutto_e_rimetti() {
+        let mut s = pronto(None);
+        for m in [None, Some(0), Some(1), Some(2), Some(3)] {
+            for tasto in [false, true] {
+                s.fonte = if tasto { Fonte::Controller } else { Fonte::Mouse };
+                let a = con_effetti(&mut s);
+                let boss = s.c.boss.iter().find(|b| b.difficolta.len() > 2).unwrap().id;
+                (s.s.boss, s.s.difficolta, s.s.livello, s.s.confermate) = (Some(boss), 2, 3, true);
+                (s.s.armi[4], s.s.effetti[4][0], s.posto) = (Posto::Arma(a), Some(0), 4);
+                (s.s.conteggi[0], s.s.sei_reliquie, s.s.respawn) = (2, true, true);
+                s.s.passive = s.passive.iter().take(2).map(|p| p.id).collect();
+                let prima = s.s.clone();
+                s.allarga(m);
+                raggiunge(&mut s, &format!("prima di svuotare {m:?}"));
+                s.fonte = if tasto { Fonte::Controller } else { Fonte::Mouse };
+                s.fuoco = Some(Az::Capo(m.unwrap_or(0)));
+                // nelle armi il tasto X svuota un posto solo: li' si usa il bottone
+                let preme = |s: &mut Stato| if tasto && m != Some(2) { s.tasti(fuoco::X) } else { s.usa(Az::SvuotaTutto) };
+                assert!(preme(&mut s).is_none());
+                assert_eq!(s.s, Scelta::vuota(&s.c), "{m:?}");
+                assert!(s.menu.is_none() && s.posto == 0 && s.si_rimette() && s.cambiata() && !s.s.manca().is_empty());
+                raggiunge(&mut s, &format!("svuotato {m:?}"));
+                assert!(preme(&mut s).is_none());
+                assert_eq!(s.s, prima, "{m:?}");
+                assert!(!s.si_rimette());
+            }
+        }
+        // cambiata una cosa, il bottone torna a svuotare; e su tutto vuoto non fa niente
+        s.usa(Az::SvuotaTutto);
+        s.usa(Az::Livello(2));
+        assert!(!s.si_rimette());
+        s.usa(Az::SvuotaTutto);
+        assert!(s.s == Scelta::vuota(&s.c) && s.si_rimette());
+        s.svuotata = None;
+        s.usa(Az::SvuotaTutto);
+        assert!(s.avviso.contains("già") && s.s == Scelta::vuota(&s.c));
+    }
+    /// In gruppo il boss lo decide chi ospita: svuotando le proprie scelte non si tocca.
+    #[test]
+    fn svuotare_non_tocca_chi_ospita() {
+        let mut s = pronto(Some(Motore { ospite: Some(false), ..Motore::default() }));
+        let boss = s.c.boss[0].id;
+        (s.s.boss, s.s.difficolta, s.s.livello) = (Some(boss), 1, 4);
+        s.usa(Az::SvuotaTutto);
+        assert_eq!((s.s.boss, s.s.difficolta, s.s.livello), (Some(boss), 1, s.c.livelli));
     }
     /// Nel terzo posto ci sono solo i malus, negli altri due solo i bonus. Le scelte di prima si rimettono a posto.
     #[test]

@@ -143,6 +143,8 @@ fn scrivi_stato(t: &str) -> std::io::Result<()> {
 static PARTITA: AtomicBool = AtomicBool::new(false);
 /// Come `PARTITA`, ma resta anche mentre la spedizione si chiude: cambia solo alla partenza dopo.
 static ULTIMA: AtomicBool = AtomicBool::new(false);
+/// La spedizione che parte, o si gioca, e' in solitaria.
+static SOLI: AtomicBool = AtomicBool::new(false);
 static PRONTO: AtomicBool = AtomicBool::new(false);
 static SCELTA: Mutex<Option<Mia>> = Mutex::new(None);
 /// Il salto c'e': senza, dal bottone dell'arena partirebbe una spedizione normale.
@@ -203,7 +205,8 @@ pub fn dall_arena() -> bool {
     ULTIMA.load(SeqCst)
 }
 /// La spedizione che sta per partire e' quella dell'arena, o una normale.
-pub fn parte(arena: bool) {
+pub fn parte(arena: bool, soli: bool) {
+    SOLI.store(soli, SeqCst);
     ULTIMA.store(arena, SeqCst);
     if PARTITA.swap(arena, SeqCst) != arena {
         scrivi(&format!("[motore] prossima spedizione: {}", if arena { "arena" } else { "normale" }));
@@ -216,6 +219,33 @@ struct Fatto {
     sfida: Option<Sfida>,
     consegnato: bool,
     respawn: bool,
+}
+/// Cosa fare degli interruttori del gruppo quando non si e' partiti dal bottone dell'arena.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Gruppo {
+    /// Resti di un'arena di prima.
+    Spegni,
+    /// Forse li sta accendendo un compagno, un pezzo alla volta: `ARENA` arriva per ultimo.
+    Aspetta,
+    /// Un compagno porta tutti nell'arena: succede a chi in squadra ha premuto solo "Pronto".
+    Segui,
+}
+fn del_compagno(soli: bool, spedizione: bool, arena: bool) -> Gruppo {
+    match (soli || !spedizione, arena) {
+        (true, _) => Gruppo::Spegni,
+        (_, false) => Gruppo::Aspetta,
+        _ => Gruppo::Segui,
+    }
+}
+/// Da qui in poi e' come essere partiti dall'arena, ma boss e difficolta' sono del compagno.
+fn segui() {
+    scrivi("[motore] un compagno porta la squadra nell'arena");
+    *SCELTA.lock().unwrap() = None;
+    if let Some(c) = la_mia() {
+        regole::reliquie(c.sei_reliquie);
+    }
+    ULTIMA.store(true, SeqCst);
+    PARTITA.store(true, SeqCst);
 }
 /// Una spedizione normale non deve trovare niente di acceso da un'arena di prima: a fine giorno 3 porterebbe al Colosseo.
 /// Gli interruttori che usa anche il gioco non si toccano.
@@ -251,12 +281,16 @@ fn passo(fatto: &mut Fatto) {
         consegna::lascia_stare();
         *fatto = Fatto { visto: fatto.visto, ..Default::default() };
     }
+    if g != 0 && !PARTITA.load(SeqCst) {
+        match del_compagno(SOLI.load(SeqCst), c(SPEDIZIONE), c(ARENA)) {
+            Gruppo::Spegni => spegni_gruppo(g),
+            Gruppo::Aspetta => {}
+            Gruppo::Segui => segui(),
+        }
+    }
     let partita = PARTITA.load(SeqCst);
     if g != 0 {
         accendi(g, SCELTA.lock().unwrap().filter(|_| partita));
-        if !partita {
-            spegni_gruppo(g);
-        }
     }
     let v = Visto { partita, arena: c(ARENA), spedizione: c(SPEDIZIONE), salto: c(SALTO), boss: c(DAL_BOSS) };
     let dentro = v.arena && v.spedizione;
@@ -384,6 +418,14 @@ mod prove {
         spegni_gruppo(b);
         let restano: Vec<u32> = suoi.iter().copied().filter(|n| visti(*n)).collect();
         assert_eq!(restano, [ARRIVATI, SPEDIZIONE, SALTO, DAL_BOSS]);
+    }
+    /// Chi preme solo "Pronto" va dove lo porta il capo; da soli e alla Tavola Rotonda si spengono i resti.
+    #[test]
+    fn segue_il_capo() {
+        for arena in [false, true] {
+            assert_eq!([(true, true), (true, false), (false, false)].map(|(soli, sped)| del_compagno(soli, sped, arena)), [Gruppo::Spegni; 3]);
+        }
+        assert_eq!((del_compagno(false, true, false), del_compagno(false, true, true)), (Gruppo::Aspetta, Gruppo::Segui));
     }
     /// Gli interruttori sono gli stessi che copia lo script degli eventi.
     #[test]

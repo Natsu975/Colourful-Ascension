@@ -198,9 +198,32 @@ pub fn nella_lista(riga: u32) -> bool {
     let d = SOTTO.load(SeqCst);
     d != 0 && aperte(d).contains(&riga)
 }
-/// Il bottone "Avvia spedizione" del gioco (0x9eebe0), coi bersagli scelti dal motore. Le domande, l'attesa dei compagni e
-/// l'annullamento restano quelli del gioco.
+/// Il gestore della ricerca: +0xa8 si e' in squadra, +0xba si e' il capo, +0x1c6 il bottone non risponde.
+fn squadra(d: usize) -> Option<bool> {
+    let g = leggi(d + 0xfc0);
+    (d != 0 && g != 0 && leggi(g + 0xa8) & 0xff != 0).then(|| leggi(g + 0xb8) >> 16 & 0xff != 0)
+}
+/// Cosa fa adesso il bottone in fondo alla lista, come in 0x9eb570: 0 avvia, 1 annulla la ricerca; in squadra 2 pronto,
+/// 3 non piu' pronto. La squadra parte solo quando sono pronti tutti, capo compreso: "Avvia" non la fa partire.
+fn bottone(modo: u32, fermo: bool) -> Option<usize> {
+    match modo {
+        0 if !fermo => Some(0x9eebe0),
+        2 if !fermo => Some(0x9ed090),
+        _ => None,
+    }
+}
+/// Il bottone "Avvia spedizione" del gioco, o "Pronto" se si e' in squadra, coi bersagli scelti dal motore. Le domande,
+/// l'attesa dei compagni e l'annullamento restano quelli del gioco.
 unsafe fn parti(d: usize) {
+    let modo = leggi(d + 0x19c8) as u32;
+    let Some(premi) = bottone(modo, leggi(leggi(d + 0xfc0) + 0x1c0) >> 48 & 0xff != 0) else {
+        return scrivi(&format!("[arena] il bottone del gioco e' occupato ({modo}): non si parte"));
+    };
+    if squadra(d) == Some(false) {
+        // spedizione, boss e difficolta' sono del capo: da qui contano solo armi e livello, gia' salvati
+        scrivi("[arena] pronto, decide il capo della squadra");
+        return f::<unsafe extern "system" fn(usize)>(premi)(d);
+    }
     let bersagli = crate::motore::bersagli(&aperte(d));
     if bersagli.is_empty() {
         return scrivi("[arena] lista delle spedizioni vuota: non si parte");
@@ -219,9 +242,9 @@ unsafe fn parti(d: usize) {
             f::<unsafe extern "system" fn(usize, usize, *const u32)>(0x1ddb90)(v, leggi(v + 0x10), b);
         }
     }
-    scrivi(&format!("[arena] avvio della spedizione, bersagli {bersagli:?}, da soli {}", da_solo()));
+    scrivi(&format!("[arena] avvio della spedizione, bersagli {bersagli:?}, da soli {}, in squadra {}", da_solo(), in_squadra()));
     NOSTRO.store(true, SeqCst);
-    f::<unsafe extern "system" fn(usize)>(0x9eebe0)(d);
+    f::<unsafe extern "system" fn(usize)>(premi)(d);
     NOSTRO.store(false, SeqCst);
 }
 /// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
@@ -260,18 +283,27 @@ unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
 }
 /// L'avvio in corso e' quello del bottone dell'arena.
 static NOSTRO: AtomicBool = AtomicBool::new(false);
-/// Dentro "Avvia spedizione", nostro o del gioco, appena prima della domanda di conferma.
+/// Dentro "Avvia spedizione" o "Pronto", nostro o del gioco, appena prima della domanda di conferma.
 unsafe extern "system" fn avvio(a: usize, b: usize) -> usize {
-    crate::motore::parte(NOSTRO.load(SeqCst));
+    crate::motore::parte(NOSTRO.load(SeqCst), soli(APERTA.load(SeqCst)));
     f::<unsafe extern "system" fn(usize, usize) -> usize>(0x7e8da0)(a, b)
 }
+/// La schermata delle spedizioni disegnata per ultima: vale solo mentre e' lei a chiamare.
+static APERTA: AtomicUsize = AtomicUsize::new(0);
 /// Impostazioni matchmaking su "un giocatore": il bottone del gioco dice "in solitaria".
+fn soli(d: usize) -> bool {
+    d != 0 && squadra(d).is_none() && leggi(leggi(d + 0xfc8) + USA_PASSWORD) >> 8 & 0xff == 2
+}
 pub fn da_solo() -> bool {
-    let d = SOTTO.load(SeqCst);
-    d != 0 && leggi(leggi(d + 0xfc8) + USA_PASSWORD) >> 8 & 0xff == 2
+    soli(SOTTO.load(SeqCst))
+}
+/// In una squadra gia' formata, da capo o da compagno.
+pub fn in_squadra() -> bool {
+    squadra(SOTTO.load(SeqCst)).is_some()
 }
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
+    APERTA.store(d, SeqCst);
     if NASCOSTA.load(SeqCst) == d && !crate::finestra::viva() {
         rivela();
     }
@@ -311,6 +343,7 @@ pub fn installa() -> Result<(), String> {
     }
     controlla(0x9e77c0, &[0x4c, 0x8b, 0xc2, 0x48])?;
     controlla(0x9eebe0, &[0x48, 0x89, 0x5c, 0x24, 0x08, 0x55, 0x56, 0x57])?;
+    controlla(0x9ed090, &[0x48, 0x89, 0x5c, 0x24, 0x08, 0x55, 0x56, 0x57])?;
     controlla(0x78dea0, &[0x40, 0x53, 0x48, 0x83])?;
     // chi legge le impostazioni della ricerca: password e segno
     controlla(0xb67f18, &[0x49, 0x8b, 0x55, 0x08, 0x48, 0x85, 0xd2, 0x75])?;
@@ -324,7 +357,9 @@ pub fn installa() -> Result<(), String> {
     for sito in [0xb67199, 0xb671e0] {
         devia_chiamata(sito, 0xb67cc0, ricerca as *const () as usize)?;
     }
-    devia_chiamata(0x9eecd8, 0x7e8da0, avvio as *const () as usize)?;
+    for sito in [0x9eecd8, 0x9ed187] {
+        devia_chiamata(sito, 0x7e8da0, avvio as *const () as usize)?;
+    }
     devia_salto(0x9ead24, 0x9ec550, ok as *const () as usize)?;
     for sito in [0x9e9b01, 0x9e9d42] {
         devia_chiamata(sito, 0x8dd320, in_ordine as *const () as usize)?;
@@ -344,6 +379,24 @@ mod prove {
         assert_eq!(tutte.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{tutte:?}");
         assert!(tutte.iter().all(|t| t.len() == 8 && t.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())));
         assert_eq!(p("")[8], 0);
+    }
+    /// Una schermata finta: da soli, in squadra da capo e da compagno.
+    #[test]
+    fn bottone_giusto() {
+        assert_eq!([0, 1, 2, 3, 9].map(|m| bottone(m, false)), [Some(0x9eebe0), None, Some(0x9ed090), None, None]);
+        assert_eq!([0, 2].map(|m| bottone(m, true)), [None, None]);
+        let (mut d, mut g, mut s) = (vec![0u8; 0x1000], vec![0u8; 0x200], vec![0u8; 0x80]);
+        d[0xfc0..0xfc8].copy_from_slice(&(g.as_ptr() as usize).to_le_bytes());
+        d[0xfc8..0xfd0].copy_from_slice(&(s.as_ptr() as usize).to_le_bytes());
+        let p = d.as_ptr() as usize;
+        assert_eq!((squadra(p), soli(p), squadra(0), soli(0)), (None, false, None, false));
+        s[QUANTI] = 2;
+        g[0xba] = 1;
+        assert_eq!((squadra(p), soli(p)), (None, true));
+        g[0xa8] = 1;
+        assert_eq!((squadra(p), soli(p)), (Some(true), false));
+        g[0xba] = 0;
+        assert_eq!((squadra(p), soli(p)), (Some(false), false));
     }
     #[test]
     fn voce_nuova() {

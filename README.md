@@ -37,6 +37,7 @@ Nella lista delle spedizioni c'è la voce **Arena**: scegli contro chi combatter
 - **Svuota tutto:** un tasto solo toglie boss, difficoltà, armi e passive; premuto di nuovo rimette com'era
 - Non è una caccia: niente premi, e alla fine si torna subito alla Tavola Rotonda, senza schermate *(ancora da provare)*
 - In gruppo ognuno sceglie le sue armi e il suo livello; boss e difficoltà sono di chi ospita. Si incontra solo chi parte dall'Arena con la stessa versione della mod *(in gruppo è ancora da provare)*
+- **In squadra** il capo preme Avvia nell'Arena e gli altri «Pronto»: si parte quando lo sono tutti. Chi preme solo «Pronto» usa le armi che ha salvato: conviene sceglierle prima di entrare in squadra *(ancora da provare)*
 
 ### Abilità
 - **Giustiziere:** la bestia della ulti segue la palette della skin, zona per zona

@@ -49,7 +49,7 @@ pub struct Consegna {
     /// Bonus permanenti, e quante cose fatte: di queste valgono solo quelle con la loro reliquia addosso.
     passive: Vec<u32>,
     conteggi: Vec<u32>,
-    sei_reliquie: bool,
+    pub sei_reliquie: bool,
     /// Gli effetti che sono malus: in un'arma rossa ce n'e' sempre uno.
     malus: HashSet<i32>,
     pub respawn: bool,

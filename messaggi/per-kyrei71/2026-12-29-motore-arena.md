@@ -14,6 +14,7 @@
 ## Provarla in gruppo
 1. Tutti con la 1.6 e la stessa password di gruppo nelle impostazioni del gioco.
 2. Ognuno apre l'Arena, sceglie le sue armi e preme Avvia. Boss e difficoltà sono di chi ospita.
+   Dalla 1.7.3 va bene anche una squadra già formata: il capo preme Avvia nell'Arena, gli altri il «Pronto» del gioco. Prima il capo non riusciva a partire. Serve a tutti la 1.7.3. In due non è ancora provato.
 3. Se qualcosa non va servono da tutti le righe `[motore]`, `[arena]`, `[boss]` e `[consegna]` di `Italiano e reliquie/skin/dll/skin_personalizzate.log`.
 ## Verificato
 - **In gioco, da soli:** arrivo al Colosseo in circa 9 secondi, boss scelto col suo nome, livello da 1 a 15, armi coi tre effetti scelti, fiaschette da 3 a 7, ritorno alla Tavola Rotonda dopo la sconfitta. Gladius si affronta nella sua arena. Incantesimi scelti a mano: il bastone ha proprio quei due.

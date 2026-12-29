@@ -2,10 +2,10 @@
 //! La lista del gioco (MatchingBossSelectDialog) e' fatta di voci da 0x28 byte: il numero della voce a +0x10 (100 e'
 //! Profondo della notte, e solo lui da' lo sfondo animato), la sua riga di NightBossMenuParam a +0x18, poi otto
 //! segni da un byte. La nostra e' una voce 100 con una copia privata della riga: da quella la si riconosce.
-use crate::{gioco::*, scena::Pezzo, scrivi};
+use crate::{boss::a_caso, compagno, gioco::*, scena::Pezzo, scrivi};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
+    sync::{atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
     time::Instant,
 };
 
@@ -224,7 +224,8 @@ unsafe fn parti(d: usize) {
         scrivi("[arena] pronto, decide il capo della squadra");
         return f::<unsafe extern "system" fn(usize)>(premi)(d);
     }
-    let bersagli = crate::motore::bersagli(&aperte(d), !soli(d) && squadra(d).is_none());
+    let finto = squadra(d).is_none() && compagno::acceso();
+    let bersagli = crate::motore::bersagli(&aperte(d), finto || !soli(d) && squadra(d).is_none());
     if bersagli.is_empty() {
         return scrivi("[arena] lista delle spedizioni vuota: non si parte");
     }
@@ -243,9 +244,13 @@ unsafe fn parti(d: usize) {
         }
     }
     scrivi(&format!("[arena] avvio della spedizione, bersagli {bersagli:?}, da soli {}, in squadra {}", da_solo(), in_squadra()));
-    NOSTRO.store(true, SeqCst);
+    NOSTRO.store(match compagno::parte() {
+        _ if !finto => ARENA,
+        compagno::Parte::Capo => SOLO_PRONTO,
+        _ => COL_COMPAGNO,
+    }, SeqCst);
     f::<unsafe extern "system" fn(usize)>(premi)(d);
-    NOSTRO.store(false, SeqCst);
+    NOSTRO.store(DEL_GIOCO, SeqCst);
 }
 /// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
 const VERSIONE: u8 = 2;
@@ -267,11 +272,39 @@ fn password_arena(p: &[u16]) -> [u16; 9] {
 const IMPOSTAZIONI: usize = 0x70 / 8;
 const PASSWORD_A_DUE: usize = 0x48;
 const QUANTI: usize = 0x49;
+/// Vettore dei bersagli: inizio, fine e fine dello spazio.
+const BERSAGLI: usize = 0x58 / 8;
+/// Col compagno di prova si fa qui quello che farebbe il gruppo completo, poi si parte da soli nella spedizione decisa: senza
+/// password e con un giocatore solo il gioco non cerca nessuno.
+unsafe fn da_soli_col_compagno(impostazioni: usize) -> Option<([usize; IMPOSTAZIONI], Box<([u32; 1], [u16; 1])>)> {
+    let mut copia = *(impostazioni as *const [usize; IMPOSTAZIONI]);
+    let righe: Vec<u32> = (copia[BERSAGLI]..copia[BERSAGLI + 1]).step_by(4).map(|x| *(x as *const u32)).collect();
+    if righe.is_empty() {
+        return None;
+    }
+    let comuni: Vec<u32> = righe.iter().map(|r| numero(*r)).collect();
+    let i = decisa(&comuni).unwrap_or_else(|| a_caso(righe.len()));
+    let sue = Box::new(([righe[i]], [0]));
+    let da = sue.0.as_ptr() as usize;
+    copia[BERSAGLI..BERSAGLI + 3].copy_from_slice(&[da, da + 4, da + 4]);
+    copia[1] = sue.1.as_ptr() as usize;
+    let byte = copia.as_mut_ptr() as *mut u8;
+    *byte.add(PASSWORD_A_DUE) = 0;
+    *byte.add(QUANTI) = 2;
+    Some((copia, sue))
+}
 /// Il gioco sta per cercare i compagni. Partendo dall'arena si usa una password sua: si incontra solo chi parte anche lui
 /// dall'arena, quindi con la stessa mod e le armi gia' scelte. Le impostazioni del giocatore non si toccano: si passa una copia.
 unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
     let vera = f::<unsafe extern "system" fn(usize, usize) -> u8>(0xb67cc0);
     let byte = |o: usize| *((impostazioni + o) as *const u8);
+    if compagno::in_corso() {
+        // se qualcosa non torna non si parte: mai cercare qualcuno per sbaglio
+        return da_soli_col_compagno(impostazioni).map_or(0, |(copia, _sue)| {
+            scrivi("[prova] si parte da soli, niente ricerca online");
+            vera(a, copia.as_ptr() as usize)
+        });
+    }
     if !crate::motore::verso_l_arena() || byte(QUANTI) == 2 {
         return vera(a, impostazioni);
     }
@@ -302,6 +335,13 @@ fn posto(comuni: &[u32], voluta: Option<u32>) -> Option<usize> {
         None => (0..comuni.len()).min_by_key(|i| comuni[*i]),
     }
 }
+/// Il posto, fra quelle in comune, della spedizione che vuole chi ospita.
+fn decisa(comuni: &[u32]) -> Option<usize> {
+    let voluta = crate::motore::voluta();
+    let i = posto(comuni, voluta);
+    scrivi(&format!("[arena] chi ospita sceglie: spedizione {voluta:?}, in comune {comuni:?}, posto {i:?}"));
+    i
+}
 /// Il gruppo e' completo e chi ospita tira a sorte una spedizione fra quelle in comune. Nell'arena non e' a sorte: e' quella
 /// del suo boss. Se un compagno non l'ha sbloccata resta il sorteggio, e si affronta il Signore che esce.
 unsafe extern "system" fn sorteggio(caso: usize, da: i32, a: i32) -> i32 {
@@ -309,19 +349,22 @@ unsafe extern "system" fn sorteggio(caso: usize, da: i32, a: i32) -> i32 {
         if !crate::motore::verso_l_arena() {
             return None;
         }
-        let comuni = in_comune();
-        let voluta = crate::motore::voluta();
-        let i = posto(&comuni, voluta).map(|i| i as i32).filter(|i| (da..=a).contains(i));
-        scrivi(&format!("[arena] chi ospita sceglie: spedizione {voluta:?}, in comune {comuni:?}, posto {i:?}"));
-        i
+        decisa(&in_comune()).map(|i| i as i32).filter(|i| (da..=a).contains(i))
     });
     voluta.ok().flatten().unwrap_or_else(|| f::<unsafe extern "system" fn(usize, i32, i32) -> i32>(0xf563c0)(caso, da, a))
 }
-/// L'avvio in corso e' quello del bottone dell'arena.
-static NOSTRO: AtomicBool = AtomicBool::new(false);
+/// Di chi e' l'avvio in corso: del bottone del gioco o del nostro, da soli o col compagno di prova. Con `SOLO_PRONTO` il capo
+/// della squadra di prova e' lui: qui e' come aver premuto il "Pronto" del gioco.
+static NOSTRO: AtomicU8 = AtomicU8::new(DEL_GIOCO);
+const DEL_GIOCO: u8 = 0;
+const ARENA: u8 = 1;
+const COL_COMPAGNO: u8 = 2;
+const SOLO_PRONTO: u8 = 3;
 /// Dentro "Avvia spedizione" o "Pronto", nostro o del gioco, appena prima della domanda di conferma.
 unsafe extern "system" fn avvio(a: usize, b: usize) -> usize {
-    crate::motore::parte(NOSTRO.load(SeqCst), soli(APERTA.load(SeqCst)));
+    let chi = NOSTRO.load(SeqCst);
+    compagno::avvio(chi >= COL_COMPAGNO);
+    crate::motore::parte(matches!(chi, ARENA | COL_COMPAGNO), chi < COL_COMPAGNO && soli(APERTA.load(SeqCst)));
     f::<unsafe extern "system" fn(usize, usize) -> usize>(0x7e8da0)(a, b)
 }
 /// La schermata delle spedizioni disegnata per ultima: vale solo mentre e' lei a chiamare.
@@ -338,7 +381,7 @@ pub fn in_due() -> bool {
     quanti(SOTTO.load(SeqCst)) == 1
 }
 pub fn da_solo() -> bool {
-    soli(SOTTO.load(SeqCst))
+    soli(SOTTO.load(SeqCst)) && !compagno::acceso()
 }
 /// In una squadra gia' formata, da capo o da compagno.
 pub fn in_squadra() -> bool {
@@ -434,6 +477,51 @@ mod prove {
         let comuni = [103, 7, 100, 0, 4];
         assert_eq!([Some(10), Some(0), Some(4), Some(9), None].map(|v| posto(&comuni, v)), [Some(2), Some(3), Some(4), None, Some(3)]);
         assert_eq!((posto(&[], None), posto(&[], Some(1))), (None, None));
+    }
+    /// Col compagno di prova si parte sempre da soli, senza password e con un bersaglio solo: quello di chi ospita.
+    #[test]
+    fn compagno_mai_online() {
+        use crate::arena_dati::{prove::catalogo, Scelta};
+        let c = catalogo(true);
+        let mut s = Scelta::vuota(&c);
+        s.boss = Some(907500000);
+        crate::motore::prepara(&s, &c).unwrap();
+        let righe = [4u32, 0, 12];
+        let parola: Vec<u16> = "kite\0".encode_utf16().collect();
+        let mut imp = [0usize; IMPOSTAZIONI];
+        let da = righe.as_ptr() as usize;
+        (imp[3], imp[BERSAGLI], imp[BERSAGLI + 1], imp[BERSAGLI + 2]) = (parola.as_ptr() as usize, da, da + 12, da + 12);
+        unsafe { (imp.as_mut_ptr() as *mut u8).add(QUANTI).write(1) };
+        let prima = imp;
+        let va = |imp: &[usize; IMPOSTAZIONI]| unsafe {
+            let (copia, _sue) = da_soli_col_compagno(imp.as_ptr() as usize).unwrap();
+            let b = |o: usize| *(copia.as_ptr() as *const u8).add(o);
+            assert_eq!((b(QUANTI), b(PASSWORD_A_DUE), *(copia[1] as *const u16)), (2, 0, 0));
+            assert_eq!((copia[BERSAGLI + 1] - copia[BERSAGLI], copia[BERSAGLI + 2]), (4, copia[BERSAGLI + 1]));
+            *(copia[BERSAGLI] as *const u32)
+        };
+        // comando io: Gladius, riga 0. Comanda lui: ha scelto il Colosseo, quindi la prima spedizione
+        for p in [compagno::Parte::Segue, compagno::Parte::Ospita] {
+            compagno::metti(p, &s, &c);
+            compagno::avvio(true);
+            assert_eq!(va(&imp), 0);
+        }
+        // un Signore della Notte scelto da lui, col Colosseo scelto qui
+        s.boss = Some(902500300);
+        crate::motore::prepara(&s, &c).unwrap();
+        compagno::metti(compagno::Parte::Capo, &s, &c);
+        compagno::avvio(true);
+        let sua = compagno::sua().unwrap().1.riga.unwrap();
+        assert!(!righe.contains(&sua) || va(&imp) == sua);
+        let tutte: Vec<u32> = (0..20).rev().collect();
+        let da = tutte.as_ptr() as usize;
+        (imp[BERSAGLI], imp[BERSAGLI + 1], imp[BERSAGLI + 2]) = (da, da + 80, da + 80);
+        assert_eq!(va(&imp), sua);
+        // le impostazioni del giocatore non si toccano, e senza bersagli non si parte
+        assert_eq!((imp[3], unsafe { *(imp.as_ptr() as *const u8).add(QUANTI) }), (prima[3], 1));
+        imp[BERSAGLI + 1] = da;
+        assert!(unsafe { da_soli_col_compagno(imp.as_ptr() as usize) }.is_none());
+        compagno::finisci();
     }
     /// Una schermata finta: da soli, in squadra da capo e da compagno.
     #[test]

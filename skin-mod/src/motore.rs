@@ -4,9 +4,9 @@
 use crate::{
     arena_dati::{self, Catalogo, Scelta},
     boss::{self, Dove},
-    cartella_dll, consegna,
+    cartella_dll, compagno, consegna,
     gioco::*,
-    grado, regole, scrivi, spedizioni,
+    grado, online, regole, scrivi, spedizioni,
 };
 use std::{
     sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex},
@@ -82,21 +82,28 @@ fn metti(gestore: usize, n: u32, si: bool) -> bool {
 
 /// Quello che vale per tutto il gruppo.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Sfida {
+pub struct Sfida {
     /// Numero corto del boss.
-    boss: u8,
+    pub boss: u8,
     /// Profondita', 0 = normale.
-    grado: u8,
-    colosseo: bool,
+    pub grado: u8,
+    pub colosseo: bool,
 }
 /// La sfida scelta qui.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Mia {
-    sfida: Sfida,
+pub struct Mia {
+    pub sfida: Sfida,
     /// Vale solo se nessun compagno ne sceglie una.
-    segue: bool,
+    pub segue: bool,
     /// Riga del Signore della Notte, se si va nella sua arena.
-    riga: Option<u32>,
+    pub riga: Option<u32>,
+}
+impl Mia {
+    fn da(v: &boss::Voce, difficolta: usize, segue: bool, c: &Catalogo) -> Mia {
+        let riga = if let Dove::SuaArena(r) = v.dove { Some(r) } else { None };
+        let grado = c.difficolta[difficolta].0.strip_prefix("profondo_").and_then(|n| n.parse().ok()).unwrap_or(0);
+        Mia { sfida: Sfida { boss: v.numero, grado, colosseo: riga.is_none() }, segue, riga }
+    }
 }
 fn bit(v: u8, dove: std::ops::Range<u32>) -> impl Iterator<Item = (u32, bool)> {
     let da = dove.start;
@@ -161,14 +168,10 @@ pub fn prepara(s: &Scelta, c: &Catalogo) -> Result<(), String> {
         scrivi(&format!("[motore] boss {} non preparato: {e}", v.id));
         "Non riesco a mettere questo boss nel Colosseo".to_string()
     };
-    let riga = match v.dove {
-        Dove::SuaArena(r) => Some(r),
-        Dove::Colosseo(..) if cfg!(test) => None,
-        Dove::Colosseo(..) => boss::prepara(v).map_err(mai).map(|_| None)?,
-    };
-    let grado = c.difficolta[s.difficolta].0.strip_prefix("profondo_").and_then(|n| n.parse().ok()).unwrap_or(0);
-    let sfida = Sfida { boss: v.numero, grado, colosseo: riga.is_none() };
-    let mia = Mia { sfida, segue: s.segue, riga };
+    if matches!(v.dove, Dove::Colosseo(..)) && !cfg!(test) {
+        boss::prepara(v).map_err(mai)?;
+    }
+    let mia = Mia::da(v, s.difficolta, s.segue, c);
     scrivi(&format!("[motore] scelto {} ({}), {mia:?}", c.nome_boss(Some(v.id)), v.id));
     *SCELTA.lock().unwrap() = Some(mia);
     regole::reliquie(s.sei_reliquie);
@@ -183,6 +186,16 @@ fn scegli(s: &Scelta, c: &Catalogo, aperta: impl Fn(u32) -> bool) -> Result<&'st
     }
     let v: Vec<_> = c.boss.iter().filter(|b| b.pronto && b.difficolta.contains(&s.difficolta)).filter_map(|b| boss::cerca(b.id)).filter(|v| si_puo(v)).collect();
     v.get(boss::a_caso(v.len())).copied().ok_or("Nessun boss è ancora pronto".into())
+}
+/// La scelta del compagno di prova, col suo nome: a caso, ma di un altro tipo e se si puo' di un'altra difficolta'.
+pub fn altra(s: &Scelta, c: &Catalogo) -> Option<(Mia, String)> {
+    let colosseo = |v: &boss::Voce| matches!(v.dove, Dove::Colosseo(..));
+    let mio = s.boss.and_then(boss::cerca).map(colosseo);
+    let si_puo = |v: &boss::Voce| !matches!(v.dove, Dove::SuaArena(r) if !cfg!(test) && !spedizioni::nella_lista(r));
+    let v: Vec<_> = c.boss.iter().filter(|b| b.pronto).filter_map(|b| Some((b, boss::cerca(b.id)?))).filter(|(_, v)| si_puo(v) && mio != Some(colosseo(v))).collect();
+    let (b, voce) = v.get(boss::a_caso(v.len()))?;
+    let d = b.difficolta.iter().copied().find(|d| *d != s.difficolta).unwrap_or(b.difficolta[0]);
+    Some((Mia::da(voce, d, false, c), format!("{}, {}", c.nome_boss(Some(b.id)), c.difficolta[d].1)))
 }
 /// Quali spedizioni cercare fra quelle aperte. `cercando` compagni tutte: ci si trova qualunque boss si sia scelto, poi
 /// vale quello di chi ospita (`voluta`). Senza cercare quella del boss; per il Colosseo una qualsiasi, quindi la prima.
@@ -200,8 +213,12 @@ fn dice(m: &Mia) -> String {
 /// La spedizione in cui portare il gruppo, per chi ospita; `None` se va bene una qualsiasi.
 pub fn voluta() -> Option<u32> {
     let m = (*SCELTA.lock().unwrap())?;
-    let altri = if m.segue { crate::amici::scelte_dei_compagni() } else { vec![] };
-    fra(&m, &altri)
+    match compagno::sua() {
+        Some((p, lui)) if p != compagno::Parte::Segue => fra(&lui, &[dice(&m)]),
+        Some((_, lui)) => fra(&m, &[dice(&lui)]),
+        None if m.segue => fra(&m, &crate::amici::scelte_dei_compagni()),
+        None => m.riga,
+    }
 }
 /// Comanda chi ospita. Se lascia scegliere, il primo compagno che ha scelto; se nessuno l'ha fatto, il suo boss a caso.
 fn fra(m: &Mia, altri: &[String]) -> Option<u32> {
@@ -289,6 +306,19 @@ fn accendi(g: usize, voluta: Option<Mia>) {
         metti(g, MENU, si);
     }
 }
+/// Quello che fa il gioco sul PC di chi decide: la sua sfida vale per tutto il gruppo. `ARENA` si accende per ultimo.
+fn accendi_gruppo(g: usize, s: Sfida) {
+    let mut giusti = true;
+    for (n, si) in bit(s.boss, BOSS).chain(bit(s.grado, GRADO)).chain([(COLOSSEO, s.colosseo)]) {
+        if acceso(g, n) != Some(si) {
+            giusti = false;
+            metti(g, n, si);
+        }
+    }
+    if giusti && metti(g, ARENA, true) {
+        scrivi(&format!("[prova] il compagno di prova ha deciso per tutti: {s:?}"));
+    }
+}
 fn passo(fatto: &mut Fatto) {
     let g = leggi(rva(GESTORE));
     let c = |n| g != 0 && acceso(g, n) == Some(true);
@@ -297,6 +327,7 @@ fn passo(fatto: &mut Fatto) {
         PARTITA.store(false, SeqCst);
         *SCELTA.lock().unwrap() = None;
         consegna::lascia_stare();
+        compagno::finisci();
         *fatto = Fatto { visto: fatto.visto, ..Default::default() };
     }
     if g != 0 && !PARTITA.load(SeqCst) {
@@ -308,7 +339,14 @@ fn passo(fatto: &mut Fatto) {
     }
     let partita = PARTITA.load(SeqCst);
     if g != 0 {
-        accendi(g, SCELTA.lock().unwrap().filter(|_| partita));
+        let mia = SCELTA.lock().unwrap().filter(|_| partita);
+        let lascio = mia.is_some_and(|m| m.segue);
+        // se decide il compagno di prova, qui si aspetta lui come si aspetterebbe chi ospita
+        let aspetta = compagno::sua().is_some_and(|(p, _)| compagno::decide(p, lascio));
+        accendi(g, mia.map(|m| Mia { segue: m.segue || aspetta, ..m }));
+        if let Some(s) = compagno::dice_al_gruppo(c(SPEDIZIONE), lascio).filter(|_| !c(ARENA)) {
+            accendi_gruppo(g, s);
+        }
     }
     let v = Visto { partita, arena: c(ARENA), spedizione: c(SPEDIZIONE), salto: c(SALTO), boss: c(DAL_BOSS) };
     let dentro = v.arena && v.spedizione;
@@ -366,6 +404,7 @@ pub fn avvia() -> Result<(), String> {
         let mut fatto = Fatto::default();
         loop {
             passo(&mut fatto);
+            online::guarda();
             std::thread::sleep(Duration::from_millis(250));
         }
     });
@@ -430,6 +469,12 @@ mod prove {
         accendi(b, mia);
         accendi(b, None);
         assert!(!miei.iter().any(|n| visti(*n)));
+
+        // il compagno di prova decide per il gruppo: prima la sfida, un giro dopo l'arena
+        accendi_gruppo(b, s);
+        assert!(!visti(ARENA) && del_gruppo(visti) == s);
+        accendi_gruppo(b, s);
+        assert!(visti(ARENA) && !visti(MENU));
 
         // in una spedizione normale si spegne quello dell'arena e si lascia quello del gioco
         suoi.iter().for_each(|n| assert!(metti(b, *n, true)));

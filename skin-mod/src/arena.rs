@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
+use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, compagno::{self, Parte}, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -124,6 +124,8 @@ pub enum Az {
     /// Tutte e sei le reliquie, o solo tre.
     Reliquie(bool),
     Respawn(bool),
+    /// Che parte fa il compagno di prova.
+    Prova(Parte),
     Conferma,
 }
 /// Perche' l'arma scelta in partita non si trova, e come fare.
@@ -197,6 +199,8 @@ pub struct Stato {
     /// Trascinando la barra: distanza fra il puntatore e la cima del cursore.
     presa: Option<f32>,
     tabella: Schede,
+    /// C'e' il tasto del compagno di prova.
+    prova: bool,
     /// Statistiche mostrate: da dove, verso dove e a che punto.
     conta: (Numeri, Numeri, f32),
 }
@@ -234,6 +238,7 @@ impl Stato {
             nata: 0.0,
             presa: None,
             tabella: Schede::default(),
+            prova: false,
             conta: (Numeri::default(), Numeri::default(), 1.0),
             c,
         };
@@ -920,6 +925,10 @@ impl Stato {
             Az::Respawn(si) => {
                 self.s.respawn = si;
                 self.dice(if si { "Vite infinite accese: a terra ti rialzi da solo. Salva o avvia per usarle" } else { "Vite infinite spente" });
+            }
+            Az::Prova(p) => {
+                compagno::metti(p, &self.s, &self.c);
+                self.dice(if compagno::acceso() { "Compagno di prova acceso per una partita: non si cerca nessuno online" } else { "Compagno di prova spento" });
             }
             Az::TogliPassive => {
                 self.s.passive.clear();
@@ -1668,7 +1677,11 @@ impl Stato {
             z.cornice(P::Bottone, r);
             z.centro(r, 19.0, if self.si_rimette() { "Rimetti" } else { "Svuota tutto" });
             z.zone.push((r, Az::SvuotaTutto));
-            self.vite(&mut z, [r[0] - 40.0, r[1], r[3]]);
+            let sinistra = self.vite(&mut z, [r[0] - 40.0, r[1], r[3]]);
+            if self.prova {
+                let v = compagno::PARTI.map(|(p, t)| (t, compagno::parte() == p, Az::Prova(p)));
+                Self::in_alto(&mut z, [sinistra - 40.0, r[1], r[3]], 112.0, "Compagno di prova", &v);
+            }
             z.linea(P::Linea, x + 24.0, y + 70.0, w - 48.0);
             let (fine, k) = (self.larghezze_finali(), morbido(t));
             let mut mx = x + 24.0;
@@ -1712,8 +1725,8 @@ impl Stato {
             let perche = self.fermo_qui();
             let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da salvare", true) } else { ("Scelta salvata", true) };
             z.scritta(x + 24.0, 896.0, 1200.0, 20.0, grigio, t);
-            let sotto = if crate::spedizioni::da_solo() || !crate::motore::pronto() { Motore::dice(&self.motore) } else if crate::spedizioni::in_squadra() { "In squadra si parte quando siete tutti «Pronto»".into() } else { format!("Si cerca in {}. Il boss lo decide chi ospita", if crate::spedizioni::in_due() { "due" } else { "tre" }) };
-            z.scritta(x + 24.0, 921.0, 540.0, 16.0, true, &sotto);
+            let sotto = if let Some(t) = compagno::racconta(self.s.segue) { t } else if crate::spedizioni::da_solo() || !crate::motore::pronto() { Motore::dice(&self.motore) } else if crate::spedizioni::in_squadra() { "In squadra si parte quando siete tutti «Pronto»".into() } else { format!("Si cerca in {}. Il boss lo decide chi ospita", if crate::spedizioni::in_due() { "due" } else { "tre" }) };
+            z.scritta(x + 24.0, 921.0, 540.0, misura(&sotto, 540.0, &[16.0, 14.0, 12.5]), true, &sotto);
             z.guida(&self.guida());
             let r = [x + w - 24.0 - 210.0, 896.0, 210.0, 46.0];
             z.cornice(P::Bottone, r);
@@ -1727,13 +1740,18 @@ impl Stato {
         z.finita(self.fuoco, coi_tasti, elenco)
     }
     /// In alto, sempre in vista: a terra ci si rialza da soli, quante volte si vuole. `x`: dove finisce, a destra.
-    fn vite(&self, z: &mut Tela, [x, y, h]: [f32; 3]) {
-        let (l, t) = (90.0, "Vite infinite");
-        let da = x - 2.0 * l - 6.0;
-        z.scritta(da - 14.0 - largo(t, 20.0), y + h / 2.0, largo(t, 20.0) + 4.0, 20.0, false, t);
-        for (k, (t, si)) in [("Spente", false), ("Accese", true)].into_iter().enumerate() {
-            z.tastino([da + (l + 6.0) * k as f32, y + 4.0, l, h - 8.0], t, self.s.respawn == si, Az::Respawn(si));
+    fn vite(&self, z: &mut Tela, dove: [f32; 3]) -> f32 {
+        Self::in_alto(z, dove, 90.0, "Vite infinite", &[("Spente", false), ("Accese", true)].map(|(t, si)| (t, self.s.respawn == si, Az::Respawn(si))))
+    }
+    /// Un nome e i suoi tastini, che finiscono in `x`. Restituisce dove comincia.
+    fn in_alto(z: &mut Tela, [x, y, h]: [f32; 3], l: f32, t: &str, v: &[(&str, bool, Az)]) -> f32 {
+        let da = x - (l + 6.0) * v.len() as f32 + 6.0;
+        let inizio = da - 14.0 - largo(t, 20.0);
+        z.scritta(inizio, y + h / 2.0, largo(t, 20.0) + 4.0, 20.0, false, t);
+        for (k, (t, acceso, a)) in v.iter().enumerate() {
+            z.tastino([da + (l + 6.0) * k as f32, y + 4.0, l, h - 8.0], t, *acceso, *a);
         }
+        inizio
     }
     /// Sotto le difficolta', in fondo: sta sempre nello stesso punto, qualunque sia il boss.
     fn livelli(&self, z: &mut Tela, [x, y, w, h]: Riquadro) {
@@ -1829,6 +1847,7 @@ pub unsafe fn apri(d: usize) -> bool {
     scrivi(&format!("[arena] schede di {} armi e {} effetti; possibili: {armi} armi, {abilita} abilita', {incantesimi} incantesimi, {descrizioni} descrizioni; {} passive; {} ms", tabella.armi.len(), tabella.effetti.len(), passive.len(), ora.elapsed().as_millis()));
     let mut s = Stato::nuovo(c, scelta, motore).con_tabella(tabella, passive);
     s.addosso = passive::addosso();
+    s.prova = compagno::permesso();
     scrivi(&format!("[arena] condizioni accese dalle reliquie: {:?}", s.addosso));
     finestra::apri(&APERTA, d, s, &FOTOGRAMMA);
     true
@@ -2242,6 +2261,27 @@ mod prove {
             }
         }
     }
+    /// Il compagno di prova: il tasto c'e' solo se richiesto, ci si arriva da ogni menu e dice cosa deve succedere.
+    #[test]
+    fn compagno_di_prova() {
+        let mut s = pronto(None);
+        let ci_sono = |s: &Stato| s.vista().zone.iter().filter(|z| matches!(z.1, Az::Prova(_))).count();
+        assert_eq!(ci_sono(&s), 0);
+        s.prova = true;
+        for m in [None, Some(0), Some(1), Some(2), Some(3)] {
+            s.allarga(m);
+            fermo(&mut s);
+            for (p, _) in compagno::PARTI {
+                s.usa(Az::Prova(p));
+                assert_eq!((ci_sono(&s), compagno::parte()), (4, p));
+                let detto = s.vista().quadro.0.iter().any(|e| e.testo.as_deref().is_some_and(|t| t.contains("Prova in due:")));
+                assert_eq!(detto, p != Parte::Nessuno, "{m:?} {p:?}");
+                raggiunge(&mut s, &format!("compagno di prova {p:?} {m:?}"));
+                s.usa(Az::Prova(Parte::Nessuno));
+            }
+        }
+        assert!(!s.cambiata(), "non e' una scelta da salvare");
+    }
     /// Da ogni menu, col clic o col tasto X: via tutto, e di nuovo per rimettere.
     #[test]
     fn svuota_tutto_e_rimetti() {
@@ -2572,6 +2612,11 @@ mod prove {
         s.allarga(Some(0));
         fermo(&mut s);
         foto(&s, "boss");
+        s.prova = true;
+        s.usa(Az::Prova(Parte::Ospita));
+        foto(&s, "prova");
+        s.usa(Az::Prova(Parte::Nessuno));
+        (s.prova, s.avviso) = (false, String::new());
         s.usa(Az::Riga(7));
         s.usa(Az::Diff(4));
         con_effetti(&mut s);

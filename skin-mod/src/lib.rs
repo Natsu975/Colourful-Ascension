@@ -8,6 +8,7 @@ mod boss;
 mod capelli;
 mod colore;
 mod comando;
+mod compagno;
 mod consegna;
 mod dcx;
 mod effetti;
@@ -22,6 +23,7 @@ mod misure;
 mod motore;
 mod mouse;
 mod nuove;
+mod online;
 mod parti;
 mod passive;
 mod poteri;
@@ -236,6 +238,9 @@ pub extern "C" fn skin_init() -> bool {
                     }
                     if let Err(x) = motore::avvia() {
                         scrivi(&format!("[motore] non attivo: {x}"));
+                    }
+                    if let Err(x) = online::installa() {
+                        scrivi(&format!("[online] risposte del server non leggibili: {x}"));
                     }
                     nuove::avvia(nuove::da_testo(&std::fs::read_to_string(io.with_file_name("skin_nuove.txt")).unwrap_or_default()));
                     "pronta".into()

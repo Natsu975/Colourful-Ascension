@@ -10,8 +10,8 @@ uso: python crea_boss_rush.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA USCI
 
 La mod parte sempre da questi due modelli e scrive in skin/mod/ quello che serve per la partita (skin-mod/src/boss.rs).
 Nei modelli del Boss Rush i tre boss sono segnaposti: modelli SEGNAPOSTI e nomi NOMI, che la mod cambia prima di partire.
-Tra un boss e l'altro, per PAUSA secondi: grazia, mercante (uno per pausa, ognuno con lo scaffale di SCAFFALI) e un premio
-in piu' dal personaggio invisibile che il gioco usa per i suoi (PREMIO: un potenziamento a scelta).
+Tra un boss e l'altro, per PAUSA secondi, vicino alla porta da cui si entra: grazia, mercante (uno per pausa, ognuno con lo
+scaffale di SCAFFALI) e il tavolo per migliorare le armi. Al centro un premio in piu' dal personaggio invisibile che il gioco usa per i suoi (PREMIO: un potenziamento a scelta).
 Interruttori: 7587 caduto il primo boss, 7588 il secondo (per tutto il gruppo). Il terzo chiude la partita come nell'arena.
 """
 import os, re, struct, sys
@@ -27,11 +27,19 @@ PAUSA = 45.0
 GRAZIA, OGG_GRAZIA = 13200950, 13201950  # l'oggetto e' il personaggio + 1000, come ovunque nel gioco
 MERCANTI, OGG_MERCANTE = (13200960, 13200961), 13201960
 PREMI, PREMIO = (13200970, 13200971), 10000410
+TAVOLO, OGG_TAVOLO = 13200980, 13201980
 # dialogo del mercante di Daybreak, copiato col nostro numero; gli scaffali sono intervalli di ShopLineupParam
 DIALOGO, DIALOGHI = 800006000, (800001320, 800011320)
 SCAFFALI = ((20000, 24999), (30000, 34999))
-# centro del Colosseo, dove il pavimento e' piano
-DOVE = {GRAZIA: (0.0, -1.83, 0.0, 0.0), MERCANTI[0]: (3.0, -1.83, 2.8, 47.0), MERCANTI[1]: (3.0, -1.83, 2.8, 47.0),
+# il tavolo e' quello del gioco, col nostro numero
+DIALOGO_TAVOLO, DIALOGHI_TAVOLO = 602006000, 602001320
+# La grazia del gioco tace quando e' acceso 7525, che per noi vuol dire "arena": la nostra e' la stessa, ma guarda 6000, che
+# nei dialoghi del gioco e' sempre spento.
+DIALOGO_GRAZIA, DIALOGHI_GRAZIA, ARENA, SEMPRE_SPENTO = 1000, 1001320, 7525, 6000
+# Si entra in (0, 19) guardando il centro, con la porta alle spalle a 30 metri dal centro: qui il pavimento e' piano (gli
+# oggetti a terra a 26 metri stanno fra -0.01 e -0.05). Mercante e tavolo guardano chi arriva, la grazia sta in mezzo.
+DOVE = {GRAZIA: (0.0, -0.03, 26.0, 0.0), MERCANTI[0]: (3.6, -0.03, 25.6, 30.0), MERCANTI[1]: (3.6, -0.03, 25.6, 30.0),
+        TAVOLO: (-3.6, -0.03, 25.6, -30.0),
         PREMI[0]: (-2.5, -1.7, 2.0, 0.0), PREMI[1]: (-2.5, -1.7, 2.0, 0.0)}
 BASTA = i(1000, 4, (0, 0, 0, 0))
 MAPPA, EVENTI = 'm13_20_00_00.msb.dcx', 'm13_20_00_00.emevd.dcx'
@@ -108,6 +116,7 @@ def mappa(b, m12):
     invisibile = nemici + 2
     M[nemici:nemici] = nuovi + [bytes(x)]
     # mostri in piu'; chi indica una parte per numero scala anche lui
+    assert not {OGG_TAVOLO, OGG_MERCANTE, OGG_GRAZIA, *DOVE} & {chi(x) for x in P}
     piu_m, piu_p = 3, 2 + len(DOVE)
     pos = sum(ig(x, 12) == 2 for x in P)
     assert all(ig(x, 12) == 2 for x in P[:pos]) and n0 == pos - 1
@@ -138,19 +147,22 @@ def mappa(b, m12):
         struct.pack_into('<6f', x, 32, px, py, pz, 0.0, giro, 0.0)
         struct.pack_into('<i', x, qg(x, 96), chi_e)
         d = qg(x, 104)
-        mente, scheda, parla = (1, 10000000, 1000)
+        mente, scheda, parla = (1, 10000000, DIALOGHI_GRAZIA)
         if chi_e in MERCANTI:
             parla = DIALOGHI[MERCANTI.index(chi_e)]
+        elif chi_e == TAVOLO:
+            scheda, parla = 10000010, DIALOGHI_TAVOLO
         elif chi_e in PREMI:
             mente, scheda, parla = 1000000, PREMIO, 0
         struct.pack_into('<3i', x, d + 8, mente, scheda, parla)
         struct.pack_into('<i', x, d + 28, terra)
         tre.append(bytes(x))
     P[n0:pos] = tre
-    # i due oggetti che si vedono, in fondo: l'ultimo tipo di parti e di modelli
+    # gli oggetti che si vedono, in fondo: l'ultimo tipo di parti e di modelli
     assert ig(P[-1], 12) == 13 and ig(M[-1], 8) == 10
     modello_esempio = next(x for x in P if ig(x, 12) == 13 and ig(x, qg(x, 104) + 68) > 0)
-    for chi_e, da, posto in ((OGG_GRAZIA, 'AEG099_060_9000', GRAZIA), (OGG_MERCANTE, 'AEG576_600_1000', MERCANTI[0])):
+    for chi_e, da, posto in ((OGG_GRAZIA, 'AEG099_060_9000', GRAZIA), (OGG_MERCANTE, 'AEG576_600_1000', MERCANTI[0]),
+                              (OGG_TAVOLO, 'AEG576_601_1000', TAVOLO)):
         m = bytearray(gm[da[:10]])
         struct.pack_into('<i', m, 12, ig(M[-1], 12) + 1)
         struct.pack_into('<i', m, 24, 1)
@@ -192,7 +204,7 @@ def eventi(d, func):
     # chi chiude la partita e' il terzo
     mostra = lambda c, si: [i(2004, 5, c, si)]
     oggetto = lambda a, si: [i(2005, 10, a, si, float(si))]
-    L = [q for c in (GRAZIA, *MERCANTI) for q in mostra(c, 0)] + oggetto(OGG_GRAZIA, 0) + oggetto(OGG_MERCANTE, 0)
+    L = [q for c in (GRAZIA, TAVOLO, *MERCANTI) for q in mostra(c, 0)] + oggetto(OGG_GRAZIA, 0) + oggetto(OGG_MERCANTE, 0) + oggetto(OGG_TAVOLO, 0)
     for q in E[zero][1]:
         if q[:2] == (2000, 6):
             a = struct.unpack('<%di' % (len(q[2]) // 4), q[2])
@@ -220,9 +232,11 @@ def eventi(d, func):
         gia_caduto = CADUTI[k + 1] if k == 0 else FINE
         subito = [*vivo, barra, BASTA]
         pausa = [i(2006, 3, 0, OGG_GRAZIA, 200, 1060), i(1001, 0, 0.5), *mostra(GRAZIA, 1), *oggetto(OGG_GRAZIA, 1),
-                 i(2009, 12, OGG_GRAZIA, 0, 5.0), *mostra(MERCANTI[k], 1), *oggetto(OGG_MERCANTE, 1), i(2004, 37, PREMI[k]),
+                 i(2009, 12, OGG_GRAZIA, 0, 5.0), *mostra(MERCANTI[k], 1), *oggetto(OGG_MERCANTE, 1),
+                 *mostra(TAVOLO, 1), *oggetto(OGG_TAVOLO, 1), i(2004, 37, PREMI[k]),
                  i(1001, 0, PAUSA),
-                 *mostra(GRAZIA, 0), *oggetto(OGG_GRAZIA, 0), *mostra(MERCANTI[k], 0), *oggetto(OGG_MERCANTE, 0)]
+                 *mostra(GRAZIA, 0), *oggetto(OGG_GRAZIA, 0), *mostra(MERCANTI[k], 0), *oggetto(OGG_MERCANTE, 0),
+                 *mostra(TAVOLO, 0), *oggetto(OGG_TAVOLO, 0)]
         # vita e ampolle come dopo un boss notturno, la pausa con grazia e mercante, poi il prossimo
         E[arriva] = [1, [se_spento_salta(gia_caduto, 2), i(2004, 4, c, 0), BASTA,
                          se_spento_salta(CADUTI[k], len(subito)), *subito,
@@ -291,11 +305,13 @@ def scrivi_bnd(b, voci):
 
 
 def dialoghi(m00, m60):
-    """I dialoghi sempre caricati, piu' i nostri mercanti: quello di Daybreak, ognuno col suo scaffale."""
+    """I dialoghi sempre caricati, piu' i nostri: i mercanti (quello di Daybreak, ognuno col suo scaffale), il tavolo e la grazia."""
     voci = leggi_bnd(m00)
     prova = scrivi_bnd(m00, voci)
     assert leggi_bnd(prova) == voci and prova == m00, 'archivio rimontato diverso'
-    base = next(d for _, n, d in leggi_bnd(m60) if n.endswith('t%09d.esd' % DIALOGO))
+    quello = lambda dove, numero: next(d for _, n, d in dove if n.endswith('t%09d.esd' % numero))
+    m60 = leggi_bnd(m60)
+    base = quello(m60, DIALOGO)
     cartella = voci[0][1].rsplit('\\', 1)[0]
     numero = lambda v: b'\x82' + struct.pack('<i', v) + b'\xa1'
     for k, (parla, (da, a)) in enumerate(zip(DIALOGHI, SCAFFALI)):
@@ -305,6 +321,11 @@ def dialoghi(m00, m60):
         d = re.sub(b'\x82(....)\xa1', lambda m: numero({20000: da, 25000: da, 24999: a, 29999: a}.get(*struct.unpack('<i', m[1]) * 2)), base, flags=re.S)
         assert len(d) == len(base)
         voci.append((voci[-1][0] + 1, cartella + '\\t%09d.esd' % parla, d))
+    grazia, guarda = quello(voci, DIALOGO_GRAZIA), lambda n: b'\x82' + struct.pack('<i', n)
+    assert grazia.count(guarda(ARENA)) == 2 and guarda(SEMPRE_SPENTO) in grazia
+    for parla, d in ((DIALOGHI_TAVOLO, quello(m60, DIALOGO_TAVOLO)), (DIALOGHI_GRAZIA, grazia.replace(guarda(ARENA), guarda(SEMPRE_SPENTO)))):
+        voci.append((voci[-1][0] + 1, cartella + '\\t%09d.esd' % parla, d))
+    assert len({n for _, n, _ in voci}) == len(voci) == len({k for k, _, _ in voci})
     r = scrivi_bnd(m00, voci)
     assert leggi_bnd(r) == voci
     return r

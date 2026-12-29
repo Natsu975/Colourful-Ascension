@@ -17,7 +17,7 @@ const STRETTO: f32 = 60.0;
 const COME_RUSH: [(&str, &str); 5] = [
     ("Tre boss di fila al Colosseo", "L'ultimo è un boss della prima notte"),
     ("Parti dal livello 2", "Con le armi del tuo personaggio e 4 ampolle"),
-    ("45 secondi di pausa", "Grazia per salire di livello, mercante e un potenziamento"),
+    ("45 secondi di pausa", "Alla porta grazia, mercante e incudine; al centro un potenziamento"),
     ("Rune dopo ogni boss", "Da spendere nella pausa, con un'ampolla in più"),
     ("Dopo il terzo si torna indietro", "Come nell'arena, niente premi"),
 ];

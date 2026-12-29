@@ -11,7 +11,8 @@ Dalla 1.6 finestra e motore stanno **tutti e due nella dll** (`skin-mod/`, di Na
 | Motore: boss, difficoltà, livello, armi | `skin-mod/src/motore.rs`, `boss.rs`, `grado.rs`, `consegna.rs` |
 | Eventi del salto | `strumenti/crea_salto_arena.py` |
 | Boss che il motore sa mettere | `strumenti/boss_arena.txt` |
-| Boss Rush: eventi e mappa, combinazioni | `strumenti/crea_boss_rush.py`, `strumenti/boss_rush.txt` |
+| Boss Rush: eventi e mappa | `strumenti/crea_boss_rush.py` |
+| Boss Rush: boss fra cui si sorteggia, un gruppo per posto | `strumenti/crea_gruppi_rush.py` scrive `strumenti/boss_rush.txt` |
 | Niente Buio da arena e Boss Rush | `skin-mod/src/buio.rs` |
 
 ## Dove stanno
@@ -66,6 +67,7 @@ Non scrivere elenchi, nomi o numeri dentro la finestra: devono arrivare tutti da
 }
 ```
 
+- `boss_rush.ultimo`: `null` = tre boss a sorte a ogni partenza, `"tua"` = quelli in `boss_rush.tua` (tre posti, `id` o `null` a caso). Un numero, scritto dalla 1.8.0 per una serie pronta, vale come `null`.
 - `attiva`: `false` = spedizione normale, il motore non fa niente. È il valore di partenza.
 - `boss`: un `id` del catalogo, `"casuale"` oppure `"compagno"` (lo sceglie un altro del gruppo).
 - `livello`: livello del proprio personaggio, da 1 a 15. Se manca, 15.

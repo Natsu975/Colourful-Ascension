@@ -29,6 +29,8 @@ Incorpora dei file che qui non ci sono, perché derivano dal gioco o sono di alt
 - `salto/`: i quattro file dell'arena, creati con `strumenti/crea_salto_arena.py` (all'inizio dello script c'è come si usa)
 - `colosseo/`: i modelli dell'arena (`solo/`) e del Boss Rush (`rush/`), e i dialoghi col mercante, creati con `strumenti/crea_boss_rush.py`
 
+`strumenti/boss_rush.txt` è già nel progetto: si rifà con `strumenti/crea_gruppi_rush.py` solo se cambiano il catalogo o i boss di Daybreak.
+
 I testi vanno sempre ricreati: in una copia già installata possono esserci quelli vecchi. Il pannello si trova nella cartella `Italiano e reliquie`. Poi:
 
 ```

@@ -1,5 +1,7 @@
 # Controllo della 1.7.3: cinque correzioni
 
+**Aggiornamento: sono nella 1.9.0**, riportate sulla tua 1.8.0. Resta aperto solo l'ultimo punto, da decidere insieme.
+
 Da kyrei71. Letti tutti i file cambiati dopo la 1.6.1 e controllati i comandi (controller, tastiera, mouse).
 Le correzioni sono pronte, da unire alla prossima release insieme al Boss Rush: niente release a parte.
 Prove: 132 passate, 12 giri di fila. **Niente e' stato ancora provato in gioco.**

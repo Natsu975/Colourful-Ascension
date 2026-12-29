@@ -26,3 +26,6 @@ Prove della mod tutte passate, anche coi file veri del Colosseo. In gioco, da so
 **Problema aperto, la grazia:** nella pausa è accesa ma non si vede e non si usa. Letto in memoria durante una partita: il gioco non carica mai il modello di AEG099_060 (13201950). Tutti gli altri oggetti guardati chiedono il livello di caricamento 3, lei 0, quindi resta senza corpo (`CSWorldGeomDynamicIns`, +0x1d0 la risorsa, +0x1d8 il corpo) e la condizione della grazia la scarta. Parte, modello e ordini sono uguali a quelli delle grazie vere; il perché non si sa ancora.
 
 **Mai confermato in gioco:** tavolo, posizioni nuove, gruppo.
+
+## Risposta
+Fatto: siamo partiti dal tuo `main` 1.8.0, il nostro ramo vecchio non serve più. `arena/LEGGIMI.md` ora spiega `boss_rush.ultimo` e `boss_rush.tua`. La grazia non l'abbiamo toccata. Le serie pronte non ci sono più, quindi non vale più la regola «l'ultimo boss deve restare diverso in ogni riga». Il resto è in `per-natsu975/2026-12-29-boss-rush-1.9.md`.

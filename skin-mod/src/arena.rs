@@ -450,7 +450,7 @@ impl Stato {
     }
     // ---- regole ----
     fn solo_ospite(&self) -> bool {
-        self.motore.as_ref().is_some_and(|m| m.ospite == Some(false))
+        self.motore.as_ref().is_some_and(|m| m.ospite == Some(false)) || crate::spedizioni::decide_il_capo()
     }
     /// Chi decide la difficolta', se non e' chi guarda.
     fn altri(&self) -> Option<&'static str> {
@@ -1175,6 +1175,10 @@ impl Stato {
             self.dice("Modifiche non salvate. Indietro di nuovo per uscire");
         }
     }
+    /// Il posto che svuota X: quello dove si e' passati, o quello aperto.
+    fn da_svuotare(&self) -> usize {
+        if let Some(Az::Posto(i) | Az::VuotaPosto(i)) = self.fuoco { i } else { self.posto }
+    }
     /// Tasti appena premuti, da tastiera o controller. Restituisce la scelta da salvare.
     pub fn tasti(&mut self, m: u32) -> Option<Scelta> {
         if m == 0 {
@@ -1206,10 +1210,8 @@ impl Stato {
                 self.gira_categoria(if m & RT != 0 { 1 } else { -1 });
             }
         } else if m & fuoco::X != 0 {
-            // sul posto dove si e' passati, o su quello aperto
             if self.menu == Some(2) && self.s.modo == SCELTE {
-                let i = if let Some(Az::Posto(i) | Az::VuotaPosto(i)) = self.fuoco { i } else { self.posto };
-                return self.usa(Az::VuotaPosto(i));
+                return self.usa(Az::VuotaPosto(self.da_svuotare()));
             }
             return self.usa(Az::SvuotaTutto);
         } else if m & (fuoco::LB | RB) != 0 {
@@ -1801,7 +1803,7 @@ impl Stato {
             // qui non c'e' niente da svuotare
         } else if self.menu != Some(2) || self.s.modo != SCELTE {
             v.push((vec![t.x], if self.si_rimette() { "Rimetti" } else { "Svuota tutto" }));
-        } else if self.s.armi[self.posto] != Posto::Vuoto {
+        } else if self.s.armi[self.da_svuotare()] != Posto::Vuoto {
             v.push((vec![t.x], "Svuota il posto"));
         }
         v.push((vec![t.y], "Salva"));
@@ -2762,6 +2764,22 @@ mod prove {
         }
         s.usa(Az::Prova(Parte::Nessuno));
         assert!(s.usa(Az::Conferma).is_some() && s.parte(), "senza compagno si parte subito");
+    }
+    /// La guida dice cosa fa X sul posto dove si e' passati, non su quello aperto.
+    #[test]
+    fn guida_del_posto_giusto() {
+        let mut s = pronto(None);
+        s.usa(Az::Modo(SCELTE));
+        s.allarga(Some(2));
+        s.posto = 0;
+        s.s.armi[0] = Posto::Vuoto;
+        s.s.armi[1] = Posto::Caso;
+        let dice = |s: &Stato| s.guida().iter().any(|g| g.1 == "Svuota il posto");
+        s.fonte = Fonte::Tastiera;
+        s.fuoco = Some(Az::Posto(1));
+        assert!(dice(&s));
+        s.tasti(fuoco::X);
+        assert!(s.s.armi[1] == Posto::Vuoto && !dice(&s));
     }
     /// Da ogni menu, col clic o col tasto X: via tutto, e di nuovo per rimettere.
     #[test]

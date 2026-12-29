@@ -1396,6 +1396,12 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
     }
 });
 
+/// Le prove che cambiano i colori dell'interfaccia si aspettano a vicenda: sono gli stessi per tutte.
+#[cfg(test)]
+pub fn una_alla_volta() -> impl Sized {
+    STATO.lock().unwrap()
+}
+
 #[cfg(test)]
 mod prove {
     use super::*;

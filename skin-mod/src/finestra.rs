@@ -763,7 +763,7 @@ impl<S: Schermo> Aperta<S> {
         }
         // indietro chiude la finestra del gioco solo da fuori dai menu
         let fuori = self.s.fuori();
-        let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51);
+        let indietro_ora = leve.tasti & fuoco::B != 0 || premuto(0x51) || premuto(0x1b);
         let libera = std::mem::replace(&mut self.libera, fuori && !indietro_ora);
         if fuori && libera && indietro_ora {
             self.s.chiude();

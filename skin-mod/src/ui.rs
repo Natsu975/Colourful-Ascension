@@ -508,6 +508,7 @@ mod prove {
     }
     #[test]
     fn originale_funziona() {
+        let _una = crate::lista::una_alla_volta();
         let effettivo = |v: &str| super::effettivo(&parti::Parte::nuova(v, v));
         // variante, poi una sezione torna originale anche se "Tutto" ha un colore
         usa_variante(0);

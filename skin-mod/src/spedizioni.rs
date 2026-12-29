@@ -410,6 +410,10 @@ pub fn da_solo() -> bool {
 pub fn in_squadra() -> bool {
     squadra(SOTTO.load(SeqCst)).is_some()
 }
+/// Boss e difficolta' li sceglie il capo della squadra, e non e' chi guarda.
+pub fn decide_il_capo() -> bool {
+    squadra(SOTTO.load(SeqCst)) == Some(false)
+}
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
     APERTA.store(d, SeqCst);

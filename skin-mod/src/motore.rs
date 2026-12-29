@@ -193,6 +193,17 @@ pub fn prepara(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     if s.segue && spedizioni::da_solo() {
         return Err("Sei da solo: nessun compagno può scegliere il boss".into());
     }
+    if spedizioni::decide_il_capo() {
+        // il boss salvato qui non conta: non deve neanche impedire di essere pronti
+        scrivi("[motore] boss e difficolta' li sceglie il capo della squadra");
+        *SCELTA.lock().unwrap() = None;
+        regole::reliquie(s.sei_reliquie);
+        return Ok(());
+    }
+    if s.segue && spedizioni::in_squadra() {
+        // gli altri premono solo "Pronto" e la loro scelta non arriva: uscirebbe un boss a caso
+        return Err("In squadra il boss lo scegli tu, che sei il capo".into());
+    }
     let v = scegli(s, c, |r| cfg!(test) || spedizioni::nella_lista(r))?;
     let mai = |e: String| {
         scrivi(&format!("[motore] boss {} non preparato: {e}", v.id));

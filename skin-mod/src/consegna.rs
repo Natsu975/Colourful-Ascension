@@ -9,7 +9,7 @@ use crate::{
     scrivi, tabelle,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
@@ -46,6 +46,14 @@ pub struct Arma {
     /// Come quelle della Profondita'.
     rossa: bool,
 }
+/// Quello che serve sapere degli effetti delle armi.
+#[derive(Clone, PartialEq, Debug, Default)]
+struct Noti {
+    /// Quelli che sono malus: in un'arma rossa ce n'e' sempre uno.
+    malus: HashSet<i32>,
+    /// Due della stessa famiglia non possono stare sulla stessa arma.
+    famiglie: HashMap<i32, u32>,
+}
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Consegna {
     livello: u32,
@@ -55,8 +63,7 @@ pub struct Consegna {
     passive: Vec<u32>,
     conteggi: Vec<u32>,
     pub sei_reliquie: bool,
-    /// Gli effetti che sono malus: in un'arma rossa ce n'e' sempre uno.
-    malus: HashSet<i32>,
+    noti: Noti,
     pub respawn: bool,
     ampolle: u8,
     /// Rune avute in tutto da inizio partita: si aggiungono quelle che mancano. `None` = non si toccano.
@@ -91,8 +98,9 @@ impl Consegna {
             (SCELTE, Posto::Arma(id)) => arma(*id, *e, *q, *r),
             _ => una(),
         }).collect();
+        let noti = Noti { malus: p.malus(c), famiglie: c.effetti.iter().filter_map(|e| Some((e.id as i32, e.famiglia?))).collect() };
         // a mani nude su tutti e sei i posti non si combatte: restano le armi di partenza
-        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: s.conteggi.to_vec(), sei_reliquie: s.sei_reliquie, malus: p.malus(c), respawn: s.respawn, ampolle: AMPOLLE, rune: None }
+        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: s.conteggi.to_vec(), sei_reliquie: s.sei_reliquie, noti, respawn: s.respawn, ampolle: AMPOLLE, rune: None }
     }
 }
 
@@ -175,7 +183,37 @@ fn effetti(scelti: [Option<u32>; 3], usciti: [i32; 3], malus: &HashSet<i32>) -> 
     v.sort_by_key(|e| *e <= 0);
     v
 }
-unsafe fn ricetta(a: &Arma, malus: &HashSet<i32>) -> Ricetta {
+impl Noti {
+    /// Lo stesso effetto, o due della stessa famiglia: il gioco un'arma cosi' non la fa.
+    fn contrastano(&self, a: i32, b: i32) -> bool {
+        a > 0 && b > 0 && (a == b || self.famiglie.get(&a).is_some_and(|f| self.famiglie.get(&b) == Some(f)))
+    }
+    /// Come `effetti`, ma quello uscito a sorte non ripete uno di quelli scelti: si sorteggia di nuovo, e se proprio non
+    /// c'e' altro quel posto resta vuoto. Quelli scelti restano sempre.
+    fn effetti(&self, scelti: [Option<u32>; 3], usciti: [i32; 3], mut ancora: impl FnMut() -> [i32; 3]) -> [i32; 3] {
+        let mut v = effetti(scelti, usciti, &self.malus);
+        let doppi = |v: &[i32; 3]| self.contrastano(v[0], v[1]) || self.contrastano(v[0], v[2]) || self.contrastano(v[1], v[2]);
+        if scelti.iter().all(|e| e.is_none()) {
+            return v;
+        }
+        for _ in 0..30 {
+            if !doppi(&v) {
+                return v;
+            }
+            v = effetti(scelti, ancora(), &self.malus);
+        }
+        let mut posti = [0, 1, 2];
+        posti.sort_by_key(|i| !scelti.contains(&Some(v[*i].max(0) as u32)));
+        for k in 1..3 {
+            if posti[..k].iter().any(|i| self.contrastano(v[*i], v[posti[k]])) {
+                v[posti[k]] = -1;
+            }
+        }
+        v.sort_by_key(|e| *e <= 0);
+        v
+    }
+}
+unsafe fn ricetta(a: &Arma, noti: &Noti) -> Ricetta {
     let mut r = Ricetta([0; 24]);
     let vuota = f::<unsafe extern "system" fn(*mut Ricetta) -> usize>(0x6c0c10);
     vuota(&mut r);
@@ -191,20 +229,33 @@ unsafe fn ricetta(a: &Arma, malus: &HashSet<i32>) -> Ricetta {
         }
     };
     estrai(&mut r);
-    let magie = incantesimi(a.poteri, [r.0[5], r.0[6]], || {
+    let altra = || {
         let mut altra = Ricetta([0; 24]);
         vuota(&mut altra);
         estrai(&mut altra);
-        [altra.0[5], altra.0[6]]
+        altra.0
+    };
+    let magie = incantesimi(a.poteri, [r.0[5], r.0[6]], || {
+        let x = altra();
+        [x[5], x[6]]
     });
     r.0[5..7].copy_from_slice(&magie);
     r.0[1] = a.poteri[0].map_or(r.0[1], |x| x as i32);
     r.0[0] = a.id as i32;
-    let v = effetti(a.effetti, [r.0[2], r.0[3], r.0[4]], malus);
+    let usciti = [r.0[2], r.0[3], r.0[4]];
+    let v = noti.effetti(a.effetti, usciti, || {
+        let x = altra();
+        [x[2], x[3], x[4]]
+    });
     r.0[2..5].copy_from_slice(&v);
     if !valida(&r) {
         // l'abilita' uscita dalla riga puo' non andare d'accordo con l'elemento: resta quella dell'arma
         r.0[1] = -1;
+    }
+    if !valida(&r) {
+        // meglio solo gli effetti scelti, col malus, che nessuno
+        let [x, y, z] = a.effetti;
+        r.0[2..5].copy_from_slice(&effetti([x.or(Some(0)), y.or(Some(0)), z], v, &noti.malus));
     }
     if !valida(&r) {
         scrivi(&format!("[consegna] arma {} senza effetti: il gioco non li accetta", a.id));
@@ -228,8 +279,8 @@ unsafe fn in_mano(borsa: usize, mano: i32) -> Option<u32> {
     let codice = if i >= 0 { codice_di(borsa + 0x1c8, i) } else { u32::MAX };
     (codice >> 28 == 0 && codice != MANI_NUDE).then_some(codice)
 }
-unsafe fn metti_in_mano(borsa: usize, mano: i32, a: &Arma, malus: &HashSet<i32>) -> Result<(), String> {
-    let r = ricetta(a, malus);
+unsafe fn metti_in_mano(borsa: usize, mano: i32, a: &Arma, noti: &Noti) -> Result<(), String> {
+    let r = ricetta(a, noti);
     let mut codice = [0u32; 4];
     f::<unsafe extern "system" fn(usize, *mut u32, *const Ricetta) -> usize>(0x6a08b0)(leggi(rva(FABBRICA)), codice.as_mut_ptr(), &r);
     if codice[0] == 0 {
@@ -270,7 +321,7 @@ unsafe fn dai(c: &Consegna) -> bool {
         }
         for (posto, a) in armi.iter().enumerate() {
             let Some(a) = a else { continue };
-            let r = metti_in_mano(borsa, mano(posto), a, &c.malus);
+            let r = metti_in_mano(borsa, mano(posto), a, &c.noti);
             scrivi(&format!("[consegna] posto {}, arma {} dalla riga {}, rossa {}, effetti {:?}, abilita' e incantesimi {:?}: {r:?}", posto + 1, a.id, a.riga, a.rossa, a.effetti, a.poteri));
         }
     }
@@ -421,6 +472,23 @@ mod prove {
         // un'arma normale: un effetto solo, e il malus finisce subito dopo
         assert_eq!(e([Some(5), None, None], [1, -1, -1]), [5, -1, -1]);
         assert_eq!(e([Some(0), None, Some(91)], [1, -1, -1]), [91, -1, -1]);
+    }
+    #[test]
+    fn effetti_diversi() {
+        // 5 e 6 della stessa famiglia, 90 malus
+        let noti = Noti { malus: HashSet::from([90]), famiglie: HashMap::from([(5, 1), (6, 1), (7, 2)]) };
+        let mut volte = 0;
+        let mut poi = |v: &'static [[i32; 3]]| {
+            volte += 1;
+            v[(volte - 1) % v.len()]
+        };
+        assert_eq!(noti.effetti([Some(5), None, None], [1, 5, 90], || poi(&[[6, 6, 90], [1, 7, 90]])), [5, 7, 90], "si rifa' finche' non e' un altro");
+        assert_eq!(noti.effetti([Some(5), None, None], [1, 2, 90], || unreachable!()), [5, 2, 90]);
+        // non esce mai altro: quello scelto e il malus restano
+        assert_eq!(noti.effetti([Some(5), None, None], [1, 6, 90], || [1, 5, 90]), [5, 90, -1]);
+        assert_eq!(noti.effetti([None, Some(5), None], [6, 1, 90], || [6, 1, 90]), [5, 90, -1]);
+        // niente di scelto: quello che esce lo decide il gioco
+        assert_eq!(noti.effetti([None; 3], [5, 6, 90], || unreachable!()), [5, 6, 90]);
     }
     #[test]
     fn dalla_scelta() {

@@ -30,6 +30,11 @@ Nella lista delle spedizioni c'è la voce **Arena**: scegli contro chi combatter
 - **Difficoltà:** normale o una delle cinque profondità, e il livello del tuo personaggio da 1 a 15
 - **Sei armi**, scelte o casuali, con elemento, abilità, incantesimi ed effetti; la scheda mostra i numeri e cosa cambia
 - In gruppo ognuno sceglie le sue armi e il suo livello; boss e difficoltà sono di chi ospita. Si incontra solo chi parte dall'Arena con la stessa versione della mod *(in gruppo è ancora da provare)*
+- *In arrivo, non ancora provati in gioco e non ancora nell'installatore:*
+  - ogni arma arriva con la sua rarità, che si può alzare o fare rossa come nella Profondità
+  - un indicatore dice se un'arma così in partita si trova, perché no e come sistemarla
+  - si svuota un posto solo, con la «×» o il tasto X
+  - menu **Passive**: quelle che si scelgono dopo i boss, quelle dei personaggi e i conteggi (galere, invasori, torri)
 
 ### Abilità
 - **Giustiziere:** la bestia della ulti segue la palette della skin, zona per zona

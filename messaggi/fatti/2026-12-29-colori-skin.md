@@ -21,3 +21,6 @@ Colorando alcune skin restavano macchie, pezzi neri o parti sbagliate: cappello 
 - 106 prove superate, comprese quelle nuove: mosse a caso su colori e arena, e cambi veloci di skin (la vecchia logica sbagliava, la nuova no).
 - Skin confrontate prima e dopo su modelli disegnati fuori dal gioco.
 - **Non ancora visto in gioco.** Compilato qui con `x86_64-pc-windows-gnu`. I file dell'arena sono rifatti con `crea_salto_arena.py`, i testi con `crea.py`. L'installatore è provato su cartelle finte: installazione nuova, sopra una esistente e con un'altra versione di Daybreak.
+
+## Risposta
+Le correzioni di `main` sono rimaste, e ci ho lavorato sopra. La mappa delle zone è rifatta: nuove zone Bestia, Rune e Sangue, quindi qualche pezzo ha cambiato nome e il suo colore può essere da riscegliere. Il programmino per le sfumature non serve più caricarlo. Le prove passano; in gioco i nuovi colori non sono ancora stati controllati uno per uno.

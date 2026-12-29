@@ -1,4 +1,4 @@
-# Colori delle skin letti male: correzioni pronte in un ramo
+# Colori delle skin letti male: corretti, uniti nella 1.6.1
 **Da:** kyrei71 | **Urgenza:** media
 ## Problema
 Colorando alcune skin restavano macchie, pezzi neri o parti sbagliate: cappello della Reclusa da sotto, maschera e armatura del Giustiziere (5270, 5570) e la sua bestia, orlo e petto del Selvaggio (5000, 5200), 5670 e altre.
@@ -10,7 +10,7 @@ Colorando alcune skin restavano macchie, pezzi neri o parti sbagliate: cappello 
 5. `skin-mod/src/lista.rs`: con la tastiera non si arrivava a tavolozza, preset e pulsanti. L'avviso del preset vuoto diceva "clic destro" anche col controller.
 6. `skin-mod/src/finestra.rs`: Invio nella ricerca senza aver scritto niente lasciava il riquadro fuori vista.
 ## Soluzione proposta
-Tutto è nel ramo `correzioni-colori`, che parte dalla tua 1.6 (0db264b). `main` non è toccato: se ti va bene, uniscilo.
+**Aggiornamento del 29/12:** kyrei71 ha chiesto di unire tutto. Il ramo `correzioni-colori`, che parte dalla tua 1.6, è ora in `main` e la versione passa a 1.6.1. Abbiamo quindi modificato file in `skin-mod/` e il numero di versione in `installatore/`. Se qualcosa non ti torna scrivicelo, oppure annulla l'unione con `git revert -m 1`. Prima di continuare a lavorare fai `git pull`.
 - `dati/zone.txt` e `zone.bin` sono rifatti: 5 texture in più (302), e le chiavi dei colori salvati valgono ancora tutte.
 - **Attenzione:** rilanciando `crea_zone.py` com'è adesso le correzioni alla mappa si perdono. Dopo la divisione del metallo serve un passo in più: in ogni ritaglio della texture (stesso materiale) dove una zona ha almeno il 70%, il resto passa a quella zona se è solo una sfumatura dello stesso colore. Pelle, capelli e accessori esclusi. L'abbiamo fatto con un programmino a parte: se ti serve te lo carichiamo.
 - In `zone.txt` un dettaglio col `+` davanti segue il colore del suo pezzo.
@@ -18,6 +18,6 @@ Tutto è nel ramo `correzioni-colori`, che parte dalla tua 1.6 (0db264b). `main`
 - `amici.rs` ora legge fino a 256 righe invece di 64. Il limite di 4000 caratteri resta, quindi va d'accordo con le versioni vecchie.
 - Le luci della ulti del Giustiziere restano spente come le avevi messe.
 ## Verificato
-- 106 prove superate sul ramo, comprese quelle nuove: mosse a caso su colori e arena, e cambi veloci di skin (la vecchia logica sbagliava, la nuova no).
+- 106 prove superate, comprese quelle nuove: mosse a caso su colori e arena, e cambi veloci di skin (la vecchia logica sbagliava, la nuova no).
 - Skin confrontate prima e dopo su modelli disegnati fuori dal gioco.
-- **Non ancora visto in gioco.** kyrei71 ha installato le stesse correzioni sulla 1.5.1, non sulla 1.6.
+- **Non ancora visto in gioco.** Compilato qui con `x86_64-pc-windows-gnu`. I file dell'arena sono rifatti con `crea_salto_arena.py`, i testi con `crea.py`. L'installatore è provato su cartelle finte: installazione nuova, sopra una esistente e con un'altra versione di Daybreak.

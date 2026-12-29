@@ -11,6 +11,7 @@ Allo specchio, in **Cambia aspetto**, premi **2**.
 - Ricolora tutta la skin, una categoria (vestiti, armatura, cuoio, pelle, capelli, accessori, armi) o una singola parte
 - Scegli il colore dalla tavolozza o scrivendo il codice
 - Il tasto **Selettore colore** in alto apre il quadro con tutte le tinte e la barra della luminosità
+- Si usa con mouse, controller o sola tastiera: frecce per muoversi, **F** sceglie, **Q** torna indietro, **4** salva, **3** apre il selettore, **W A S D** la tinta, **1** e **2** la luce
 - Varianti pronte con un clic e 8 preset salvabili per ogni skin
 - Elenco dei colori già usati e ritorno all'originale, per una parte o per tutto
 - Anteprima dal vivo sul personaggio; i colori restano anche al riavvio

@@ -1210,6 +1210,9 @@ impl Stato {
             _ => {}
         }
         v.push((vec![t.y], "Salva"));
+        if self.fonte == Fonte::Mouse {
+            v.push((vec!["Tasto destro"], "Indietro"));
+        }
         v
     }
     fn vista_a(&self, t: f32) -> Vista {
@@ -1820,6 +1823,9 @@ mod prove {
         s.fuoco = Some(Az::Riga(6));
         fermo(&mut s);
         foto(&s, "armi_sopra");
+        s.fonte = Fonte::Mouse;
+        foto(&s, "mouse");
+        s.fonte = Fonte::Controller;
         s.s.armi[0] = Posto::Arma(s.versione(1).unwrap());
         s.usa(Az::Lato(Lato::Poteri));
         let v = poteri_in_elenco(&s);

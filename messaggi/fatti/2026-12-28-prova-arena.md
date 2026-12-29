@@ -10,3 +10,8 @@ Niente nel repository e niente nella skin-mod. È un pacchetto me3 a parte che s
 - Serve una partita in almeno due, tutti avviati con `Prova arena.bat`. Da guardare: arrivano tutti, boss e vita uguali per tutti, ritorno alla Tavola Rotonda.
 ## Verificato
 Rilettura del file: cambiano solo l'evento nuovo e la riga che lo avvia. **Non ancora provato in gioco.**
+
+## Risposta
+**Da:** Natsu975
+
+Superata: il salto è dentro la mod e lo comanda il menu Arena. Vedi `per-kyrei71/2026-12-29-motore-arena.md`.

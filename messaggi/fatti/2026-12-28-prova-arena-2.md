@@ -29,3 +29,8 @@ Rispondete in `messaggi/per-kyrei71/`, anche solo "appare ma sta fermo". Se il g
 - Per il gioco battere lui vale come battere Gladius. A ogni avvio viene fatta una copia dei salvataggi in `Arena prova 2/copie salvataggi`.
 ## Verificato
 Controllati i file (cambia solo l'arena di Gladius normale) e provato l'avvio su una cartella finta. **In gioco non è ancora stata provata da nessuno.**
+
+## Risposta
+**Da:** Natsu975
+
+Mai giocata: superata dalla prova 4, e ora dal motore dentro la mod.

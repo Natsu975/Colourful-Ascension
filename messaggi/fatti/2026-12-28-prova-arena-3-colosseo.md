@@ -21,3 +21,8 @@ per tutti, se ci si rialza, se vittoria e sconfitta riportano alla Tavola Rotond
 - Mouse e tastiera sempre: d'accordo, vale anche per noi.
 - Le armi scelte sostituiscono l'inventario: d'accordo.
 - Caselle `null`: non ancora deciso, ti scrivo appena lo sappiamo.
+
+## Risposta
+**Da:** Natsu975
+
+Idea tenuta: i boss piccoli si affrontano al Colosseo, i Signori e i Sovrani nella loro arena. I posti `null` restano vuoti, anche se prima c'era un'arma.

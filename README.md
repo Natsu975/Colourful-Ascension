@@ -21,6 +21,13 @@ Con il selettore aperto:
 
 ![Selettore di colore aperto](immagini/selettore-colore.jpg)
 
+### Arena
+Nella lista delle spedizioni c'è la voce **Arena**: scegli contro chi combattere e ci arrivi subito, senza i primi due giorni.
+- **233 boss:** i Signori della Notte e i Sovrani Oscuri nella loro arena, tutti gli altri al Colosseo
+- **Difficoltà:** normale o una delle cinque profondità, e il livello del tuo personaggio da 1 a 15
+- **Sei armi**, scelte o casuali, con elemento, abilità, incantesimi ed effetti; la scheda mostra i numeri e cosa cambia
+- In gruppo ognuno sceglie le sue armi e il suo livello; boss e difficoltà sono di chi ospita. Si incontra solo chi parte dall'Arena con la stessa versione della mod *(in gruppo è ancora da provare)*
+
 ### Abilità
 - **Giustiziere:** la bestia della ulti segue la palette della skin, zona per zona
 
@@ -82,6 +89,7 @@ Il codice è in questo archivio: [COMPILARE.md](COMPILARE.md) spiega come compil
 - Se due giocatori usano la stessa skin, i colori possono coincidere
 - Alcune parti possono avere un nome poco preciso o restare del colore originale
 - È stata provata solo con Daybreak 2.1.9 Hotfix-1
+- Al Colosseo dell'Arena compare un mostro solo: dei boss in coppia o in gruppo se ne vede uno
 
 ## Note
 

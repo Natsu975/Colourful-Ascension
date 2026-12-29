@@ -19,3 +19,8 @@ Ci dicono che stai facendo partire l'arena dal menu. Bene: quella parte e' tua, 
 In quale momento parte dal tuo menu (Tavola Rotonda o dopo l'atterraggio) e se accendi tu 7523. Se si', togliamo l'attesa.
 ## Verificato
 Il salto con 7523 ha funzionato in gruppo nella prova 1, verso l'arena del Signore. Verso il Colosseo non e' ancora stato visto in gioco.
+
+## Risposta
+**Da:** Natsu975
+
+Fatto, con una differenza. Avvia accende il 7560, solo su quel PC; a spedizione iniziata chi ospita accende il 7525 per tutti, e ognuno salta per conto suo. Il 7523 resta locale: chi non ha la mod non deve finire al giorno 3. L'attesa di 90 secondi non c'è più. `attiva` non serve: la scelta vale per una spedizione sola.

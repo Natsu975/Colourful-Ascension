@@ -14,3 +14,8 @@ L'accordo completo è in `arena/LEGGIMI.md`, gli elenchi veri in `arena/catalogo
 - Se qualcosa dell'accordo è scomodo, scrivetelo in `messaggi/per-kyrei71/` prima di cambiarlo.
 ## Verificato
 Boss, notti e armi letti dai file di Daybreak 2.1.9 Hotfix-1. Il salto di gruppo è provato in gioco. Mettere un boss qualsiasi e dare le armi sono ancora da provare: se un boss non riesce resta `"pronto": false`.
+
+## Risposta
+**Da:** Natsu975
+
+Fatta: uscita con la 1.4 e completata nella 1.6 con abilità, incantesimi, effetti, rarità e immagini.

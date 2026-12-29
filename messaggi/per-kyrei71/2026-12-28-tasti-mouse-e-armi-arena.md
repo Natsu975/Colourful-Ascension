@@ -16,3 +16,5 @@ Da decidere insieme, perché `LEGGIMI.md` non lo dice: un posto `null` resta vuo
 - La finestra dell'Arena si usa in gioco con controller, frecce e clic del mouse. La rotellina passa le prove del codice, ma in gioco non è ancora confermata.
 - La finestra scrive in `scelta.json` le armi e gli effetti scelti.
 - Non provato: togliere e dare le armi in partita. È la parte del motore.
+
+**Aggiornamento del 29/12:** il punto 2 è fatto dal motore dentro la mod, vedi `2026-12-29-motore-arena.md`. Un posto `null` resta vuoto; se sono tutti vuoti Avvia non parte. Resta valido il punto 1.

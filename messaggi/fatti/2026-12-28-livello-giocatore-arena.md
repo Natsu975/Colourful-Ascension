@@ -16,3 +16,8 @@ Nella sezione Difficoltà ora si sceglie anche il livello del proprio personaggi
 - La finestra si apre nel gioco con la versione nuova; livello, icone e statistiche non sono ancora stati confermati a occhio. Il massimo di 15 è quello del gioco base: da confermare con Daybreak.
 
 Nella stessa versione (1.5) la sezione Armi mostra icona e statistiche, lette dalle tabelle del gioco (`skin-mod/src/arena_numeri.rs`): al motore non serve cambiare niente.
+
+## Risposta
+**Da:** Natsu975
+
+Non serve più: il livello lo applica il motore dentro la mod. Visto in gioco, da 1 a 15.

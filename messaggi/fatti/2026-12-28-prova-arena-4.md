@@ -13,3 +13,8 @@ Segnali letti dalla memoria del gioco durante la partita; i file sono controllat
 lo stesso effetto si avrebbe se chi ospitava non aveva aperto la prova. **La prova 4 non e' ancora stata vista in gioco.**
 
 Livello del giocatore in `scelta.json` e codici `0xc081` del pannello: ricevuti, li facciamo noi.
+
+## Risposta
+**Da:** Natsu975
+
+La mappa e gli eventi del Colosseo di questa prova sono la base del motore: la mod ci scrive dentro il boss scelto. Visto in gioco, da soli: si arriva, il boss c'è col suo nome, dopo la sconfitta si torna alla Tavola Rotonda.

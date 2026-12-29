@@ -19,3 +19,8 @@ Aggiornati `arena/LEGGIMI.md` e `arena/catalogo.json` (versione 2). La bozza ada
 - `giorno_1` ... `giorno_3` non ci sono più.
 ## Verificato
 Letto dai file di Daybreak 2.1.9 Hotfix-1. Profondità: controllate sui nemici di 183 boss della mappa e su quelli dell'arena principale; per gli altri (soprattutto gruppi) resta da confermare. Bozza 3 aperta nel browser: elenchi, limiti, conflitti e salvataggio funzionano. Niente di questo è provato in gioco e tutti i boss restano `pronto: false`.
+
+## Risposta
+**Da:** Natsu975
+
+Usato tutto: famiglie, numero massimo di effetti, Sovrani a parte. Gli effetti scelti si danno davvero: visti nell'inventario in gioco. Le profondità sono scritte (`grado.rs`) ma non ancora provate in gioco.

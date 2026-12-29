@@ -40,3 +40,8 @@ Se arriva mentre si cerca o si sceglie un buff, porta via dalla schermata e canc
 `Sch::Reliquia`, o aspettare di tornarci.
 ## Da vedere in gioco
 Salvataggio vero, "Crea da zero" (chiama funzioni del gioco) e nomi dei tasti sul controller: fuori dal gioco non si possono provare.
+
+## Risposta
+**Da:** Natsu975
+
+Tutti e 7 i punti sono risolti dal tuo ramo, unito: vedi la risposta a `2026-12-28-correzioni-finestra-reliquie.md`.

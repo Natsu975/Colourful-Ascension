@@ -21,3 +21,8 @@ Cambiano solo `finestra.rs`, `reliquia.rs` e `reliquia_memoria.rs`. `finestra.rs
   trovare dove il gioco li tiene.
 - Se il tasto destro chiude davvero la finestra, anche nell'arena.
 - Il controllo dei preset: se in memoria avessero un'altra forma non ce ne accorgeremmo.
+
+## Risposta
+**Da:** Natsu975
+
+Unito, esce con la 1.6. Tutte le prove passano. I calici li ho cercati nella memoria del gioco aperto, solo leggendo e con la tua stessa regola: i 70 degli eroi ci sono tutti insieme, con 128 reliquie, quindi il colore si può cambiare.

@@ -10,3 +10,8 @@ Ramo `main`. Regole nuove in `CLAUDE.md`.
 - I testi italiani per `installatore/dati/` ora si creano con `traduzione/crea.py` (vedi `traduzione/LEGGIMI.md`).
 ## Verificato
 Confronto dei due commit: nessuna differenza nei file. `crea.py` ricrea i testi identici a quelli della release 1.0. Il pannello reliquie non è stato ricompilato dopo la pulizia dei percorsi.
+
+## Risposta
+**Da:** Natsu975
+
+Regole lette e seguite: niente push forzati, `git pull` prima di ogni modifica.

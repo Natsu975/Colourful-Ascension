@@ -136,6 +136,10 @@ def se_spento_salta(n, righe):
     return i(1003, 1, (righe, 0, 0, 0), n)
 
 
+def se_acceso_salta(n, righe):
+    return i(1003, 1, (righe, 1, 0, 0), n)
+
+
 def qui(n, acceso):
     """Interruttore solo su questo PC, come fa 1111 (nell'evento serve anche SOLO_QUI)."""
     return i(2003, 66, 0, n, acceso)

@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, boss::{da_serie, serie}, compagno::{self, Parte}, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
+use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, boss::da_serie, compagno::{self, Parte}, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -18,13 +18,17 @@ const QUALE_BOSS: [&str; 3] = ["Il tuo primo boss", "Il tuo secondo boss", "Il t
 /// Un pannello piu' stretto di cosi' non si disegna.
 const STRETTO: f32 = 60.0;
 const COME_RUSH: [(&str, &str); 5] = [
-    ("Tre boss di fila al Colosseo", "Una serie pronta, oppure «La tua» coi boss che vuoi"),
+    ("Tre boss di fila al Colosseo", "Sorteggiati a ogni partenza, oppure «La tua» coi boss che vuoi"),
     ("Parti dal livello 2", "Con le armi del tuo personaggio e 4 ampolle"),
-    ("45 secondi di pausa", "Alla porta grazia, mercante e incudine; al centro un potenziamento"),
+    ("45 secondi di pausa", "Alla porta grazia, mercante e incudine; da soli anche un potenziamento"),
     ("Rune dopo ogni boss", "Da spendere nella pausa, con un'ampolla in più"),
     ("Dopo il terzo si torna indietro", "Come nell'arena, niente premi"),
 ];
 
+/// Le due righe della Boss Rush: 0 a caso, e quella del giocatore.
+const LA_TUA: usize = 1;
+/// Dalla Profondita' 3 il terzo boss sorteggiato puo' essere della notte 2 (`boss::ALTA`).
+const NOTTE_2_DA: usize = 3;
 const QUANTE_RELIQUIE: [&str; 2] = ["3 reliquie", "6 reliquie"];
 /// Quanto resta ogni riga dell'incontro col compagno di prova.
 const LEGGI: f32 = 1.3;
@@ -143,7 +147,7 @@ pub enum Az {
     Respawn(bool),
     /// Arena con un boss, o Boss Rush.
     Rush(bool),
-    /// Una serie della Boss Rush: 0 a caso, poi quelle pronte in ordine, e in fondo quella del giocatore.
+    /// Una serie della Boss Rush: 0 a caso, o `LA_TUA`.
     Serie(usize),
     /// Un posto della propria serie: apre l'elenco dei boss.
     Tuo(usize),
@@ -940,7 +944,7 @@ impl Stato {
             }
             Az::Serie(_) | Az::Tuo(_) | Az::Diff(_) if self.s.rush && self.solo_ospite() => self.dice("Serie e difficoltà le decide chi ospita"),
             Az::Serie(k) => {
-                self.s.serie = if k > serie().len() { Quale::Tua } else { k.checked_sub(1).and_then(|k| serie().get(k)).map_or(Quale::Caso, |t| Quale::Pronta(t[2].id)) };
+                self.s.serie = if k == LA_TUA { Quale::Tua } else { Quale::Caso };
                 // la propria, ancora vuota: si comincia subito a riempirla
                 if self.s.serie == Quale::Tua && self.s.tua == [None; 3] && self.menu.is_none() {
                     return self.usa(Az::Tuo(0));
@@ -1916,28 +1920,39 @@ impl Stato {
         z.tastino([x, y + h - 38.0, w, 38.0], "Fatto", false, Az::Capo(0));
         e
     }
-    /// La serie del giocatore: in alto il nome, sotto i tre boss da cambiare uno per uno.
-    fn riga_tua(&self, z: &mut Tela, r: Riquadro, scelta: bool) {
+    /// Una riga della Boss Rush: in alto il nome, sotto i tre boss nei loro posti. `true` = in grigio, non scelto da nessuno.
+    fn riga_serie(&self, z: &mut Tela, r: Riquadro, scelta: bool, [nome, sotto]: [&str; 2], tre: [(String, bool); 3]) -> [Riquadro; 3] {
         let [x, y, w, h] = r;
         z.cornice(P::Casella, r);
         if scelta {
             z.cornice(P::Cursore, r);
         }
-        z.scritta(x + 20.0, y + 21.0, 90.0, 22.0, false, "La tua");
-        z.scritta(x + 110.0, y + 22.0, w - 130.0, 17.0, true, "Scegli un posto e mettici il boss che vuoi");
-        z.zone.push(([x, y, w, 38.0], Az::Serie(serie().len() + 1)));
-        let l = (w - 24.0 - 16.0) / 3.0;
-        for (k, b) in self.s.tua.iter().enumerate() {
-            let q = [x + 12.0 + (l + 8.0) * k as f32, y + 40.0, l, h - 50.0];
+        z.scritta(x + 20.0, y + 21.0, 90.0, 22.0, false, nome);
+        z.scritta(x + 110.0, y + 22.0, w - 130.0, 17.0, true, sotto);
+        let (l, alto) = (w - 24.0, (h - 50.0 - 16.0) / 3.0);
+        let mut k = 0;
+        tre.map(|(t, grigio)| {
+            let q = [x + 12.0, y + 40.0 + (alto + 8.0) * k as f32, l, alto];
+            k += 1;
             z.cornice(P::Casella, q);
+            let mezzo = q[1] + q[3] / 2.0;
+            z.colorata(q[0] + 12.0, mezzo, 20.0, 24.0, ORO, &k.to_string());
+            if grigio {
+                z.scritta(q[0] + 36.0, mezzo, l - 44.0, 20.0, true, &t);
+            } else {
+                z.nome_lungo([q[0] + 36.0, q[1], l - 44.0, q[3]], 20.0, None, &t);
+            }
+            q
+        })
+    }
+    /// La serie del giocatore: i tre boss si cambiano uno per uno.
+    fn riga_tua(&self, z: &mut Tela, r: Riquadro, scelta: bool) {
+        let tre = self.s.tua.map(|b| b.map_or(("A caso".into(), true), |_| (self.c.nome_boss(b), false)));
+        let posti = self.riga_serie(z, r, scelta, ["La tua", "Scegli un posto e mettici il boss che vuoi"], tre);
+        z.zone.push(([r[0], r[1], r[2], 38.0], Az::Serie(LA_TUA)));
+        for (k, q) in posti.into_iter().enumerate() {
             if self.menu.is_some() && self.tuo == k {
                 z.cornice(P::Cursore, q);
-            }
-            let mezzo = q[1] + q[3] / 2.0;
-            z.colorata(q[0] + 12.0, mezzo, 20.0, 24.0, ORO, &(k + 1).to_string());
-            match b {
-                Some(_) => z.nome_lungo([q[0] + 36.0, q[1], l - 44.0, q[3]], 18.0, None, &self.c.nome_boss(*b)),
-                None => z.scritta(q[0] + 36.0, mezzo, l - 44.0, 18.0, true, "A caso"),
             }
             z.zone.push((q, Az::Tuo(k)));
         }
@@ -1947,35 +1962,14 @@ impl Stato {
         let ospite = self.solo_ospite();
         match m {
             0 => {
-                // la propria sta in fondo, piu' alta perche' ha anche i posti da toccare
-                let n = serie().len() + 1;
-                let passo = ((h + 8.0) / (n as f32 + 1.6)).min(100.0);
-                let mia = !ospite && self.s.serie == Quale::Tua;
-                self.riga_tua(z, [x, y + passo * n as f32, w, passo * 1.6 - 8.0], mia);
-                for k in 0..n {
-                    let r = [x, y + passo * k as f32, w, passo - 8.0];
-                    let tre = k.checked_sub(1).map(|k| &serie()[k]);
-                    z.cornice(P::Casella, r);
-                    if !ospite && self.s.serie == tre.map_or(Quale::Caso, |t| Quale::Pronta(t[2].id)) {
-                        z.cornice(P::Cursore, r);
-                    }
-                    let mezzo = r[1] + r[3] / 2.0;
-                    match tre {
-                        None => {
-                            z.scritta(x + 20.0, mezzo - 13.0, w - 40.0, 22.0, false, "Casuale");
-                            z.scritta(x + 20.0, mezzo + 15.0, w - 40.0, 17.0, true, "Una serie diversa a ogni partenza");
-                        }
-                        Some(t) => {
-                            let l = (w - 20.0) / 3.0;
-                            for (i, b) in t.iter().enumerate() {
-                                let bx = x + 20.0 + l * i as f32;
-                                z.colorata(bx, mezzo, 20.0, 26.0, ORO, &(i + 1).to_string());
-                                z.nome_lungo([bx + 26.0, r[1], l - 44.0, r[3]], 19.0, None, &self.c.nome_boss(Some(b.id)));
-                            }
-                        }
-                    }
-                    z.zone.push((r, Az::Serie(k)));
-                }
+                let alto = (h - 8.0) / 2.0;
+                let (caso, tua) = ([x, y, w, alto], [x, y + alto + 8.0, w, alto]);
+                let mia = self.s.serie == Quale::Tua;
+                let notte = if self.s.difficolta_rush >= NOTTE_2_DA { "Un boss della notte 1 o 2" } else { "Un boss della notte 1" };
+                let gruppi = ["Un boss della mappa", "Un boss della mappa più forte", notte].map(|t| (t.to_string(), true));
+                self.riga_serie(z, caso, !ospite && !mia, ["Casuale", "Tre boss sorteggiati a ogni partenza"], gruppi);
+                z.zone.push((caso, Az::Serie(0)));
+                self.riga_tua(z, tua, !ospite && mia);
             }
             1 => {
                 z.titolo(x, y, w, if ospite { "Decide chi ospita" } else { "Quanto sono forti" });
@@ -2104,10 +2098,7 @@ impl Schermo for Stato {
     }
     fn inizio(&self) -> Az {
         if self.s.rush {
-            return Az::Serie(match self.s.serie {
-                Quale::Tua => serie().len() + 1,
-                q => serie().iter().position(|t| q == Quale::Pronta(t[2].id)).map_or(0, |k| k + 1),
-            });
+            return Az::Serie(if self.s.serie == Quale::Tua { LA_TUA } else { 0 });
         }
         Az::Capo(self.menu.unwrap_or(0))
     }
@@ -2566,22 +2557,23 @@ mod prove {
             }
             for prova in [false, true] {
                 s.prova = prova;
-                for k in 0..=serie().len() {
+                for k in [0, LA_TUA] {
+                    s.s.tua = [Some(904290310), None, None];
                     s.usa(Az::Serie(k));
-                    assert_eq!(s.s.serie, k.checked_sub(1).map_or(Quale::Caso, |k| Quale::Pronta(serie()[k][2].id)));
+                    assert_eq!(s.s.serie, if k == LA_TUA { Quale::Tua } else { Quale::Caso });
                     assert_eq!(s.inizio(), Az::Serie(k));
                     raggiunge(&mut s, &format!("Boss Rush {k} prova {prova}"));
                 }
             }
             s.prova = false;
             s.fonte = fonte;
-            // ogni boss delle serie si legge
-            let testi: String = s.vista().quadro.0.iter().filter_map(|e| e.testo.clone()).collect::<Vec<_>>().join(" ");
-            for b in serie().iter().flatten() {
-                let nome = s.c.nome_boss(Some(b.id));
-                assert!(nome.len() > 3 && nome.split_whitespace().all(|p| testi.contains(p)), "{nome}");
-            }
+            // si legge da dove si sorteggia, e cambia con la difficolta'
+            let dice = |s: &Stato, t: &str| s.vista().quadro.0.iter().any(|e| e.testo.as_deref() == Some(t));
+            s.usa(Az::Diff(2));
+            assert!(dice(&s, "Un boss della notte 1") && dice(&s, "Un boss della mappa") && dice(&s, "Un boss della mappa più forte"));
             s.usa(Az::Diff(4));
+            assert!(dice(&s, "Un boss della notte 1 o 2"));
+            assert_eq!(s.c.difficolta[NOTTE_2_DA].0, "profondo_3");
             assert_eq!((s.s.difficolta_rush, s.s.difficolta), (4, 2));
             if fonte != Fonte::Mouse {
                 assert_eq!(s.fuoco, Some(Az::Conferma), "scelta la difficolta' si va ad Avvia");
@@ -2594,12 +2586,12 @@ mod prove {
             }
             // si parte anche senza aver scelto le armi, e il file la ricorda
             let x = s.usa(Az::Conferma).expect("si parte");
-            assert!(s.avvia && Scelta::da(&x.testo(&s.c), &s.c).unwrap() == x && x.rush && x.serie == Quale::Pronta(serie().last().unwrap()[2].id));
+            assert!(s.avvia && Scelta::da(&x.testo(&s.c), &s.c).unwrap() == x && x.rush && x.serie == Quale::Tua);
             s.salvato(Ok(()));
             assert!(crate::motore::e_rush());
             // l'arena di prima e' ancora li'
             s.usa(Az::Rush(false));
-            assert_eq!(Scelta { serie: Quale::Caso, difficolta_rush: 0, ..s.s.clone() }, arena);
+            assert_eq!(Scelta { serie: Quale::Caso, tua: [None; 3], difficolta_rush: 0, ..s.s.clone() }, arena);
             assert_eq!(s.s.armi[0], Posto::Arma(a));
             raggiunge(&mut s, "di nuovo arena");
             assert!(s.usa(Az::Conferma).is_none(), "nell'arena le armi servono");
@@ -2609,7 +2601,7 @@ mod prove {
         // chi non ospita non sceglie
         let mut s = pronto(Some(Motore { ospite: Some(false), ..Motore::default() }));
         s.usa(Az::Rush(true));
-        s.usa(Az::Serie(2));
+        s.usa(Az::Serie(LA_TUA));
         s.usa(Az::Diff(1));
         s.usa(Az::Tuo(1));
         assert!(s.s.serie == Quale::Caso && s.menu.is_none() && s.s.difficolta_rush == 0 && s.avviso.contains("chi ospita"));
@@ -2618,7 +2610,7 @@ mod prove {
     /// La propria serie: si riempie un posto dopo l'altro, si cambia quello che si vuole e il file la ricorda.
     #[test]
     fn la_tua_serie() {
-        let tua = serie().len() + 1;
+        let tua = LA_TUA;
         for fonte in [Fonte::Mouse, Fonte::Tastiera] {
             let mut s = pronto(None);
             s.fonte = fonte;
@@ -2681,15 +2673,18 @@ mod prove {
             s.usa(Az::Riga(0));
             assert_eq!(s.s.tua, [prima[0], None, prima[2]]);
             if s.menu.is_some() {
+                // scelto col mouse, si torna indietro coi tasti
+                s.fonte = Fonte::Tastiera;
                 s.torna();
                 assert_eq!((s.menu, s.fuoco), (None, Some(Az::Tuo(1))));
+                s.fonte = fonte;
             }
             // toccando due volte lo stesso posto l'elenco si richiude
             s.usa(Az::Tuo(2));
             s.usa(Az::Tuo(2));
             assert_eq!(s.menu, None);
-            // un'altra serie e ritorno: i boss scelti restano
-            s.usa(Az::Serie(1));
+            // a caso e ritorno: i boss scelti restano
+            s.usa(Az::Serie(0));
             s.usa(Az::Serie(tua));
             assert!(s.menu.is_none() && s.s.serie == Quale::Tua && s.s.tua == [prima[0], None, prima[2]]);
             let x = s.usa(Az::Conferma).expect("si parte");
@@ -2701,8 +2696,12 @@ mod prove {
             s.allarga(Some(0));
             assert!(s.categorie_boss().len() == 6 && s.righe()[1].testo.contains("compagno"));
         }
-        // un file ritoccato a mano non ci mette un signore della notte
+        // una scelta salvata dalla 1.8 con una serie pronta diventa una a caso, e il resto resta
         let c = catalogo(true);
+        let vecchia = Scelta { rush: true, difficolta_rush: 2, ..Scelta::vuota(&c) };
+        let t = vecchia.testo(&c).replace("\"ultimo\": null", "\"ultimo\": 904130700");
+        assert!(t.contains("904130700") && Scelta::da(&t, &c).unwrap() == vecchia);
+        // un file ritoccato a mano non ci mette un signore della notte
         let mut x = Scelta::vuota(&c);
         (x.serie, x.tua) = (Quale::Tua, [Some(907500000), None, Some(904290310)]);
         assert_eq!(Scelta::da(&x.testo(&c), &c).unwrap().tua, [None, None, Some(904290310)]);
@@ -3112,13 +3111,12 @@ mod prove {
         fermo(&mut s);
         foto(&s, "boss");
         s.usa(Az::Rush(true));
-        s.usa(Az::Serie(2));
-        s.usa(Az::Serie(3));
+        s.usa(Az::Serie(0));
         s.usa(Az::Diff(1));
-        s.fuoco = Some(Az::Serie(4));
+        s.fuoco = Some(Az::Serie(0));
         fermo(&mut s);
         foto(&s, "rush");
-        s.usa(Az::Serie(serie().len() + 1));
+        s.usa(Az::Serie(LA_TUA));
         for (k, b) in [904978000, 903050600].into_iter().enumerate() {
             assert_eq!(s.tuo, k);
             s.scegli(Cosa::Boss(Some(b)));

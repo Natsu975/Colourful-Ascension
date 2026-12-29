@@ -63,6 +63,8 @@ pub struct Consegna {
     passive: Vec<u32>,
     conteggi: Vec<u32>,
     pub sei_reliquie: bool,
+    /// Da ricontare: succede una volta, davanti al primo boss.
+    reliquie: bool,
     noti: Noti,
     pub respawn: bool,
     ampolle: u8,
@@ -75,10 +77,10 @@ fn mano(posto: usize) -> i32 {
 }
 impl Consegna {
     /// Boss Rush, dopo `caduti` boss: livello solo all'inizio, poi ampolle e rune; le armi sono quelle del personaggio e quelle raccolte.
-    pub fn rush(caduti: usize) -> Consegna {
+    pub fn rush(caduti: usize, sei_reliquie: bool) -> Consegna {
         let (ampolle, rune) = RUSH[caduti.min(RUSH.len() - 1)];
         // dopo l'inizio il livello lo sceglie chi gioca, alla grazia
-        Consegna { livello: if caduti == 0 { LIVELLO_RUSH } else { 0 }, ampolle, rune: Some(rune), ..Default::default() }
+        Consegna { livello: if caduti == 0 { LIVELLO_RUSH } else { 0 }, ampolle, rune: Some(rune), sei_reliquie, reliquie: caduti == 0, ..Default::default() }
     }
     pub fn da(s: &Scelta, c: &Catalogo) -> Consegna {
         Self::con(s, c, &Pronte::da(&tabelle::Gioco))
@@ -100,7 +102,7 @@ impl Consegna {
         }).collect();
         let noti = Noti { malus: p.malus(c), famiglie: c.effetti.iter().filter_map(|e| Some((e.id as i32, e.famiglia?))).collect() };
         // a mani nude su tutti e sei i posti non si combatte: restano le armi di partenza
-        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: s.conteggi.to_vec(), sei_reliquie: s.sei_reliquie, noti, respawn: s.respawn, ampolle: AMPOLLE, rune: None }
+        Consegna { livello: s.livello, armi: Some(armi).filter(|v| s.modo != 0 && v.iter().any(|a| a.is_some())), passive: s.passive.clone(), conteggi: s.conteggi.to_vec(), sei_reliquie: s.sei_reliquie, reliquie: true, noti, respawn: s.respawn, ampolle: AMPOLLE, rune: None }
     }
 }
 
@@ -325,7 +327,9 @@ unsafe fn dai(c: &Consegna) -> bool {
             scrivi(&format!("[consegna] posto {}, arma {} dalla riga {}, rossa {}, effetti {:?}, abilita' e incantesimi {:?}: {r:?}", posto + 1, a.id, a.riga, a.rossa, a.effetti, a.poteri));
         }
     }
-    if bonus(c, corpo) || c.armi.is_some() {
+    // il gioco le ha contate creando il personaggio: a chi segue un compagno la sua scelta arriva dopo
+    let ricontate = c.reliquie && crate::regole::riconta(corpo, c.sei_reliquie);
+    if bonus(c, corpo) || c.armi.is_some() || ricontate {
         f::<unsafe extern "system" fn(usize)>(0x66eff0)(corpo);
     }
     ampolle(io, borsa, c.ampolle);
@@ -439,9 +443,11 @@ mod prove {
     }
     #[test]
     fn boss_rush() {
-        let v: Vec<_> = (0..5).map(Consegna::rush).collect();
+        let v: Vec<_> = (0..5).map(|k| Consegna::rush(k, true)).collect();
         assert!(v.windows(2).all(|x| x[0].rune <= x[1].rune && x[0].ampolle <= x[1].ampolle) && v.iter().all(|c| c.armi.is_none()));
         assert_eq!(v.iter().map(|c| c.livello).collect::<Vec<_>>(), [2, 0, 0, 0, 0]);
+        // le reliquie si ricontano una volta sola, e la scelta resta
+        assert_eq!(v.iter().map(|c| (c.reliquie, c.sei_reliquie)).collect::<Vec<_>>(), [(true, true), (false, true), (false, true), (false, true), (false, true)]);
         // si aggiunge solo quello che manca
         assert_eq!((da_aggiungere(50_000, 1_875), da_aggiungere(50_000, 60_000), da_aggiungere(0, 5)), (48_125, 0, 0));
     }

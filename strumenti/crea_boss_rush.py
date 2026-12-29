@@ -12,15 +12,18 @@ La mod parte sempre da questi due modelli e scrive in skin/mod/ quello che serve
 Nei modelli del Boss Rush i tre boss sono segnaposti: modelli SEGNAPOSTI e nomi NOMI, che la mod cambia prima di partire.
 Tra un boss e l'altro, per PAUSA secondi, vicino alla porta da cui si entra: grazia, mercante (uno per pausa, ognuno con lo
 scaffale di SCAFFALI) e il tavolo per migliorare le armi. Al centro un premio in piu' dal personaggio invisibile che il gioco usa per i suoi (PREMIO: un potenziamento a scelta).
+In gruppo niente premi, ne' dei boss ne' della pausa: li fa saltare SENZA_PREMI, che la mod cambia come i nomi.
 Interruttori: 7587 caduto il primo boss, 7588 il secondo (per tutto il gruppo). Il terzo chiude la partita come nell'arena.
 """
 import os, re, struct, sys
-from crea_salto_arena import Eventi, accendi, apri, chiudi, fine_se, flag, i, se_spento_salta
+from crea_salto_arena import Eventi, accendi, apri, chiudi, fine_se, flag, i, se_acceso_salta, se_spento_salta
 
 BOSS = (13200810, 13200811, 13200812)
 SEGNAPOSTI = ('c2130', 'c2140', 'c2190')
 NOMI = (990000001, 990000002, 990000003)
 CADUTI = (7587, 7588)
+# segnaposto dell'interruttore che fa saltare i premi: la mod ci mette 7525 in gruppo e 6000, sempre spento, da soli
+SENZA_PREMI = 990000004
 INIZIO, FINE = 7511, 7512
 MUSICA = 100500
 PAUSA = 45.0
@@ -211,7 +214,7 @@ def eventi(d, func):
             if a[1] == 90075901:
                 q = comune(0, 90075901, BOSS[2], MUSICA, NOMI[2])
             elif a[1] == 90015012:
-                L += [comune(k, 90015012, BOSS[k], (INIZIO, *CADUTI)[k]) for k in range(3)]
+                L += [se_acceso_salta(SENZA_PREMI, 3)] + [comune(k, 90015012, BOSS[k], (INIZIO, *CADUTI)[k]) for k in range(3)]
                 continue
         L.append(q)
     per_ognuno = lambda c: [(2004, x, struct.pack('<2i', c, v), -1) for x, v in ((35, 1), (34, 1), (30, 0))]
@@ -233,7 +236,7 @@ def eventi(d, func):
         subito = [*vivo, barra, BASTA]
         pausa = [i(2006, 3, 0, OGG_GRAZIA, 200, 1060), i(1001, 0, 0.5), *mostra(GRAZIA, 1), *oggetto(OGG_GRAZIA, 1),
                  i(2009, 12, OGG_GRAZIA, 0, 5.0), *mostra(MERCANTI[k], 1), *oggetto(OGG_MERCANTE, 1),
-                 *mostra(TAVOLO, 1), *oggetto(OGG_TAVOLO, 1), i(2004, 37, PREMI[k]),
+                 *mostra(TAVOLO, 1), *oggetto(OGG_TAVOLO, 1), se_acceso_salta(SENZA_PREMI, 1), i(2004, 37, PREMI[k]),
                  i(1001, 0, PAUSA),
                  *mostra(GRAZIA, 0), *oggetto(OGG_GRAZIA, 0), *mostra(MERCANTI[k], 0), *oggetto(OGG_MERCANTE, 0),
                  *mostra(TAVOLO, 0), *oggetto(OGG_TAVOLO, 0)]

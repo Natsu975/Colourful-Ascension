@@ -341,10 +341,9 @@ pub struct Scelta {
 /// Quale serie della Boss Rush.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Quale {
+    /// Tre boss sorteggiati a ogni partenza.
     #[default]
     Caso,
-    /// Una di quelle pronte, dal suo ultimo boss.
-    Pronta(u32),
     /// Quella fatta dal giocatore: i boss sono in `Scelta::tua`.
     Tua,
 }
@@ -364,10 +363,8 @@ impl Scelta {
         s.difficolta = grado(j.di("difficolta"));
         let r = j.di("boss_rush");
         s.rush = r.di("attivo").si() == Some(true);
-        s.serie = match r.di("ultimo") {
-            u if u.testo() == Some(TUA) => Quale::Tua,
-            u => u.num().filter(|u| crate::boss::numero_serie(Some(*u)).is_some()).map_or(Quale::Caso, Quale::Pronta),
-        };
+        // fino alla 1.8 c'era anche il numero di una serie pronta: adesso e' una a caso
+        s.serie = if r.di("ultimo").testo() == Some(TUA) { Quale::Tua } else { Quale::Caso };
         for (p, x) in s.tua.iter_mut().zip(r.di("tua").lista()) {
             *p = x.num().filter(|b| crate::boss::da_serie(*b).is_some());
         }
@@ -470,7 +467,7 @@ impl Scelta {
         let numeri = |v: &[u32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
         format!(
             "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"boss_rush\": {{ \"attivo\": {}, \"ultimo\": {}, \"tua\": [{}], \"difficolta\": \"{}\" }},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
-            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, self.rush, match self.serie { Quale::Caso => "null".into(), Quale::Pronta(u) => u.to_string(), Quale::Tua => format!("\"{TUA}\"") }, self.tua.map(|b| numero(&b)).join(", "), c.difficolta[self.difficolta_rush].0, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
+            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, self.rush, match self.serie { Quale::Caso => "null".into(), Quale::Tua => format!("\"{TUA}\"") }, self.tua.map(|b| numero(&b)).join(", "), c.difficolta[self.difficolta_rush].0, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
     }
 }
 /// Dove sta il malus fra i tre effetti di un'arma.

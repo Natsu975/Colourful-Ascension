@@ -1712,7 +1712,7 @@ impl Stato {
             let perche = self.fermo_qui();
             let (t, grigio) = if !self.avviso.is_empty() { (self.avviso.as_str(), false) } else if !perche.is_empty() { (perche, false) } else if self.cambiata() { ("Hai modifiche da salvare", true) } else { ("Scelta salvata", true) };
             z.scritta(x + 24.0, 896.0, 1200.0, 20.0, grigio, t);
-            let sotto = if crate::spedizioni::da_solo() || !crate::motore::pronto() { Motore::dice(&self.motore) } else if crate::spedizioni::in_squadra() { "In squadra si parte quando siete tutti «Pronto»".into() } else { "In gruppo trovi solo chi parte dall'Arena".into() };
+            let sotto = if crate::spedizioni::da_solo() || !crate::motore::pronto() { Motore::dice(&self.motore) } else if crate::spedizioni::in_squadra() { "In squadra si parte quando siete tutti «Pronto»".into() } else { format!("Si cerca in {}: per tutti stessa password e stesso boss", if crate::spedizioni::in_due() { "due" } else { "tre" }) };
             z.scritta(x + 24.0, 921.0, 540.0, 16.0, true, &sotto);
             z.guida(&self.guida());
             let r = [x + w - 24.0 - 210.0, 896.0, 210.0, 46.0];

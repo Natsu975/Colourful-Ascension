@@ -224,7 +224,7 @@ unsafe fn parti(d: usize) {
         scrivi("[arena] pronto, decide il capo della squadra");
         return f::<unsafe extern "system" fn(usize)>(premi)(d);
     }
-    let bersagli = crate::motore::bersagli(&aperte(d));
+    let bersagli = crate::motore::bersagli(&aperte(d), !soli(d) && squadra(d).is_none());
     if bersagli.is_empty() {
         return scrivi("[arena] lista delle spedizioni vuota: non si parte");
     }
@@ -248,9 +248,11 @@ unsafe fn parti(d: usize) {
     NOSTRO.store(false, SeqCst);
 }
 /// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
-const VERSIONE: u8 = 1;
+const VERSIONE: u8 = 2;
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
+/// Maiuscole e spazi ai lati non contano: due amici che la scrivono un po' diversa si trovano lo stesso.
 fn password_arena(p: &[u16]) -> [u16; 9] {
+    let p: Vec<u16> = String::from_utf16_lossy(p).trim().to_lowercase().encode_utf16().collect();
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let boss = include_str!("../../strumenti/boss_arena.txt").lines().filter(|r| !r.starts_with('#')).flat_map(|r| r.trim_end().bytes());
     for b in [VERSIONE].into_iter().chain(boss).chain(p.iter().flat_map(|c| c.to_le_bytes())) {
@@ -260,9 +262,10 @@ fn password_arena(p: &[u16]) -> [u16; 9] {
     std::array::from_fn(|k| if k < 8 { b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[(h >> (5 * k)) as usize & 31] as u16 } else { 0 })
 }
 /// Impostazioni della ricerca nel gioco, a parole da otto byte: 1 testo da usare al posto della password scritta, 3 password
-/// scritta. A 0x48 il segno "usa la password", a 0x49 quanti si e' (2 = da soli).
+/// scritta, vuota se non c'e'. A 0x48 a quanti si chiede: 0 a tutti, 1 a due soltanto, e il terzo posto va a uno sconosciuto
+/// senza password. A 0x49 quanti si e': 0 tre, 1 due, 2 da soli.
 const IMPOSTAZIONI: usize = 0x70 / 8;
-const USA_PASSWORD: usize = 0x48;
+const PASSWORD_A_DUE: usize = 0x48;
 const QUANTI: usize = 0x49;
 /// Il gioco sta per cercare i compagni. Partendo dall'arena si usa una password sua: si incontra solo chi parte anche lui
 /// dall'arena, quindi con la stessa mod e le armi gia' scelte. Le impostazioni del giocatore non si toccano: si passa una copia.
@@ -274,11 +277,12 @@ unsafe extern "system" fn ricerca(a: usize, impostazioni: usize) -> u8 {
     }
     let mut copia = *(impostazioni as *const [usize; IMPOSTAZIONI]);
     let scritta = if copia[1] != 0 { copia[1] } else { copia[3] } as *const u16;
-    let sua: Vec<u16> = if byte(USA_PASSWORD) == 1 && !scritta.is_null() { (0..16).map(|k| *scritta.add(k)).take_while(|c| *c != 0).collect() } else { vec![] };
+    let sua: Vec<u16> = if scritta.is_null() { vec![] } else { (0..16).map(|k| *scritta.add(k)).take_while(|c| *c != 0).collect() };
     let parola = password_arena(&sua);
     copia[1] = parola.as_ptr() as usize;
-    *(copia.as_mut_ptr() as *mut u8).add(USA_PASSWORD) = 1;
-    scrivi(&format!("[arena] si cercano solo compagni dell'arena, password di gruppo {}", if sua.is_empty() { "assente" } else { "presente" }));
+    // la chiede a tutti: nessuno sconosciuto senza mod al terzo posto
+    *(copia.as_mut_ptr() as *mut u8).add(PASSWORD_A_DUE) = 0;
+    scrivi(&format!("[arena] si cercano solo compagni dell'arena, in {}, password di gruppo {}", if byte(QUANTI) == 1 { "due" } else { "tre" }, if sua.is_empty() { "assente" } else { "presente" }));
     vera(a, copia.as_ptr() as usize)
 }
 /// L'avvio in corso e' quello del bottone dell'arena.
@@ -292,7 +296,14 @@ unsafe extern "system" fn avvio(a: usize, b: usize) -> usize {
 static APERTA: AtomicUsize = AtomicUsize::new(0);
 /// Impostazioni matchmaking su "un giocatore": il bottone del gioco dice "in solitaria".
 fn soli(d: usize) -> bool {
-    d != 0 && squadra(d).is_none() && leggi(leggi(d + 0xfc8) + USA_PASSWORD) >> 8 & 0xff == 2
+    d != 0 && squadra(d).is_none() && quanti(d) == 2
+}
+fn quanti(d: usize) -> usize {
+    leggi(leggi(d + 0xfc8) + QUANTI - 1) >> 8 & 0xff
+}
+/// Impostazioni matchmaking su "due giocatori": si trova solo chi cerca anche lui in due.
+pub fn in_due() -> bool {
+    quanti(SOTTO.load(SeqCst)) == 1
 }
 pub fn da_solo() -> bool {
     soli(SOTTO.load(SeqCst))
@@ -375,7 +386,8 @@ mod prove {
     fn password_solo_arena() {
         let p = |t: &str| password_arena(&t.encode_utf16().collect::<Vec<_>>());
         assert_eq!(p("kite"), p("kite"));
-        let tutte: Vec<_> = ["", "a", "b", "kite", "Kite", "etik", "12345678", "12345679"].map(|t| String::from_utf16(&p(t)[..8]).unwrap()).into();
+        assert_eq!((p("kite"), p("")), (p(" Kite "), p(" ")));
+        let tutte: Vec<_> = ["", "a", "b", "kite", "k ite", "etik", "12345678", "12345679"].map(|t| String::from_utf16(&p(t)[..8]).unwrap()).into();
         assert_eq!(tutte.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{tutte:?}");
         assert!(tutte.iter().all(|t| t.len() == 8 && t.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())));
         assert_eq!(p("")[8], 0);

@@ -184,14 +184,15 @@ fn scegli(s: &Scelta, c: &Catalogo, aperta: impl Fn(u32) -> bool) -> Result<&'st
     let v: Vec<_> = c.boss.iter().filter(|b| b.pronto && b.difficolta.contains(&s.difficolta)).filter_map(|b| boss::cerca(b.id)).filter(|v| si_puo(v)).collect();
     v.get(boss::a_caso(v.len())).copied().ok_or("Nessun boss è ancora pronto".into())
 }
-/// Quali spedizioni cercare fra quelle aperte. Al Colosseo ci si va da una qualsiasi: la prima, uguale per tutti. Chi segue
-/// un compagno le cerca tutte, cosi' va bene quella dell'altro.
-pub fn bersagli(aperte: &[u32]) -> Vec<u32> {
+/// Quali spedizioni cercare fra quelle aperte. Al Colosseo ci si va da una qualsiasi, quindi `cercando` compagni le va bene
+/// anche quella di un altro; senza cercare basta la prima. Lo stesso per chi segue un compagno.
+pub fn bersagli(aperte: &[u32], cercando: bool) -> Vec<u32> {
     let m = *SCELTA.lock().unwrap();
-    quali(aperte, m.is_some_and(|m| m.segue), m.and_then(|m| m.riga))
+    let riga = m.and_then(|m| m.riga);
+    quali(aperte, m.is_some_and(|m| m.segue) || (cercando && riga.is_none()), riga)
 }
-fn quali(aperte: &[u32], segue: bool, riga: Option<u32>) -> Vec<u32> {
-    if segue {
+fn quali(aperte: &[u32], tutte: bool, riga: Option<u32>) -> Vec<u32> {
+    if tutte {
         return aperte.to_vec();
     }
     riga.filter(|r| aperte.contains(r)).or(aperte.first().copied()).into_iter().collect()

@@ -13,6 +13,10 @@ const NOMI: [u32; 9] = [990000001, 990000002, 990000003, 990000004, 990000005, 9
 /// Negli eventi, l'interruttore che fa saltare i premi se e' acceso: in gruppo quello dell'arena, che li' lo e' sempre; da
 /// soli uno che nel gioco e' sempre spento.
 const SENZA_PREMI: u32 = 990000010;
+/// Negli eventi della torre, la fiamma di torce e bracieri di ogni piano. Al suo posto va quella del tema, nell'ordine di
+/// temi_boss.txt: sono le fiamme colorate che il gioco usa in quella torre.
+const FIAMME: [u32; 3] = [990000011, 990000012, 990000013];
+const COLORI: [u32; 7] = [807658, 807652, 807651, 807655, 807654, 807653, 807656];
 const IN_GRUPPO: u32 = 7525;
 const DA_SOLI: u32 = 6000;
 /// I boss di una Boss Rush, in ordine.
@@ -127,10 +131,11 @@ pub fn torre(signore: u8, giorno_1: [u8; 3], grado: u8) -> Option<Serie> {
     }
     Some(v)
 }
-/// Se la Boss Rush di questa partita si fa nella torre: solo da soli (in gruppo tutti devono avere la stessa mappa) e se c'e'.
+/// Se la Boss Rush di questa partita si fa nella torre: se c'e'. In gruppo sempre: si incontra solo chi ha questa stessa
+/// versione, e la mappa deve essere la stessa per tutti.
 pub fn si_fa_nella_torre(gruppo: bool) -> bool {
     static C: OnceLock<bool> = OnceLock::new();
-    !gruppo && *C.get_or_init(|| cartelle().is_some_and(|c| c_e_torre(&c.1)))
+    gruppo || *C.get_or_init(|| cartelle().is_some_and(|c| c_e_torre(&c.1)))
 }
 /// I sei boss di una Boss Rush, da quello che viaggia nel gruppo: il numero corto del Signore della Notte che la chiude, quelli
 /// dei tre boss del giorno 1 e la difficolta'. Quelli del giorno 2 non viaggiano: escono da questi, uguali su ogni PC.
@@ -304,8 +309,9 @@ fn mappa_rush(m: &mut [u8], serie: &[&Voce]) -> Option<()> {
     }
     Some(())
 }
-/// Dove cominciano i numeri delle cose a tema nella torre (crea_torre.py): cento per tema, venti per piano.
+/// Dove cominciano i numeri delle cose a tema nella torre (crea_torre.py): cento per tema, trentatre' per piano.
 const PRIMO_ARREDO: u32 = 13204000;
+const A_PIANO: usize = 33;
 const SOTTO_TERRA: f32 = -3000.0;
 /// Di ogni piano restano le cose del suo tema; tutte le altre vanno sotto terra. Dice quante ne sono rimaste.
 fn arreda(m: &mut [u8], temi_piani: &[usize]) -> Option<usize> {
@@ -313,7 +319,7 @@ fn arreda(m: &mut [u8], temi_piani: &[usize]) -> Option<usize> {
     for o in sezione(m, "PARTS_PARAM_ST")? {
         let chi = u64_(m, o + 0x60).and_then(|e| u32_(m, o + e))?;
         let Some(n) = chi.checked_sub(PRIMO_ARREDO).map(|n| n as usize).filter(|n| *n < 100 * temi().0.len()) else { continue };
-        if temi_piani.get(n % 100 / 20) == Some(&(n / 100)) {
+        if temi_piani.get(n % 100 / A_PIANO) == Some(&(n / 100)) {
             restano += 1;
         } else {
             metti(m, o + 36, SOTTO_TERRA.to_bits())?;
@@ -321,14 +327,14 @@ fn arreda(m: &mut [u8], temi_piani: &[usize]) -> Option<usize> {
     }
     Some(restano)
 }
-/// Gli eventi del Boss Rush coi nomi dei suoi boss. In gruppo niente premi.
-fn eventi_rush(d: &mut [u8], serie: &[&Voce], gruppo: bool) -> Option<()> {
+/// Gli eventi del Boss Rush coi nomi dei suoi boss e, nella torre, le fiamme dei suoi `piani`. In gruppo niente premi.
+fn eventi_rush(d: &mut [u8], serie: &[&Voce], piani: &[usize], gruppo: bool) -> Option<()> {
     let (l_arg, o_arg) = (u64_(d, 16 + 8 * 12)?, u64_(d, 16 + 8 * 13)?);
     if !d.starts_with(b"EVD\0") {
         return None;
     }
     let premi = (SENZA_PREMI, if gruppo { IN_GRUPPO } else { DA_SOLI });
-    for (n, v) in NOMI.into_iter().zip(serie.iter().map(|v| v.id)).chain([premi]) {
+    for (n, v) in NOMI.into_iter().zip(serie.iter().map(|v| v.id)).chain([premi]).chain(FIAMME.into_iter().zip(piani.iter().map(|t| COLORI[*t]))) {
         let posti: Vec<usize> = (o_arg..o_arg + l_arg).step_by(4).filter(|o| u32_(d, *o) == Some(n)).collect();
         if posti.is_empty() {
             return None;
@@ -423,7 +429,7 @@ fn rush_in_cartella(mod_: &Path, modelli: &Path, serie: &[&Voce], gruppo: bool) 
         cose = if torre { arreda(m, &piani)? } else { 0 };
         Some(())
     }).map_err(|e| format!("mappa: {e}"))?;
-    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, serie, gruppo)).map_err(|e| format!("eventi: {e}"))?;
+    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, serie, if torre { &piani } else { &[] }, gruppo)).map_err(|e| format!("eventi: {e}"))?;
     let c = reti(mod_, &if torre { da } else { modelli.join("solo") }).map_err(|e| format!("reti: {e}"))?;
     if torre {
         scrivi(&format!("[boss] Boss Rush nella torre: piani {:?}, {cose} oggetti a tema", piani.iter().map(|t| temi().0[*t]).collect::<Vec<_>>()));
@@ -622,8 +628,10 @@ mod prove {
     #[test]
     fn torre_a_tema() {
         let (nomi, di) = temi();
-        assert_eq!(nomi[..], ["fuoco", "sacro", "cristallo", "morte", "natura", "guerra"]);
-        assert!(include_str!("../../strumenti/crea_torre.py").contains("PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 20"));
+        assert_eq!(nomi[..], ["fuoco", "sacro", "cristallo", "morte", "natura", "guerra", "fulmine"]);
+        assert_eq!(nomi.len(), COLORI.len());
+        assert!(include_str!("../../strumenti/crea_torre.py").contains("PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 33"));
+        assert!(include_str!("../../strumenti/crea_torre.py").contains("(990000011, 990000012, 990000013)"));
         // ogni boss che puo' uscire ha un tema, uno solo
         assert!(candidati().iter().all(|c| di.iter().filter(|t| t.0 == c.voce.id).count() == 1) && di.len() == candidati().iter().map(|c| c.voce.id).collect::<std::collections::HashSet<_>>().len());
         let (mut tutti_a_tema, mut visti) = (0usize, std::collections::HashSet::new());
@@ -735,19 +743,25 @@ mod prove {
                 for o in sezione(&m, "PARTS_PARAM_ST").unwrap() {
                     let n = u32_(&m, o + u64_(&m, o + 0x60).unwrap()).unwrap();
                     let y = f32::from_bits(u32_(&m, o + 36).unwrap());
-                    if let Some(n) = n.checked_sub(PRIMO_ARREDO).map(|n| n as usize).filter(|n| *n < 600) {
-                        let piano = n % 100 / 20;
+                    if let Some(n) = n.checked_sub(PRIMO_ARREDO).map(|n| n as usize).filter(|n| *n < 700) {
+                        let piano = n % 100 / A_PIANO;
                         assert_eq!(y > -100.0, piani[piano] == n / 100);
                         if y > -100.0 {
-                            assert!((y - 31.0 * piano as f32).abs() < 3.0);
+                            // la lava comincia in alto
+                            assert!((-3.0..15.0).contains(&(y - 31.0 * piano as f32)), "{n} {y}");
                             viste[piano] += 1;
                         }
                     } else {
-                        assert!(y > -100.0);
+                        assert!(y > -300.0);
                     }
                 }
-                assert!(viste.iter().all(|n| *n >= 13), "{viste:?}");
-            } else {
+                assert!(viste.iter().all(|n| *n >= 20), "{viste:?}");
+                // e le torce hanno la fiamma di quel tema
+                let e = leggi("event", EVENTI);
+                let quante = |x: u32| e.chunks_exact(4).filter(|y| **y == x.to_le_bytes()).count();
+                assert!(FIAMME.iter().all(|x| quante(*x) == 0) && piani.iter().all(|t| quante(COLORI[*t]) > 5));
+            }
+            {
                 // da soli e in gruppo cambia solo l'interruttore dei premi, nelle sei pause
                 assert!(rush_in_cartella(&qui, da, sei, true).unwrap());
                 let gruppo = leggi("event", EVENTI);

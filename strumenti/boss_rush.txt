@@ -138,7 +138,7 @@ notte_2 903570000 # Nobile Sacriderma
 notte_2 904964000 # Cavaliere di cinghiali
 notte_2 903050500 # Comandante forestiero
 notte_2 904980600 # Uccello del rito di morte
-notte_2 904967000 # L'Impalatore
+notte_2 904967000 # Messmer
 notte_2 904965000 # Madre di Dita
 notte_2 904957000 # Cavaliera della Luna gemella
 notte_2 907900000 # Re senza nome

@@ -6,7 +6,7 @@ use crate::{
     boss::{self, Dove},
     buio, cartella_dll, compagno, consegna,
     gioco::*,
-    grado, online, premi, regole, scrivi, spedizioni, tregua,
+    grado, guinzaglio, ignoto, online, premi, regole, scrivi, spedizioni, tregua,
 };
 use std::{
     sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex},
@@ -239,11 +239,18 @@ fn prepara_rush(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     regole::reliquie(s.sei_reliquie);
     Ok(())
 }
+/// Riga del Signore e interruttore che il gioco accende quando lo si e' battuto. La prima vittoria su questi due porta chi gioca
+/// nel finale della storia: nella Boss Rush escono solo dopo, se no la chiuderebbero male e si mangerebbero il finale.
+const FINALI: [(u32, u32); 2] = [(7, 160), (9, 162)];
+fn apre_il_finale(riga: u32, acceso: impl Fn(u32) -> bool) -> bool {
+    FINALI.iter().any(|(r, battuto)| *r == riga && !acceso(*battuto))
+}
 fn quale_rush(s: &Scelta, c: &Catalogo) -> Result<Mia, String> {
     let scelti = if s.serie == Quale::Tua { s.tua } else { [None; 3] };
     let grado = grado_di(s.difficolta_rush, c);
     let tua = boss::nuova_serie(scelti, grado, !cfg!(test) && boss::si_fa_nella_torre(!spedizioni::da_solo())).ok_or("Uno di questi boss non c'è più: scegline un altro")?;
-    let signore = boss::signore(grado, |r| cfg!(test) || spedizioni::nella_lista(r)).ok_or("Nessun Signore della Notte è ancora sbloccato")?;
+    let g = leggi(rva(GESTORE));
+    let signore = boss::signore(grado, |r| cfg!(test) || spedizioni::nella_lista(r) && !apre_il_finale(r, |n| acceso(g, n) == Some(true))).ok_or("Nessun Signore della Notte è ancora sbloccato")?;
     Ok(Mia::rush(tua, signore, s.difficolta_rush, c))
 }
 /// Il boss scelto, o uno a caso fra quelli che si possono affrontare.
@@ -469,6 +476,13 @@ fn passo(fatto: &mut Fatto) {
     }
     // dopo ogni boss: le rune da spendere alla grazia o dal mercante, e un'ampolla in piu'
     let caduti = CADUTI.iter().take(quanti).filter(|n| c(**n)).count();
+    // chi non e' un boss vero nella sua mappa torna indietro dopo pochi metri: qui no
+    // il Signore della fine resta una sorpresa
+    let signore = || sfida.and_then(|s| boss::col_numero(s.boss)).and_then(|v| if let Dove::SuaArena(r) = v.dove { Some(r) } else { None });
+    ignoto::metti(signore().filter(|_| rush && caduti < quanti));
+    let da_solo = || sfida.filter(|s| s.colosseo).and_then(|s| boss::col_numero(s.boss)).map(|v| vec![v]);
+    let menti: Option<Vec<i32>> = serie.clone().or_else(da_solo).map(|v| v.iter().filter_map(|v| if let Dove::Colosseo(_, mente, _) = v.dove { Some(mente) } else { None }).collect());
+    guinzaglio::metti(menti.as_deref());
     let schede: Option<Vec<i32>> = serie.map(|v| v.iter().filter_map(|v| if let Dove::Colosseo(_, _, scheda) = v.dove { Some(scheda) } else { None }).collect());
     premi::metti(schede.as_deref().map(|s| (s, caduti)));
     crate::mercante::metti(quanti == boss::NELLA_TORRE && fatto.consegnato);
@@ -609,6 +623,13 @@ mod prove {
             assert_eq!([(true, true), (true, false), (false, false)].map(|(soli, sped)| del_compagno(soli, sped, arena)), [Gruppo::Spegni; 3]);
         }
         assert_eq!((del_compagno(false, true, false), del_compagno(false, true, true)), (Gruppo::Aspetta, Gruppo::Segui));
+    }
+    /// Heolstor e l'ultimo del DLC escono nella Boss Rush solo dopo averli battuti nella storia; gli altri sempre.
+    #[test]
+    fn finale_della_storia() {
+        assert!((0..19).all(|r| apre_il_finale(r, |_| false) == [7, 9].contains(&r)) && (0..19).all(|r| !apre_il_finale(r, |_| true)));
+        assert!(apre_il_finale(7, |n| n == 162) && !apre_il_finale(7, |n| n == 160));
+        assert_eq!([907580001, 907630000].map(|b| boss::cerca(b).unwrap().dove), FINALI.map(|f| Dove::SuaArena(f.0)));
     }
     /// Gli interruttori sono gli stessi che copia lo script degli eventi.
     #[test]

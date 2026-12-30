@@ -12,7 +12,7 @@ Dalla 1.6 finestra e motore stanno **tutti e due nella dll** (`skin-mod/`, di Na
 | Eventi del salto | `strumenti/crea_salto_arena.py` |
 | Boss che il motore sa mettere | `strumenti/boss_arena.txt` |
 | Boss Rush: eventi e mappa | `strumenti/crea_boss_rush.py` |
-| Boss Rush da soli, la torre: eventi e mappa | `strumenti/crea_torre.py` |
+| Boss Rush, la torre: eventi e mappa | `strumenti/crea_torre.py` |
 | Torre: tema di ogni boss | `strumenti/temi_boss.txt` |
 | Torre: cosa vendono i mercanti | `skin-mod/src/mercante.rs` |
 | Boss Rush: boss fra cui si sorteggia, un gruppo per posto | `strumenti/crea_gruppi_rush.py` scrive `strumenti/boss_rush.txt` |

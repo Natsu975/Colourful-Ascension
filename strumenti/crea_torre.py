@@ -7,7 +7,7 @@ uso: python crea_torre.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA USCITA
   - i .msb.dcx delle mappe in MODELLI_DA (solo per copiare le righe dei modelli)
 
 Fa torre/ e, in solo/, la rete di camminata e gli indici del gioco com'erano: la mod li mette al loro posto prima della partita,
-quindi quelli di solo/ vanno anche in skin/mod/map/m13/m13_20_00_00. Si usa solo da soli: in gruppo resta il Colosseo."""
+quindi quelli di solo/ vanno anche in skin/mod/map/m13/m13_20_00_00. Vale da soli e in gruppo."""
 import math, os, struct, sys
 import crea_boss_rush as R
 from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, fine_se, flag, i, se_acceso_salta, se_spento_salta
@@ -21,6 +21,8 @@ CENTRO, ALTO = (-47.898, -590.021, 90.442), 0.06
 SCARTO = (-CENTRO[0], ALTO - CENTRO[1], -CENTRO[2])
 # quanto sta piu' su ogni piano, e il pavimento del primo: al bordo e nel mezzo
 PIANI = (0.0, 31.09, 62.09)
+# a che distanza dal centro sta la nebbia delle porte d'uscita, e di quella d'ingresso
+ALLA_PORTA = (37.0, 37.3, 37.5)
 TERRA, CONCA = -0.9, -1.19
 ig, qg = (lambda x, o: struct.unpack_from('<i', x, o)[0]), (lambda x, o: struct.unpack_from('<q', x, o)[0])
 nome = lambda x: x[qg(x, 0):].decode('utf-16le', 'ignore').split('\0')[0]
@@ -36,46 +38,53 @@ TREGUA = 7593
 GRAZIE, OGG_GRAZIE = (13200950, 13200951, 13200952), (13201950, 13201951, 13201952)
 MERCANTI, OGG_MERCANTI = (13200960, 13200961, 13200962), (13201960, 13201961, 13201962)
 TAVOLI, OGG_TAVOLI = (13200980, 13200981, 13200982), (13201980, 13201981, 13201982)
-# da che parte si esce da ogni piano (gradi), e da dove si arriva: la torre ha due porte per piano, una di fronte all'altra
-ESCE, ENTRA = (120, -168, 120), (0, 12, -60)
-# i boss compaiono di fronte a chi entra
-DAVANTI = (180, -168, 120)
+# da che parte si esce da ogni piano (gradi), e da dove si arriva: la torre ha due porte per piano, una di fronte all'altra.
+# I boss compaiono di fronte a chi entra
+ESCE, ENTRA = (120, -168, 120), (-60, 12, -60)
 # secondi fra un boss e l'altro dello stesso piano, e appena arrivati a un piano nuovo
-PAUSA, ARRIVO = 40.0, 12.0
+PAUSA, ARRIVO = 10.0, 4.0
 giro = lambda a, r, y, piano: (r * math.sin(math.radians(a)), y + PIANI[piano], r * math.cos(math.radians(a)), float(a))
 
 
-def accanto(a, r, di_lato, piano):
-    """A `r` dal centro verso la porta `a`, spostato di lato, girato verso il centro."""
-    x, y, z, _ = giro(a, r, TERRA, piano)
-    x, z = x + di_lato * math.cos(math.radians(a)), z - di_lato * math.sin(math.radians(a))
-    return x, y, z, math.degrees(math.atan2(x, z))
+def guarda(x, z, y, piano, tx, tz):
+    """In quel punto, girato verso (tx, tz)."""
+    return x, y + PIANI[piano], z, math.degrees(math.atan2(x - tx, z - tz))
 
 
+# il pavimento dei pianerottoli e del terrazzo d'ingresso
+FUORI = 0.06
 PREMI, LASCIA, DOVE = [], {}, {}
 for f in range(3):
     DOVE[GRAZIE[f]] = (0.0, CONCA + PIANI[f], 0.0, 0.0)
-    DOVE[MERCANTI[f]] = accanto(ESCE[f], 27.0, -6.0, f)
-    DOVE[TAVOLI[f]] = accanto(ESCE[f], 27.0, 6.0, f)
+    # mercante e tavolo stanno nella stanza dopo la porta d'uscita, ai piedi delle scale: ci si arriva solo a piano finito
+    DOVE[MERCANTI[f]] = guarda(*((-7.7, -59.5) if f == 1 else (49.7, -34.3)), FUORI, f, *((-13.0, -56.0) if f == 1 else (52.0, -25.0)))
+    DOVE[TAVOLI[f]] = guarda(*((-13.5, -62.3) if f == 1 else (55.0, -30.5)), FUORI, f, *((-13.5, -56.0) if f == 1 else (49.0, -27.0)))
 for k in range(9):
     f = k // 3
-    qui = [(R.POTENZIAMENTI, (-2.4, CONCA + 0.05 + PIANI[f], -2.4, 0.0)), (R.ARMI, (2.4, CONCA + 0.05 + PIANI[f], -2.4, 0.0))]
+    # fuori dall'acqua, dalla parte da cui si esce
+    qui = [(R.POTENZIAMENTI, giro(ESCE[f] - 14, 10.0, TERRA + 0.05, f)), (R.ARMI, giro(ESCE[f] + 14, 10.0, TERRA + 0.05, f))]
     if k == 8:
-        qui.append((R.POTENZIAMENTI, (0.0, CONCA + 0.05 + PIANI[f], -3.6, 0.0)))
+        qui.append((R.POTENZIAMENTI, giro(ESCE[f], 11.5, TERRA + 0.05, f)))
     PREMI.append([])
     for scheda, posto in qui:
         chi = 13200900 + len(LASCIA)
         PREMI[k].append(chi)
         LASCIA[chi], DOVE[chi] = scheda, posto
-# porta: pezzo della torre vera, giro in piu', e l'interruttore che toglie la nebbia
-PORTE = {13201990: ('AEG399_001', 120, 0, CADUTI[2]), 13201991: ('AEG399_001', -60, 0, SEMPRE_SPENTO),
+# porta: pezzo della torre vera, da che parte, piano, e l'interruttore che toglie la nebbia. Quella d'ingresso fa il
+# contrario: si chiude quando comincia il combattimento
+PORTE = {13201990: ('AEG399_001', 120, 0, CADUTI[2]), 13201991: ('AEG399_001', -60, 0, None),
          13201992: ('AEG399_001', 12, 1, TREGUA), 13201993: ('AEG399_001', -168, 1, CADUTI[5]),
          13201994: ('AEG399_001', -60, 2, TREGUA), 13201995: ('AEG399_001', 120, 2, CADUTI[8])}
-# zone (scatole: centro in basso e misure) e punti dove si torna se si cade di sotto
-ZONE = {13202120: ((0.0, 29.0, 0.0), (42.0, 8.0, 42.0)), 13202121: ((0.0, 60.0, 0.0), (42.0, 8.0, 42.0)),
-        13202122: ((0.0, 98.0, 0.0), (16.0, 16.0, 16.0)), 13202123: ((0.0, -80.0, 0.0), (500.0, 60.0, 500.0))}
-PIANO_2, PIANO_3, CIMA, SOTTO = ZONE
-PUNTI = {13202130: giro(180, 14.0, TERRA, 0), 13202131: giro(12, 28.0, TERRA + 0.1, 1), 13202132: giro(-60, 28.0, TERRA + 0.1, 2)}
+# zone (scatole: centro in basso, misure e giro) e punti dove si torna se si cade di sotto o si resta fuori
+ZONE = {13202120: ((0.0, 29.0, 0.0), (42.0, 8.0, 42.0), 0.0), 13202121: ((0.0, 60.0, 0.0), (42.0, 8.0, 42.0), 0.0),
+        13202122: ((-12.0, 99.0, -56.4), (9.0, 8.0, 7.0), 12.0), 13202123: ((0.0, -80.0, 0.0), (500.0, 60.0, 500.0), 0.0),
+        # dentro ogni piano, da una porta all'altra
+        **{13202124 + f: ((0.0, PIANI[f] - 3.0, 0.0), (80.0, 26.0, 2 * ALLA_PORTA[f]), float(ENTRA[f])) for f in range(3)}}
+PIANO_2, PIANO_3, CIMA, SOTTO, *DENTRO = ZONE
+PUNTI = {13202130 + f: giro(ENTRA[f], 28.0, TERRA + 0.1, f) for f in range(3)}
+# l'area che fa cominciare il primo combattimento, e i punti del Colosseo da cui si arriva: ora sul terrazzo davanti alla torre
+INIZIA, ARRIVI = 13202110, (13202100, 13202200, 13202201, 13202202, 13202300, 13202301, 13202302)
+TERRAZZO = (-48.776, 28.168)
 
 
 # ---- le cose a tema, contro il muro: la mod tiene quelle del tema del piano e manda le altre sotto terra ----
@@ -93,27 +102,101 @@ ARREDI = {
                ('AEG001_421', 0.45, 3.5, 0.1)),
     'guerra': (('AEG004_684', 1.2, 2.4, 0.0), ('AEG004_305', 1.2, 2.2, 0.1), ('AEG350_382', 0.9, 3.0, 0.0), ('AEG350_325', 1.3, 1.5, 0.0),
                ('AEG003_063', 0.8, 3.5, 0.0), ('AEG004_683', 1.2, 1.1, 0.0)),
+    'fulmine': (('AEG350_382', 0.9, 3.0, 0.0), ('AEG350_423', 1.0, 2.2, 0.0), ('AEG355_063', 1.6, 2.9, 0.0), ('AEG004_684', 1.2, 2.4, 0.0),
+                ('AEG355_061', 0.7, 3.0, 0.2)),
 }
+# e una cosa grande in un arco si' e uno no: grandezza (larghezza, altezza, profondita'), quanto sta staccata dal muro, quanto va
+# alzata, quanto va girata. La lava cola dal muro e finisce su uno scoglio; non fa danno e non arriva dove si combatte
+GRANDI = {
+    'fuoco': (('AEG557_202', (1.0, 0.13, 0.7), -1.2, 14.73, 110), ('AEG552_021', (0.33, 0.5, 0.33), 0.4, -0.1, 90)),
+    'sacro': (('AEG007_310', (0.85,) * 3, 2.8, 0.0, 180),),
+    'cristallo': (('AEG004_386', (1.1,) * 3, 2.6, 0.6, 180),),
+    'morte': (('AEG352_072', (0.95,) * 3, 2.2, 0.4, 180),),
+    'natura': (('AEG001_421', (0.7,) * 3, 2.5, 0.3, 180),),
+    'guerra': (('AEG352_033', (0.62,) * 3, 2.0, 1.0, 180),),
+    'fulmine': (('AEG355_068', (1.3,) * 3, 2.0, 1.4, 180), ('AEG399_600', (1.5,) * 3, 2.0, 0.6, 180)),
+}
+# il laghetto nella conca in mezzo: solo da vedere, ai piedi. Dove c'e' il fuoco e' asciutta; dove c'e' la morte e' torbida
+PELO = -1.06
+ACQUA, TORBIDA = ('AEG097_017', (0.5, 1.0, 0.5), (0.0, 0.0)), ('AEG097_019', (0.35, 1.0, 0.35), (0.95, 1.74))
+LAGO = {t: TORBIDA if t == 'morte' else ACQUA for t in ARREDI if t != 'fuoco'}
 TEMI = tuple(ARREDI)
-PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 20
-# due bracieri accesi per piano, accanto al mercante e al tavolo: quelli ci sono sempre
-LUCI = [('AEG350_325', 1.5, accanto(ESCE[f], 28.0, lato * 10.0, f)) for f in range(3) for lato in (-1, 1)]
-# in cima la porta del Signore della Notte, avvolta dalla sua melma: pezzi veri di quella del giorno 3
-CIMA_Y, GIRO_CIMA = 104.4, -119.0
-IN_CIMA = [(m, 0.6, (0.0, CIMA_Y + 0.4, 0.0, GIRO_CIMA)) for m in ('AEG576_400', 'AEG576_401')]
+assert TEMI == tuple(GRANDI)
+PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 33
+# gli archi del muro, in gradi dalla porta: uno grande, uno piccolo
+ARCHI = (34, 50, 66, 82, 98, 114, 130, 146)
+# torce e bracieri della torre vera: li accende un evento, con la fiamma del colore del piano, che al posto di questi numeri
+# mette la mod. Sono le fiamme colorate che il gioco usa in questa stessa torre
+TORCE, PRIMA_LUCE, FIAMME = ('AEG361_532', 'AEG360_057'), 13205000, (990000011, 990000012, 990000013)
+# in cima la porta del Signore della Notte, avvolta dalla sua melma: pezzi veri di quella del giorno 3. Davanti a un portale
+IN_CIMA = [(m, 0.8, (-12.68, 101.9, -59.67, -168.0)) for m in ('AEG576_400', 'AEG576_401')]
 
 
 def arredi():
-    """(pezzo, posto, grandezza, numero) di ogni cosa a tema: intorno al piano ogni 18 gradi, lontano dalle porte."""
-    lontano = lambda a, b: abs((a - b + 180) % 360 - 180)
-    for t, cose in enumerate(ARREDI.values()):
+    """(pezzo, posto, grandezza, numero) di ogni cosa a tema: negli archi del muro, lontano dalle porte, e il lago in mezzo."""
+    for t, (tema, cose) in enumerate(ARREDI.items()):
         for f in range(3):
-            angoli = [a for a in range(-180, 180, 18) if lontano(a, ESCE[f]) > 24 and lontano(a, (-60, 12, -60)[f]) > 20]
-            assert 13 <= len(angoli) <= A_PIANO, len(angoli)
-            for k, a in enumerate(angoli):
-                m, scala, largo, su = cose[k % len(cose)]
-                x, y, z, g = giro(a, 32.8 - largo / 2, TERRA + su * scala, f)
-                yield m, (x, y, z, g + 180), scala, PRIMO_ARREDO + A_TEMA * t + A_PIANO * f + k
+            k = PRIMO_ARREDO + A_TEMA * t + A_PIANO * f
+            fine = k + A_PIANO
+            for j, a in enumerate(ENTRA[f] + v * g for v in (1, -1) for g in ARCHI):
+                if j % 2 == 0:
+                    grandi = GRANDI[tema]
+                    for m, scala, stacco, su, gira in grandi if tema == 'fuoco' else grandi[j // 2 % len(grandi)::len(grandi)]:
+                        x, y, z, g = giro(a, 33.4 - stacco, TERRA + su, f)
+                        yield m, (x, y, z, g + gira), scala, k
+                        k += 1
+                    continue
+                for di_lato in (-3.4, 3.4) if j % 4 == 1 else (0.0,):
+                    m, scala, largo, su = cose[(k - PRIMO_ARREDO) % len(cose)]
+                    x, y, z, g = giro(a + di_lato, 32.8 - largo / 2, TERRA + su * scala, f)
+                    yield m, (x, y, z, g + 180), (scala,) * 3, k
+                    k += 1
+            if tema in LAGO:
+                m, scala, (x, z) = LAGO[tema]
+                yield m, (x, PELO + PIANI[f], z, 0.0), scala, k
+                k += 1
+            assert k <= fine
+
+
+def in_giro(q, gradi, centro=(0.0, 0.0)):
+    """Un punto girato attorno a un asse verticale."""
+    a, x, z = math.radians(gradi), q[0] - centro[0], q[2] - centro[1]
+    return [centro[0] + x * math.cos(a) + z * math.sin(a), q[1], centro[1] - x * math.sin(a) + z * math.cos(a)]
+
+
+def fuori(pezzi):
+    """Cosa cambia attorno alla torre: il terrazzo d'ingresso si chiude al posto della scalinata, torre e terrazzo vanno avanti
+    di sotto, dove non si vede la fine, e intorno ci sono altre guglie."""
+    uno = lambda n: next(p for p in pezzi if p[0] == n)
+    copia = lambda p, gradi, su, centro=(0.0, 0.0): (p[0][:10], [a + b for a, b in zip(in_giro(p[1], gradi, centro), (0, su, 0))], (p[2][0], p[2][1] + gradi, p[2][2]), p[3], 0)
+    bordo, lato = uno('AEG361_522_2000'), uno('AEG361_503_2003')
+    anello = [bordo, copia(bordo, -45, -0.05, TERRAZZO), copia(bordo, 45, -0.1, TERRAZZO)]
+    nuovi = anello[1:] + [copia(p, 0, -24.8 * l) for p in anello for l in (1, 2, 3)]
+    nuovi += [copia(lato, -72 * k, -33.8 * l) for k in range(5) for l in (1, 2, 3)]
+    nuovi += [(m, (-62.979, y, 36.368), (0.0, 30.0, 0.0), (1.0,) * 3, 0) for m, y in (('AEG360_041', FUORI), ('AEG360_042', -2.44))]
+    angoli = [uno(f'AEG361_520_200{k}') for k in range(5)]
+    nuovi += [copia(p, 0, -119.0) for p in angoli]
+    for gradi, lontano, y in GUGLIE:
+        # il pezzo ha il perno in mezzo alla torre: la guglia sta 72 metri dall'altra parte
+        a, r = math.radians(gradi), lontano - 72.0
+        nuovi += [('AEG361_520', (r * math.sin(a), y - giu, r * math.cos(a)), (0.0, gradi + 180.0, 0.0), (1.0,) * 3, 0) for giu in (0.0, 119.0)]
+    # muri invisibili dove si potrebbe cadere: lungo i lati del pentagono, sulle scale e in cima, e attorno al terrazzo
+    for k in range(5):
+        a = 30 - 72 * k
+        for dist, y in ((58.42, 20.0), (59.4, 96.0)):
+            for c in (-29.94, 0.0, 29.94):
+                nuovi.append((MURO, in_giro((-dist, y, c), a), (0.0, a + 90.0, 0.0), (3.0,) * 3, 0))
+    for k in range(-3, 4):
+        a = 30 - 36 * k
+        x, y, z = in_giro((-15.4, -1.0, 0.0), a)
+        nuovi.append((MURO, (x + TERRAZZO[0], y, z + TERRAZZO[1]), (0.0, a + 90.0, 0.0), (1.0,) * 3, 0))
+    return nuovi
+
+
+# un muro invisibile del gioco: solo la parete, larga 10 e alta 26
+MURO = 'AEG099_242'
+SCALINATA = ('AEG361_550', 'AEG361_523')
+GUGLIE = ((20, 150, -60), (65, 230, -20), (105, 170, -80), (140, 250, -10), (185, 160, -50), (220, 210, -90), (260, 260, 0), (300, 190, -70), (335, 240, -30))
 
 
 def metti_la(x, dove):
@@ -144,7 +227,7 @@ def mappa(b, vera, altre):
     per_chi = {chi(x): k for k, x in enumerate(P) if chi(x)}
     # boss: ognuno al suo piano, di fronte a chi entra
     for k, c in enumerate(BOSS):
-        P[per_chi[c]] = bytes(metti_la(P[per_chi[c]], giro(DAVANTI[k // 3], 15.8, TERRA, k // 3)))
+        P[per_chi[c]] = bytes(metti_la(P[per_chi[c]], giro(ESCE[k // 3], 15.8, TERRA, k // 3)))
     # i tavoli degli altri piani sono come quello del primo
     for c in TAVOLI[1:]:
         x, da = bytearray(P[per_chi[c]]), P[per_chi[TAVOLI[0]]]
@@ -179,14 +262,21 @@ def mappa(b, vera, altre):
             q, r = min(vere, key=lambda v: abs(v[0][1]))
             q, r = [-q[0], q[1], -q[2]], (r[0], r[1] + 180, r[2])
         pezzi.append((f'{m}_{9000 + k}', q, r, (1.0,) * 3, c))
+    luci = sorted((p for p in pezzi if p[0][:10] in TORCE), key=lambda p: p[0])
+    altri = fuori(pezzi)
+    pezzi = [p for p in pezzi if p[0][:10] not in SCALINATA + TORCE] + [(*p[:4], PRIMA_LUCE + k) for k, p in enumerate(luci)]
     conto = {}
-    for m, (x, y, z, g), scala, c in [(m, p, g, 0) for m, g, p in LUCI + IN_CIMA] + list(arredi()):
+    for m, pos, rot, scala, c in altri + [(m, p[:3], (0.0, p[3], 0.0), g if isinstance(g, tuple) else (g,) * 3, c)
+                                          for m, p, g, c in [(m, p, g, 0) for m, g, p in IN_CIMA] + list(arredi())]:
         conto[m] = conto.get(m, -1) + 1
-        pezzi.append((f'{m}_{8000 + conto[m]}', (x, y, z), (0.0, g, 0.0), (scala,) * 3, c))
+        pezzi.append((f'{m}_{8000 + conto[m]}', pos, rot, scala, c))
+    assert conto.keys().isdisjoint(TORCE) or max(conto.values()) < 1000
     pezzi.sort(key=lambda z: z[0])
+    # chi non sta nelle mappe che si leggono ha la riga di un pezzo della torre, che cambia solo nel nome
+    modello = lambda k: gm.get(k) or cambia(cambia(gm['AEG361_520'], 'AEG361_520', k), 'AEG361', k[:6])
     # modelli: prima quelli che c'erano (senza Colosseo), poi quelli della torre
     prima = [nome(x) for x in M]
-    M[:] = [x for x in M if not nome(x).startswith('AEG579')] + [gm[k] for k in sorted({z[0][:10] for z in pezzi})]
+    M[:] = [x for x in M if not nome(x).startswith('AEG579')] + [modello(k) for k in sorted({z[0][:10] for z in pezzi})]
     dove = {nome(x): k for k, x in enumerate(M)}
     fissi = sum(not m.startswith('AEG') for m in prima)
     assert len(dove) == len(M) and [nome(x) for x in M[:fissi]] == prima[:fissi]
@@ -221,7 +311,8 @@ def mappa(b, vera, altre):
     r = monta(testa, S)
     assert monta(*smonta(r)) == r
     print('pezzi', len(pezzi), 'modelli', len(M), 'parti', len(P))
-    return r
+    # torce e bracieri, per piano: li accende un evento
+    return r, [[PRIMA_LUCE + k for k, p in enumerate(luci) if sum(p[1][1] > y for y in (22.0, 53.0)) == f] for f in range(3)]
 
 
 CHI_ZONA = lambda x: qg(x, 0x60) or qg(x, 0x58)
@@ -248,12 +339,26 @@ def zone(Z):
         if da is area:
             misure = struct.unpack_from('<3f', x, 0x80)
             assert misure == (87.0, 10.0, 20.0), misure
-            struct.pack_into('<3f', x, 20, *dati[0])
+            struct.pack_into('<6f', x, 20, *dati[0], 0.0, dati[2], 0.0)
             struct.pack_into('<3f', x, 0x80, dati[1][0], dati[1][2], dati[1][1])
         else:
             struct.pack_into('<6f', x, 20, *dati[:3], 0.0, dati[3], 0.0)
         Z.append(bytes(x))
     assert len({nome(x) for x in Z}) == len(Z)
+    # si arriva sul terrazzo, girati verso la porta: ognuno nel suo posto, e si comincia quando si entra
+    for k, x in enumerate(Z):
+        c = [q for q in (INIZIA, *ARRIVI) if struct.pack('<i', q) in x]
+        if not c or ig(x, 0x2c) > ultimo - len(ZONE) - len(PUNTI):
+            continue
+        x = bytearray(x)
+        if c == [INIZIA]:
+            struct.pack_into('<3f', x, 20, 0.0, -3.6, 0.0)
+            struct.pack_into('<3f', x, 0x80, 44.0, 44.0, 20.0)
+        else:
+            di_lato = {1: 2.0, 2: -2.0}.get(c[0] % 100, 0.0)
+            x0, y0, z0 = in_giro((di_lato, FUORI + 0.05, 62.0), ENTRA[0])
+            struct.pack_into('<6f', x, 20, x0, y0, z0, 0.0, ENTRA[0], 0.0)
+        Z[k] = bytes(x)
     # la scatola delle luci arriva fino in cima
     k = next(k for k, x in enumerate(Z) if nome(x) == 'Env_Box010')
     x = bytearray(Z[k])
@@ -262,11 +367,11 @@ def zone(Z):
     Z[k] = bytes(x)
 
 
-def eventi(d, func, m12):
+def eventi(d, func, m12, luci):
     """Dagli eventi del Colosseo con un boss solo ai tre piani, e in cima il passaggio dal Signore."""
     E = d.E
     zero, comparsa, spenti, buio = 0, 13202595, 13202596, 13202599
-    nostri = {*DOVE, *BOSS[1:], *CADUTI, TREGUA, *OGG_GRAZIE, *OGG_MERCANTI, *OGG_TAVOLI, *PORTE, *ZONE, *PUNTI}
+    nostri = {*DOVE, *BOSS[1:], *CADUTI, TREGUA, *OGG_GRAZIE, *OGG_MERCANTI, *OGG_TAVOLI, *PORTE, *ZONE, *PUNTI, *FIAMME, *(c for q in luci for c in q)}
     gia = {ig(v, o) for r, L, P in E.values() for _, _, v, _ in L for o in range(0, len(v) - 3, 4)}
     assert not gia & nostri, gia & nostri
     vecchio = struct.unpack('<5i', next(v for b, x, v, _ in E[zero][1] if (b, x) == (2000, 6) and ig(v, 4) == 90075901))[4]
@@ -279,12 +384,16 @@ def eventi(d, func, m12):
     mostra = lambda c, si: [i(2004, 5, c, si)]
     oggetto = lambda a, si: [i(2005, 10, a, si, float(si))]
     spegni = lambda n: i(2003, 69, 0, n, 0)
-    dentro = lambda z: i(3, 2, (0, 1, 0, 0), 10000, z, 1)
+    # nella zona (1) o fuori (0), in un gruppo di condizioni: 0 aspetta, 1 vuole tutto, 255 basta una
+    sta = lambda g, si, z: i(3, 2, (g & 255, si, 0, 0), 10000, z, 1)
+    se = lambda g, si, n: i(3, 0, (g & 255, si, 0, 0), n)
+    # il primo che arriva fa partire tutto il gruppo: gli altri vedono spegnersi la tregua
+    arrivati = lambda z: [sta(255, 1, z), se(255, 0, TREGUA), i(0, 0, (0, 1, 255, 0))]
     bottega = lambda f, si: [*mostra(MERCANTI[f], si), *oggetto(OGG_MERCANTI[f], si), *mostra(TAVOLI[f], si), *oggetto(OGG_TAVOLI[f], si)]
     L = [q for f in range(3) for q in bottega(f, 0)]
     for f in range(3):
         L += [i(2009, 12, OGG_GRAZIE[f], 0, 5.0), comune(f, 90015004, OGG_GRAZIE[f], GRAZIE[f])]
-    L += [comune(k, 9005811, via, p, 4, 0) for k, (p, (_, _, _, via)) in enumerate(PORTE.items())]
+    L += [comune(k, 9005811, via, p, 4, 0) for k, (p, (_, _, _, via)) in enumerate(PORTE.items()) if via]
     for q in E[zero][1]:
         if q[:2] == (2000, 6):
             a = struct.unpack('<%di' % (len(q[2]) // 4), q[2])
@@ -297,7 +406,7 @@ def eventi(d, func, m12):
     for c in BOSS[1:]:
         E[buio][1] += [i(2004, 5, c, 0), i(2004, 1, c, 0)]
         E[spenti][1] += [(2004, x, struct.pack('<2i', c, v), -1) for x, v in ((35, 1), (34, 1), (30, 0))]
-    nuovi = [13202620, 13202621, 13202622]
+    nuovi = [13202620, 13202621, 13202622, 13202623, 13202624, 13202625, 13202626, 13202627]
     assert not set(nuovi) & set(E)
     E[13202620] = [0, [SOLO_QUI, fine_se(R.INIZIO, 1), i(1001, 0, 2.0), i(2007, 19, R.GIORNI[0])], []]
     resta = []
@@ -305,33 +414,46 @@ def eventi(d, func, m12):
         resta += [se_spento_salta(CADUTI[k - 1], 2), se_acceso_salta(TREGUA, 1), se_spento_salta(CADUTI[k], 2), i(2004, 5, c, 0), i(2004, 1, c, 0)]
     E[13202621] = [1, resta, []]
     # chi cade dalle scale torna al piano dove si trovava, e l'evento ricomincia
+    PUNTI_QUI = tuple(PUNTI)
     riporta = lambda p: i(2004, 41, 10000, 1, p, -1)
-    E[13202622] = [1, [SOLO_QUI, dentro(SOTTO),
-                       se_spento_salta(CADUTI[5], 2), riporta(13202132), i(1000, 4, (1, 0, 0, 0)),
-                       se_spento_salta(CADUTI[2], 2), riporta(13202131), i(1000, 4, (1, 0, 0, 0)),
-                       riporta(13202130), i(1000, 4, (1, 0, 0, 0))], []]
+    E[13202622] = [1, [SOLO_QUI, sta(0, 1, SOTTO),
+                       se_spento_salta(CADUTI[5], 2), riporta(PUNTI_QUI[2]), i(1000, 4, (1, 0, 0, 0)),
+                       se_spento_salta(CADUTI[2], 2), riporta(PUNTI_QUI[1]), i(1000, 4, (1, 0, 0, 0)),
+                       riporta(PUNTI_QUI[0]), i(1000, 4, (1, 0, 0, 0))], []]
+    # la porta d'ingresso e' aperta finche' non si comincia, poi ha la nebbia come le altre
+    ingresso = next(p for p, v in PORTE.items() if v[3] is None)
+    si_vede, spento = lambda si: i(2005, 3, ingresso, (si, 0, 0, 0)), i(2006, 5, ingresso, (1, 0, 0, 0))
+    E[13202623] = [1, [SOLO_QUI, si_vede(0), spento, flag(R.INIZIO, 1), si_vede(1), spento, i(2006, 4, ingresso, 101, 4)], []]
+    # torce e bracieri: a ogni piano la fiamma del suo tema
+    E[13202624] = [1, [SOLO_QUI, *[i(2006, 4, c, 200, FIAMME[f]) for f in range(3) for c in luci[f]]], []]
+    # chi e' fuori dal piano mentre c'e' un boss in campo ci viene riportato
+    for f in range(3):
+        E[13202625 + f] = [1, [SOLO_QUI, se(1, 1, CADUTI[3 * f - 1] if f else R.INIZIO), se(1, 0, CADUTI[3 * f + 2]), se(1, 0, TREGUA), sta(1, 0, DENTRO[f]),
+                               i(0, 0, (0, 1, 1, 0)),
+                               # appena cade l'ultimo di un piano la tregua ci mette un attimo ad accendersi: non vale
+                               i(1001, 0, 1.5), se_acceso_salta(TREGUA, 1), riporta(PUNTI_QUI[f]), i(1001, 0, 2.0), i(1000, 4, (1, 0, 0, 0))], []]
     for k in range(9):
         caduto, arriva, f = 13202600 + k, 13202610 + k, k // 3
         assert not {caduto, arriva} & set(E)
         nuovi += [caduto, arriva]
         prima = [flag(CADUTI[k - 1], 1)] if k else []
-        E[caduto] = [0, [fine_se(CADUTI[k], 1), *prima, i(4, 2, 0, BOSS[k], 0, 0.0, 0, 1.0), i(1001, 0, 4.0),
+        E[caduto] = [0, [fine_se(CADUTI[k], 1), *prima, i(4, 2, 0, BOSS[k], 0, 0.0, 0, 1.0), i(1001, 0, 3.0),
                          i(2010, 2, 0, 5, 888880000), i(2007, 19, 1020), i(2010, 10, R.MUSICA, -1),
                          i(2003, 11, 0, BOSS[k], 0, NOMI[k]), i(2003, 102, 0, -1, 0), accendi(CADUTI[k])], []]
         # vita e ampolle come dopo un boss notturno, poi la pausa. I premi escono dopo che la mod ha deciso cosa c'e' dentro
         pausa = [flag(CADUTI[k], 1), i(2004, 8, 20000, 102121), i(1001, 0, 0.1), i(2004, 47),
-                 accendi(TREGUA), i(2006, 3, 0, OGG_GRAZIE[f], 200, 1060), i(1001, 0, 1.5), *bottega(f, 1),
+                 accendi(TREGUA), i(2006, 3, 0, OGG_GRAZIE[f], 200, 1060), i(1001, 0, 1.5), *(bottega(f, 1) if k % 3 == 2 else []),
                  se_acceso_salta(SENZA_PREMI, len(PREMI[k])), *[i(2004, 37, c) for c in PREMI[k]]]
         if k == 8:
             # la porta del terzo piano si apre; in cima, schermo nero e via dal Signore
-            E[arriva] = [0, [*pausa, dentro(CIMA), i(2007, 19, R.GIORNI[2]), i(1001, 0, 2.0), spegni(TREGUA), NERO, i(1001, 0, 2.0),
+            E[arriva] = [0, [*pausa, *arrivati(CIMA), i(2007, 19, R.GIORNI[2]), i(1001, 0, 2.0), spegni(TREGUA), NERO, i(1001, 0, 2.0),
                              spegni(R.INIZIO), *passaggio(m12)], []]
             continue
         if k % 3 == 2:
             # si sale quando si vuole: il piano dopo comincia quando ci si arriva
-            pausa += [dentro((PIANO_2, PIANO_3)[f]), *bottega(f, 0), i(1001, 0, ARRIVO), spegni(TREGUA)]
+            pausa += [*arrivati((PIANO_2, PIANO_3)[f]), *bottega(f, 0), se_spento_salta(TREGUA, 1), i(1001, 0, ARRIVO), spegni(TREGUA)]
         else:
-            pausa += [i(1001, 0, PAUSA), spegni(TREGUA), *bottega(f, 0)]
+            pausa += [i(1001, 0, PAUSA), spegni(TREGUA)]
         c, n = BOSS[k + 1], NOMI[k + 1]
         vivo = [i(2004, 5, c, 1), i(2004, 1, c, 1), i(2010, 10, R.MUSICA, 0), i(2003, 102, 0, n, 0), i(2003, 102, 1, n, c)]
         barra = i(2003, 11, 1, c, 0, n)
@@ -367,8 +489,15 @@ def pezzi_hkx(h):
     return d, [(a & 0xffffff, d + o, c) for a, o, c in (struct.unpack_from('<III', h, q + 12 * k) for k in range(n // 12))]
 
 
-def alza(h, su):
-    """Una rete di camminata piu' in alto: vertici, riquadro e riquadro dell'albero (i cui nodi sono relativi)."""
+# la rete del Colosseo e' a conca: sale di due metri dal centro al bordo. Il pavimento della torre e' piatto, e chi e' piccolo la
+# cercava un metro sopra i suoi piedi e restava fermo. Qui si appiattisce (per ogni rete quanto resta della conca, e quanto va
+# giu') e si allarga fino al muro
+LARGA, PIATTA = 1.08, {'n': (0.1, -0.92), 'o': (0.1, -0.92)}
+
+
+def stendi(h, largo, alto, su):
+    """Una rete di camminata piu' larga, piu' piatta e a un'altra altezza: vertici, riquadro e riquadro dell'albero (i cui nodi
+    sono relativi, quindi restano giusti)."""
     h = bytearray(h)
     _, V = pezzi_hkx(h)
     rete, (vert, nv), albero = V[3][1], V[9][1:], V[17][1]
@@ -379,7 +508,8 @@ def alza(h, su):
     box = [struct.unpack_from('<4f', h, rete + 0x90 + 16 * k) for k in range(2)]
     assert box[0][3] == -box[1][3] and all(box[0][a] < lim[a] and box[1][a] > lim[3 + a] for a in range(3)), box
     for o in lati + [albero + 48, albero + 64, rete + 0x90, rete + 0xa0]:
-        struct.pack_into('<f', h, o + 4, struct.unpack_from('<f', h, o + 4)[0] + su)
+        x, y, z = struct.unpack_from('<3f', h, o)
+        struct.pack_into('<3f', h, o, x * largo, y * alto + su, z * largo)
     return bytes(h), V[7][2]
 
 
@@ -397,8 +527,8 @@ def voci(b):
     return r
 
 
-# il gioco ha tre reti per il Colosseo: una vera e due vuote, quelle dei muri invisibili. La prima resta com'e' (e' il primo
-# piano), le due vuote diventano il secondo e il terzo: la stessa, piu' in alto
+# il gioco ha tre reti per il Colosseo: una vera e due vuote, quelle dei muri invisibili. La prima e' il primo piano, le due
+# vuote diventano il secondo e il terzo: la stessa, piu' in alto
 RETI = {1000: 0, 900020: 1, 900200: 2}
 
 
@@ -408,7 +538,8 @@ def reti(nva, nvm):
     for l in 'no':
         for modello, f in RETI.items():
             m = f'{l}13_20_00_00_{modello:06d}.hkx'
-            nuovi[m], facce[l, modello] = alza(pezzo[f'{l}13_20_00_00_001000.hkx'], PIANI[f]) if f else (pezzo[m], alza(pezzo[m], 0.0)[1])
+            alto, su = PIATTA[l]
+            nuovi[m], facce[l, modello] = stendi(pezzo[f'{l}13_20_00_00_001000.hkx'], LARGA, alto, su + PIANI[f])
     assert set(nuovi) == set(pezzo)
     o = bytearray(nvm[:min(da for _, _, da, _ in V)])
     for k, (_, m, da, c) in enumerate(V):
@@ -460,7 +591,8 @@ def crea(gioco, daybreak, orig, prova, uscita):
     m = base(apri(os.path.join(prova, 'map/mapstudio', MAPPA), OO), apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO))
     # solo per copiare le righe dei modelli degli arredi e della porta in cima
     altre = [van(f) for f in MODELLI_DA] + [apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO)]
-    fatti = {MAPPA: mappa(m, van('m60_45_36_40.msb.dcx'), altre), EVENTI: eventi(Eventi(apri(os.path.join(prova, 'event', EVENTI), OO)), func, m12e).scrivi()}
+    pronta, luci = mappa(m, van('m60_45_36_40.msb.dcx'), altre)
+    fatti = {MAPPA: pronta, EVENTI: eventi(Eventi(apri(os.path.join(prova, 'event', EVENTI), OO)), func, m12e, luci).scrivi()}
     fatti[NVA], fatti[NVM] = reti(van(NVA), van(NVM))
     for c in ('torre', 'solo'):
         os.makedirs(os.path.join(uscita, c), exist_ok=True)

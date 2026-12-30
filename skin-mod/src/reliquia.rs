@@ -170,6 +170,11 @@ impl Stato {
     fn nome(&self, e: u32) -> &str {
         self.d.eff(e).map_or("(sconosciuto)", |e| &e.nome)
     }
+    /// Come `dice`, per quello che non si puo' fare: si sente anche.
+    fn nega(&mut self, t: impl Into<String>) {
+        crate::suoni::nega();
+        self.dice(t);
+    }
     fn dice(&mut self, t: impl Into<String>) {
         self.avviso = t.into();
     }
@@ -258,7 +263,7 @@ impl Stato {
     }
     fn entra(&mut self, n: usize) {
         if let Some(x) = self.blocco() {
-            return self.dice(x);
+            return self.nega(x);
         }
         let Some(&(i, malus)) = self.posti().get(n) else { return };
         (self.posto, self.solo_malus) = (i, malus);
@@ -274,14 +279,14 @@ impl Stato {
         let (v, legali) = self.d.buff_possibili(self.id, &self.b, i);
         if v.is_empty() {
             self.alla_reliquia(self.b[i]);
-            return self.dice("Nessun altro buff possibile in questo posto");
+            return self.nega("Nessun altro buff possibile in questo posto");
         }
         self.legali = legali;
         self.mostra(Sch::Buff, v);
     }
     fn colora(&mut self, k: i32) {
         if let Some(x) = self.blocco() {
-            return self.dice(x);
+            return self.nega(x);
         }
         let profonda = self.id >= 2000000;
         if self.d.rel(self.id).is_some_and(|r| r.colore == k) {
@@ -291,9 +296,9 @@ impl Stato {
         if !self.nuova && self.d.rel(self.tr.id).is_none_or(|r| r.colore != k) {
             match &self.calici {
                 None => return self.leggi_calici(k),
-                Some(None) => return self.dice("Non riesco a leggere tutti i calici: per sicurezza il colore non si cambia"),
+                Some(None) => return self.nega("Non riesco a leggere tutti i calici: per sicurezza il colore non si cambia"),
                 Some(Some(c)) if memoria::nei_calici(c, self.tr.codice) || memoria::equipaggiate().contains(&self.tr.codice) => {
-                    return self.dice("È in un calice o in un preset, anche di un altro eroe: toglila da lì, poi cambiale colore");
+                    return self.nega("È in un calice o in un preset, anche di un altro eroe: toglila da lì, poi cambiale colore");
                 }
                 _ => {}
             }
@@ -301,7 +306,7 @@ impl Stato {
         let id = if quanti(&self.b) == 0 { self.d.di_partenza(k, profonda) } else { self.d.trasforma(self.id, &self.b, k, profonda) };
         match id {
             Some(id) => self.id = id,
-            None => self.dice(format!("Con questi effetti non esiste una reliquia di colore {}", COLORI[k as usize].to_lowercase())),
+            None => self.nega(format!("Con questi effetti non esiste una reliquia di colore {}", COLORI[k as usize].to_lowercase())),
         }
     }
     fn leggi_calici(&mut self, colore: i32) {
@@ -319,7 +324,7 @@ impl Stato {
             return;
         }
         if self.cambiata() {
-            return self.dice("Prima salva o annulla le modifiche a questa reliquia");
+            return self.nega("Prima salva o annulla le modifiche a questa reliquia");
         }
         let profonda = self.id >= 2000000;
         let Some(id) = self.d.di_partenza(self.d.rel(self.id).map_or(0, |r| r.colore.clamp(0, 3)), profonda) else { return };
@@ -360,10 +365,10 @@ impl Stato {
     }
     fn salva(&mut self) {
         if !self.cambiata() {
-            return self.dice("Non hai cambiato niente");
+            return self.nega("Non hai cambiato niente");
         }
         if !self.perche().is_empty() {
-            return self.dice(format!("Non la salvo: {}", self.perche()));
+            return self.nega(format!("Non la salvo: {}", self.perche()));
         }
         if self.nuova {
             let r = memoria::crea(self.id, &self.b);
@@ -379,7 +384,7 @@ impl Stato {
                     self.lascia();
                     self.dice(format!("Reliquia {x}"));
                 }
-                Err(x) => self.dice(format!("Non creata: {x}")),
+                Err(x) => self.nega(format!("Non creata: {x}")),
             }
             return;
         }
@@ -390,7 +395,7 @@ impl Stato {
                 self.tr = self.tr.cambiata(self.id, self.b);
                 self.dice("Salvata! Chiudi e riapri il menu delle reliquie per vederla");
             }
-            Err(x) => self.dice(format!("Non salvata: {x}")),
+            Err(x) => self.nega(format!("Non salvata: {x}")),
         }
     }
     /// Toglie le modifiche; se non ce ne sono, rimette la reliquia com'era all'apertura.
@@ -405,7 +410,7 @@ impl Stato {
             (self.id, self.b) = self.prima;
             self.dice("Rimessa com'era all'inizio");
         } else {
-            return self.dice("Non hai cambiato niente");
+            return self.nega("Non hai cambiato niente");
         }
         self.alla_reliquia(VUOTO);
     }
@@ -427,11 +432,11 @@ impl Stato {
                     self.vai(Az::Riga(0));
                 }
             }
-            Az::Cerca if self.fonte == Fonte::Controller => self.dice("La ricerca si scrive con la tastiera"),
+            Az::Cerca if self.fonte == Fonte::Controller => self.nega("La ricerca si scrive con la tastiera"),
             Az::Cerca => self.scrive = true,
             Az::Riga(i) if self.sch == Sch::Controllo => {
                 if self.cambiata() {
-                    return self.dice("Prima salva o annulla le modifiche a questa reliquia");
+                    return self.nega("Prima salva o annulla le modifiche a questa reliquia");
                 }
                 let Some(t) = self.storte.get(i).cloned() else { return };
                 self.guarda(t);
@@ -442,7 +447,7 @@ impl Stato {
                 let id = if quanti(&self.b) == 0 { self.d.di_partenza(k, si) } else { self.d.trasforma(self.id, &self.b, k, si) };
                 match id {
                     Some(id) => self.id = id,
-                    None => self.dice("Questi effetti non vanno bene per l'altro tipo di reliquia"),
+                    None => self.nega("Questi effetti non vanno bene per l'altro tipo di reliquia"),
                 }
             }
             Az::Controlla => self.avvia_controllo(),

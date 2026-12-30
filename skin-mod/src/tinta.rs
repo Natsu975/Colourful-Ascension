@@ -165,6 +165,121 @@ impl Gpu {
     }
 }
 
+/// Mette nella texture del gioco un'immagine nostra: stesse misure, BC3, senza copie rimpicciolite.
+pub fn sostituisci(r: usize, misure: [u32; 2], blocchi: &[u8]) -> std::result::Result<(), String> {
+    const BC3: [DXGI_FORMAT; 3] = [DXGI_FORMAT_BC3_TYPELESS, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB];
+    unsafe { posa(r, misure, &BC3, &[[0, 0]], misure, &[blocchi], false) }.map_err(|x| x.to_string())?.map(|_| ())
+}
+/// Quello che c'era in un foglio del gioco prima di `metti_pezzi`: tiene vivo il foglio, che cosi' non cambia indirizzo.
+pub struct Tolti {
+    foglio: ID3D12Resource,
+    copia: ID3D12Resource,
+    dove: Vec<[u32; 2]>,
+    pezzo: [u32; 2],
+}
+unsafe impl Send for Tolti {}
+/// Mette pezzi quadrati, in BC7, sopra un foglio di icone del gioco (`misure`), negli angoli `dove`. Restituisce quello che
+/// c'era prima, da ridare a `rimetti`.
+pub fn metti_pezzi(r: usize, misure: [u32; 2], dove: &[[u32; 2]], lato: u32, blocchi: &[&[u8]]) -> std::result::Result<Tolti, String> {
+    const BC7: [DXGI_FORMAT; 3] = [DXGI_FORMAT_BC7_TYPELESS, DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB];
+    unsafe { posa(r, misure, &BC7, dove, [lato; 2], blocchi, true) }.map_err(|x| x.to_string())?.and_then(|t| t.ok_or("copia mancante".into()))
+}
+pub fn rimetti(t: Tolti) -> std::result::Result<(), String> {
+    unsafe { ridai(&t) }.map_err(|x| {
+        // la scheda video potrebbe leggerla ancora
+        std::mem::forget(t);
+        x.to_string()
+    })
+}
+/// Come sta un pezzo dentro un buffer: righe allineate a 256 byte, pezzi a 512.
+fn impronta(formato: DXGI_FORMAT, [w, h]: [u32; 2], k: usize) -> (D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u64) {
+    let riga = (w * 4).next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+    let lungo = ((riga * h / 4) as u64).next_multiple_of(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT as u64);
+    (D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: lungo * k as u64, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: formato, Width: w, Height: h, Depth: 1, RowPitch: riga } }, lungo)
+}
+unsafe fn buffer(dev: &ID3D12Device, tipo: D3D12_HEAP_TYPE, stato: D3D12_RESOURCE_STATES, lungo: u64) -> Result<ID3D12Resource> {
+    let db = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_BUFFER, Width: lungo, Height: 1, DepthOrArraySize: 1, MipLevels: 1, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR, ..Default::default() };
+    let mut buf: Option<ID3D12Resource> = None;
+    dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: tipo, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &db, stato, None, &mut buf)?;
+    buf.ok_or(E_FAIL.into())
+}
+/// Un pezzo fra il foglio (all'angolo dato) e il buffer, in un verso o nell'altro.
+unsafe fn sposta(l: &ID3D12GraphicsCommandList, foglio: &ID3D12Resource, [x, y]: [u32; 2], buf: &ID3D12Resource, f: D3D12_PLACED_SUBRESOURCE_FOOTPRINT, nel_foglio: bool) {
+    let mut b = D3D12_TEXTURE_COPY_LOCATION { pResource: ManuallyDrop::new(Some(buf.clone())), Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: f } };
+    let mut t = D3D12_TEXTURE_COPY_LOCATION { pResource: ManuallyDrop::new(Some(foglio.clone())), Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 } };
+    if nel_foglio {
+        l.CopyTextureRegion(&t, x, y, 0, &b, None);
+    } else {
+        l.CopyTextureRegion(&b, 0, 0, 0, &t, Some(&D3D12_BOX { left: x, top: y, front: 0, right: x + f.Footprint.Width, bottom: y + f.Footprint.Height, back: 1 }));
+    }
+    ManuallyDrop::drop(&mut b.pResource);
+    ManuallyDrop::drop(&mut t.pResource);
+}
+unsafe fn posa(r: usize, [w, h]: [u32; 2], formati: &[DXGI_FORMAT], dove: &[[u32; 2]], pezzo: [u32; 2], blocchi: &[&[u8]], tieni: bool) -> Result<std::result::Result<Option<Tolti>, String>> {
+    let p = r as *mut c_void;
+    let res = ID3D12Resource::from_raw_borrowed(&p).ok_or(E_FAIL)?.clone();
+    let d = res.GetDesc();
+    let riga = (pezzo[0] * 4) as usize;
+    let dentro = dove.iter().all(|q| q.iter().zip(pezzo).zip([w, h]).all(|((a, l), m)| a % 4 == 0 && l % 4 == 0 && a + l <= m));
+    let interi = blocchi.len() == dove.len() && blocchi.iter().all(|b| b.len() == riga * (pezzo[1] / 4) as usize);
+    if !formati.contains(&d.Format) || (d.Width, d.Height, d.MipLevels, d.DepthOrArraySize) != (w as u64, h, 1, 1) || d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !dentro || !interi {
+        return Ok(Err(format!("texture diversa dal previsto: {}x{} mip {} formato {}", d.Width, d.Height, d.MipLevels, d.Format.0)));
+    }
+    let mut g = GPU.lock().unwrap();
+    if g.is_none() {
+        let mut dev: Option<ID3D12Device> = None;
+        res.GetDevice(&mut dev)?;
+        *g = Some(crea_gpu(dev.ok_or(E_FAIL)?)?);
+    }
+    let g = g.as_ref().unwrap();
+    let lungo = impronta(d.Format, pezzo, 0).1 * dove.len() as u64;
+    let buf = buffer(&g.dev, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, lungo)?;
+    let prima = if tieni { Some(buffer(&g.dev, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, lungo)?) } else { None };
+    let mut dati = std::ptr::null_mut();
+    buf.Map(0, None, Some(&mut dati))?;
+    for (k, b) in blocchi.iter().enumerate() {
+        let f = impronta(d.Format, pezzo, k).0;
+        for (i, x) in b.chunks_exact(riga).enumerate() {
+            std::ptr::copy_nonoverlapping(x.as_ptr(), (dati as *mut u8).add(f.Offset as usize + i * f.Footprint.RowPitch as usize), riga);
+        }
+    }
+    buf.Unmap(0, None);
+    let esito = g.esegui(|l| {
+        let mut stato = LETTURA;
+        if let Some(prima) = &prima {
+            passa(l, &res, stato, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            stato = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            for (k, q) in dove.iter().enumerate() {
+                sposta(l, &res, *q, prima, impronta(d.Format, pezzo, k).0, false);
+            }
+        }
+        passa(l, &res, stato, D3D12_RESOURCE_STATE_COPY_DEST);
+        for (k, q) in dove.iter().enumerate() {
+            sposta(l, &res, *q, &buf, impronta(d.Format, pezzo, k).0, true);
+        }
+        passa(l, &res, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
+        Ok(())
+    });
+    if let Err(x) = esito {
+        // la scheda video potrebbe leggerli ancora
+        std::mem::forget((buf, prima));
+        return Err(x);
+    }
+    Ok(Ok(prima.map(|copia| Tolti { foglio: res, copia, dove: dove.to_vec(), pezzo })))
+}
+unsafe fn ridai(t: &Tolti) -> Result<()> {
+    let g = GPU.lock().unwrap();
+    let formato = t.foglio.GetDesc().Format;
+    g.as_ref().ok_or(E_FAIL)?.esegui(|l| {
+        passa(l, &t.foglio, LETTURA, D3D12_RESOURCE_STATE_COPY_DEST);
+        for (k, q) in t.dove.iter().enumerate() {
+            sposta(l, &t.foglio, *q, &t.copia, impronta(formato, t.pezzo, k).0, true);
+        }
+        passa(l, &t.foglio, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
+        Ok(())
+    })
+}
+
 /// Fino a quattro rettangoli da non toccare: x, y iniziali e finali.
 pub type Zone = [[u32; 4]; 4];
 pub fn ricolora(r: usize, l: &Lavoro) -> std::result::Result<(), String> {
@@ -569,6 +684,77 @@ mod prove {
             assert!(dentro > 20 && fuori > 50, "{dentro} {fuori}");
             drop(tex);
             libera();
+        }
+    }
+    unsafe fn texture(dev: &ID3D12Device, [w, h]: [u32; 2], formato: DXGI_FORMAT) -> ID3D12Resource {
+        let td = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: w as u64, Height: h, DepthOrArraySize: 1, MipLevels: 1, Format: formato, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, ..Default::default() };
+        let mut tex: Option<ID3D12Resource> = None;
+        dev.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &td, LETTURA, None, &mut tex).unwrap();
+        tex.unwrap()
+    }
+    /// I blocchi di tutta la texture, riga per riga.
+    unsafe fn rileggi(g: &Gpu, tex: &ID3D12Resource) -> Vec<u8> {
+        let d = tex.GetDesc();
+        let (f, lungo) = impronta(d.Format, [d.Width as u32, d.Height], 0);
+        let giu = buffer(&g.dev, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, lungo).unwrap();
+        g.esegui(|l| {
+            passa(l, tex, LETTURA, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            sposta(l, tex, [0, 0], &giu, f, false);
+            passa(l, tex, D3D12_RESOURCE_STATE_COPY_SOURCE, LETTURA);
+            Ok(())
+        }).unwrap();
+        let mut p = std::ptr::null_mut();
+        giu.Map(0, None, Some(&mut p)).unwrap();
+        let v = std::slice::from_raw_parts(p as *const u8, lungo as usize).chunks(f.Footprint.RowPitch as usize).take(d.Height as usize / 4).flat_map(|r| r[..d.Width as usize * 4].to_vec()).collect();
+        giu.Unmap(0, None);
+        v
+    }
+    fn a_caso(n: u32, k: usize) -> Vec<u8> {
+        (0..n as usize).map(|i| (i * k + i / 251) as u8).collect()
+    }
+    /// L'immagine nostra arriva identica nella texture; se le misure non tornano non si tocca niente.
+    #[test]
+    fn immagine_al_posto() {
+        unsafe {
+            let m = crate::penombra::MISURE;
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
+            let dev = dev.unwrap();
+            let tex = texture(&dev, m, DXGI_FORMAT_BC3_UNORM);
+            let nostra = a_caso(m[0] * m[1], 7);
+            assert!(sostituisci(tex.as_raw() as usize, [m[1], m[0]], &nostra).is_err());
+            sostituisci(tex.as_raw() as usize, m, &nostra).unwrap();
+            assert!(rileggi(&crea_gpu(dev).unwrap(), &tex) == nostra);
+        }
+    }
+    /// Gli emblemi stanno nel foglio solo finche' servono: il resto non cambia, e dopo torna tutto com'era.
+    #[test]
+    fn pezzi_messi_e_tolti() {
+        unsafe {
+            const M: [u32; 2] = [1024, 512];
+            const L: u32 = 332;
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
+            let dev = dev.unwrap();
+            let tex = texture(&dev, M, DXGI_FORMAT_BC7_UNORM);
+            let r = tex.as_raw() as usize;
+            let g = crea_gpu(dev).unwrap();
+            let vecchi = rileggi(&g, &tex);
+            let (a, b) = (a_caso(L * L, 3), a_caso(L * L, 5));
+            let dove = [[4, 8], [692, 180]];
+            assert!(metti_pezzi(r, M, &[[4, 8], [696, 180]], L, &[&a, &b]).is_err(), "esce dal foglio");
+            assert!(metti_pezzi(r, M, &dove, L, &[&a]).is_err());
+            let tolti = metti_pezzi(r, M, &dove, L, &[&a, &b]).unwrap();
+            let mut atteso = vecchi.clone();
+            for (q, p) in dove.iter().zip([&a, &b]) {
+                for (i, riga) in p.chunks_exact(L as usize * 4).enumerate() {
+                    let da = (q[1] as usize / 4 + i) * M[0] as usize * 4 + q[0] as usize * 4;
+                    atteso[da..da + riga.len()].copy_from_slice(riga);
+                }
+            }
+            assert!(rileggi(&g, &tex) == atteso && atteso != vecchi);
+            rimetti(tolti).unwrap();
+            assert!(rileggi(&g, &tex) == vecchi);
         }
     }
     /// Lucidita': su blocchi a caso di tutti i modi del BC7 cambia solo il blu, verso l'opaco e verso il lucido, e i rilievi restano identici.

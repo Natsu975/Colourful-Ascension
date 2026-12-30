@@ -13,12 +13,15 @@ const DECIMALI: [(usize, f32); 4] = [(0x1c, 0.0), (0x20, SEMPRE), (0x48, SEMPRE)
 const INTERI: [(usize, u16); 5] = [(0x34, 100), (0x3a, 999), (0x3c, 9999), (0x3e, 9999), (0x40, 9999)];
 /// Da che distanza comincia a combattere: quasi quanto e' largo il piano.
 const COMINCIA: (usize, u16) = (0x4c, 60);
+/// Se cammina dritto verso chi combatte, senza cercare la strada sulla rete: nel gioco lo fanno Radagon e i draghi. In un piano
+/// tondo e vuoto non serve altro, e non si resta fermi se la strada non si trova.
+const DRITTO: usize = 0x61;
 
 fn intero(r: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([r[o], r[o + 1]])
 }
 /// La mente senza guinzaglio. `None` se la riga non e' fatta come ci si aspetta. Non si accorcia mai niente.
-fn sciolta(r: &[u8]) -> Option<Vec<u8>> {
+fn sciolta(r: &[u8], dritto: bool) -> Option<Vec<u8>> {
     let mut n = r.get(..LUNGA)?.to_vec();
     for (o, v) in DECIMALI {
         let prima = f32::from_le_bytes(r[o..o + 4].try_into().ok()?);
@@ -30,30 +33,35 @@ fn sciolta(r: &[u8]) -> Option<Vec<u8>> {
     for (o, v) in INTERI.into_iter().chain([COMINCIA]) {
         n[o..o + 2].copy_from_slice(&intero(r, o).max(v).to_le_bytes());
     }
+    if n[DRITTO] > 1 {
+        return None;
+    }
+    n[DRITTO] |= dritto as u8;
     Some(n)
 }
 #[derive(Default)]
 struct Sciolti {
     menti: Vec<i32>,
+    dritti: bool,
     /// Indirizzo e com'era.
     prima: Vec<(usize, Vec<u8>)>,
 }
 static SCIOLTI: Mutex<Option<Sciolti>> = Mutex::new(None);
 impl Sciolti {
-    fn da(menti: &[i32]) -> Sciolti {
-        let mut s = Sciolti { menti: menti.to_vec(), prima: vec![] };
+    fn da(menti: &[i32], dritti: bool) -> Sciolti {
+        let mut s = Sciolti { menti: menti.to_vec(), dritti, prima: vec![] };
         let mut fatte = vec![];
         for m in menti {
             let Some(a) = tabelle::riga_del_tipo(MENTI, *m).filter(|a| s.prima.iter().all(|p| p.0 != *a)) else { continue };
             let r: Vec<u8> = blocco(a, LUNGA.div_ceil(8)).iter().flat_map(|x| x.to_le_bytes()).take(LUNGA).collect();
-            let Some(n) = sciolta(&r) else { continue };
+            let Some(n) = sciolta(&r, dritti) else { continue };
             fatte.push(format!("{m} ({} m)", intero(&r, 0x3c)));
             s.prima.push((a, r));
             if let Err(e) = scrivi_memoria(a, &n) {
                 scrivi(&format!("[guinzaglio] {m}: {e}"));
             }
         }
-        scrivi(&format!("[guinzaglio] sciolti {} boss su {}: {}", fatte.len(), menti.len(), fatte.join(", ")));
+        scrivi(&format!("[guinzaglio] sciolti {} boss su {}{}: {}", fatte.len(), menti.len(), if dritti { ", vanno dritti" } else { "" }, fatte.join(", ")));
         s
     }
     fn rimetti(&self) {
@@ -61,16 +69,16 @@ impl Sciolti {
         scrivi("[guinzaglio] di nuovo come vuole il gioco");
     }
 }
-/// Quattro volte al secondo: le menti dei boss di questa partita, o niente.
-pub fn metti(menti: Option<&[i32]>) {
+/// Quattro volte al secondo: le menti dei boss di questa partita, o niente. `dritti`: nella torre.
+pub fn metti(menti: Option<&[i32]>, dritti: bool) {
     let mut s = SCIOLTI.lock().unwrap();
-    if s.as_ref().map(|s| &s.menti[..]) == menti {
+    if s.as_ref().map(|s| (&s.menti[..], s.dritti)) == menti.map(|m| (m, dritti)) {
         return;
     }
     if let Some(s) = s.take() {
         s.rimetti();
     }
-    *s = menti.map(Sciolti::da);
+    *s = menti.map(|m| Sciolti::da(m, dritti));
 }
 
 #[cfg(test)]
@@ -86,13 +94,17 @@ mod prove {
         for (o, v) in [(0x34, 60u16), (0x3a, 0), (0x3c, 35), (0x3e, 30), (0x40, 20), (0x4c, 15)] {
             r[o..o + 2].copy_from_slice(&v.to_le_bytes());
         }
-        let n = sciolta(&r).unwrap();
+        r[DRITTO] = 0;
+        let n = sciolta(&r, false).unwrap();
+        // nella torre cambia solo che va dritto
+        let d = sciolta(&r, true).unwrap();
+        assert!((0..LUNGA).all(|k| if k == DRITTO { (n[k], d[k]) == (0, 1) } else { n[k] == d[k] }));
         assert_eq!([0x34, 0x3a, 0x3c, 0x3e, 0x40, 0x4c].map(|o| intero(&n, o)), [100, 999, 9999, 9999, 9999, 60]);
         assert_eq!([0x1c, 0x20, 0x48, 0xa0].map(|o| f32::from_le_bytes(n[o..o + 4].try_into().unwrap())), [0.0, 9999.0, 9999.0, 9999.0]);
         // il resto non si tocca
         let cambiati = (0..LUNGA).filter(|k| n[*k] != r[*k]).all(|k| [0x1c, 0x20, 0x48, 0xa0].iter().any(|o| (*o..o + 4).contains(&k)) || [0x34, 0x3a, 0x3c, 0x3e, 0x40, 0x4c].iter().any(|o| (*o..o + 2).contains(&k)));
-        assert!(cambiati && sciolta(&n).unwrap() == n);
+        assert!(cambiati && sciolta(&n, false).unwrap() == n && sciolta(&d, false).unwrap() == d);
         r[0x20..0x24].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(sciolta(&r).is_none() && sciolta(&r[..50]).is_none());
+        assert!(sciolta(&r, false).is_none() && sciolta(&r[..50], false).is_none());
     }
 }

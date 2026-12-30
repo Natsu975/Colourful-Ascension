@@ -1,6 +1,6 @@
 //! Sottosezione del tasto 2: una finestra del gioco (la sua lista di comandi) con la nostra schermata 01_071_SkinEditor.
 //! A sinistra le parti della skin, accanto il selettore di colore.
-use crate::{azione, colore::*, comando, effetti, fuoco, gioco::*, icone, indietro, misure::*, mouse, parti, preset, scena::Pezzo, scrivi, tasti, topo, ui, vesti};
+use crate::{azione, colore::*, comando, effetti, fuoco, gioco::*, icone, indietro, misure::*, mouse, parti, preset, scena::Pezzo, scrivi, suoni::{self, Suono}, tasti, topo, ui, vesti};
 use crate::finestra::RB;
 use std::{collections::HashMap, ffi::c_void, sync::Mutex, time::Instant};
 
@@ -418,6 +418,7 @@ impl Stato {
         self.ridisegna = true;
         if self.ora.is_none() && self.suo().is_none() {
             self.avviso = "Prima scegli un colore".into();
+            suoni::nega();
             return;
         }
         self.hsv.2 = v.clamp(0.0, 1.0);
@@ -429,6 +430,9 @@ impl Stato {
         let v = if quanto.abs() < 0.06 { 0.0 } else { (quanto.clamp(-1.0, 1.0) * 20.0).round() / 20.0 };
         let (ora, si) = parti::lucidita(&self.skin, p);
         self.ridisegna = true;
+        if !si {
+            suoni::nega();
+        }
         self.avviso = match (v * 100.0).round() as i32 {
             _ if !si => "Questo pezzo non ha riflessi da cambiare".into(),
             0 => "Riflessi originali".into(),
@@ -524,6 +528,7 @@ impl Stato {
         let Some(c) = preset::prendi(&self.skin, i) else {
             let tasto = if self.pad { self.nomi().x } else { "clic destro" };
             self.avviso = format!("Preset {} vuoto: {tasto} per salvare", i + 1);
+            suoni::nega();
             return;
         };
         parti::sostituisci(&self.skin, &c);
@@ -754,6 +759,9 @@ impl Stato {
     /// Un fotogramma di tastiera. Col mouse Q chiude la finestra, come prima; F2 apre le palette, F1 qui non fa niente.
     fn da_lettere(&mut self, mut m: fuoco::Mossa, dt: f32) -> fuoco::Mossa {
         const VALGONO: u32 = fuoco::SU | fuoco::GIU | fuoco::SINISTRA | fuoco::DESTRA | fuoco::A | fuoco::B | fuoco::X | fuoco::Y | RB;
+        if !self.pad && m.tasti & fuoco::B != 0 {
+            suoni::suona(Suono::Indietro); // la chiude il gioco
+        }
         m.tasti &= if self.pad { VALGONO } else { VALGONO & !fuoco::B };
         if !m.niente() {
             self.passa_a(true);
@@ -761,8 +769,36 @@ impl Stato {
         }
         m
     }
-    /// Un fotogramma di controller, o di tastiera coi numeri del controller.
+    /// Dove si e' e com'e' la parte che si sta colorando: serve a sapere se un tasto ha fatto qualcosa.
+    fn segno(&self) -> (Option<usize>, Zona, Passo, usize, usize, (f32, f32, f32)) {
+        (self.sotto, self.zona, self.passo, self.vista, self.attiva, self.hsv)
+    }
+    /// Un fotogramma di controller, o di tastiera coi numeri del controller, col suono di quello che ha fatto.
     fn controller(&mut self, m: fuoco::Mossa, dt: f32) {
+        let (prima, ferma) = (self.segno(), self.mosso.is_some());
+        suoni::negato();
+        self.comanda(m, dt);
+        let (dopo, negato) = (self.segno(), suoni::negato());
+        let ha = |t: u32| m.tasti & t != 0;
+        let mosso = prima != dopo;
+        let suono = match () {
+            _ if ferma || m.tasti == 0 => None,
+            // dalle categorie B chiude la finestra, LB non fa niente
+            _ if ha(fuoco::B) || ha(fuoco::LB) && mosso => Some(Suono::Indietro),
+            _ if negato => Some(Suono::Errore),
+            _ if ha(fuoco::A) => Some(Suono::Conferma),
+            _ if ha(RB) && mosso => Some(Suono::Scheda),
+            _ if ha(fuoco::Y) && mosso || ha(fuoco::X) && !self.avviso.is_empty() => Some(Suono::Conferma),
+            _ if (prima.0, prima.1, prima.2) != (dopo.0, dopo.1, dopo.2) => Some(Suono::Sposta),
+            // sulle barre si resta fermi e cambia il valore; quella dei riflessi lo scrive nell'avviso
+            _ if mosso || !self.avviso.is_empty() => Some(Suono::Valore),
+            _ => None,
+        };
+        if let Some(x) = suono {
+            suoni::suona(x);
+        }
+    }
+    fn comanda(&mut self, m: fuoco::Mossa, dt: f32) {
         if !m.niente() && !self.pad {
             // il primo tasto accende il riquadro; vale gia' come comando
             self.accendi_controller();
@@ -861,6 +897,7 @@ impl Stato {
             }
             (Zona::Casella(_), None) => {
                 self.avviso = "Prima scegli un colore".into();
+                suoni::nega();
                 self.ridisegna = true;
             }
             (Zona::Preset(i), _) => self.salva_preset(i),
@@ -907,12 +944,22 @@ impl Stato {
             return; // le sezioni si stanno spostando
         }
         let qui = self.zona_a(m.x, m.y);
-        self.ridisegna |= qui != std::mem::replace(&mut self.zona, qui);
+        let altra = qui != std::mem::replace(&mut self.zona, qui);
         let sotto = self.voce_a(m.x, m.y);
-        self.ridisegna |= sotto != std::mem::replace(&mut self.sotto, sotto);
+        let altra = sotto != std::mem::replace(&mut self.sotto, sotto) || altra;
+        self.ridisegna |= altra;
+        let qualcosa = qui != Zona::Niente || sotto.is_some();
+        // tenendo premuto si trascina: il puntatore passa sulle altre caselle senza sceglierle
+        if altra && qualcosa && !m.sinistro && !destro {
+            suoni::suona(Suono::Sposta);
+        }
+        suoni::negato();
         if destro {
             // tasto destro su una casella: ci salva il colore attuale
             self.salva_qui(qui);
+            if matches!(qui, Zona::Casella(_) | Zona::Preset(_)) {
+                suoni::suona(if suoni::negato() { Suono::Errore } else { Suono::Conferma });
+            }
         }
         if premuto {
             self.presa = qui;
@@ -929,6 +976,9 @@ impl Stato {
                 self.scrivi_codice(((m.x - r[0] - r[2] / 2.0) / 11.0 + 2.5).max(0.0) as usize);
             } else {
                 self.usa(qui);
+            }
+            if qualcosa {
+                suoni::suona(if suoni::negato() { Suono::Errore } else { Suono::Conferma });
             }
         }
         if !m.sinistro {
@@ -1371,6 +1421,9 @@ fn lettere(s: &mut Stato, dt: f32) -> fuoco::Mossa {
 azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usize) -> (), {
     // con la finestra aperta lo specchio puo' fermarsi: non e' chiuso
     let mut s = STATO.lock().unwrap();
+    if s.primo {
+        suoni::zitta(dialogo);
+    }
     if s.skin != ui::SKIN {
         crate::GIRO.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
@@ -1381,7 +1434,11 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
     }
     if s.codice.is_some() || !s.giu.is_empty() {
         tasti::sto_scrivendo(); // finche' i tasti non sono stati lasciati
+        let scriveva = s.codice.is_some();
         s.digita(tastiera(), appunti);
+        if scriveva && s.codice.is_none() {
+            suoni::suona(Suono::Conferma);
+        }
     }
     let m = mouse::leggi();
     let voce = leggi(dialogo + 0xde8 + 0xd4) & 0xffff_ffff;
@@ -1402,7 +1459,11 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
     if let Some(m) = m.filter(|_| scatti != 0) {
         s.lascia_controller(); // anche la rotella e' mouse
         let sulla_lista = m.x < fra(DIVISORE, s.posa)[0];
+        let prima = s.attiva;
         s.rotella(scatti, sulla_lista);
+        if s.attiva != prima {
+            suoni::suona(Suono::Sposta);
+        }
     }
     if let Some(q) = s.mosso {
         s.anima(q.elapsed().as_secs_f32());
@@ -1760,6 +1821,45 @@ mod prove {
         s.avviso.clear();
         s.giu.clear();
         s.apri_parte(0);
+    }
+    #[test]
+    fn suoni_dei_colori() {
+        use crate::suoni::{sentiti, Suono::*};
+        let mut s = STATO.lock().unwrap();
+        di_prova(&mut s, "prova_suoni");
+        let fai = |s: &mut Stato, tasti: u32| {
+            s.controller(fuoco::Mossa { tasti, ..Default::default() }, 0.02);
+            while s.mosso.is_some() {
+                s.anima(1.0);
+            }
+            sentiti()
+        };
+        fai(&mut s, fuoco::DESTRA);
+        assert_eq!(fai(&mut s, fuoco::DESTRA), [Sposta]);
+        assert_eq!((fai(&mut s, fuoco::A), s.passo), (vec![Conferma], Passo::Parti));
+        assert_eq!(fai(&mut s, fuoco::SU), [], "gia' in cima");
+        assert_eq!((fai(&mut s, fuoco::A), s.passo), (vec![Conferma], Passo::Colori));
+        // un colore c'e' o non c'e': solo il primo si puo' salvare
+        assert_eq!(fai(&mut s, fuoco::X), [Errore]);
+        assert_eq!(fai(&mut s, fuoco::A), [Conferma]);
+        s.zona = Zona::Barra;
+        s.hsv.2 = 0.5;
+        assert_eq!(fai(&mut s, fuoco::SINISTRA), [Valore]);
+        assert_eq!((fai(&mut s, RB), s.vista), (vec![Scheda], PALETTE));
+        assert_eq!((fai(&mut s, fuoco::B), s.vista), (vec![Indietro], BASE));
+        assert_eq!(fai(&mut s, 0), []);
+        s.lascia_controller();
+        // mouse: sopra una categoria e poi il clic
+        let r = s.tastini()[1].2;
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        s.mouse(m(0.0, 0.0, false, false));
+        sentiti();
+        s.mouse(m(x, y, false, false));
+        s.mouse(m(x, y, false, false));
+        assert_eq!(sentiti(), [Sposta]);
+        s.mouse(m(x, y, true, false));
+        s.mouse(m(x, y, true, false));
+        assert_eq!(sentiti(), [Conferma]);
     }
     /// Tutto con la sola tastiera: parte, colore, codice, selettore, e indietro un passo alla volta.
     #[test]

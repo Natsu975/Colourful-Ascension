@@ -1,6 +1,6 @@
 //! Quello che hanno in comune le finestre fatte coi pezzi del gruppo "Arena" di 01_071_SkinEditor: disegno, mouse,
 //! tastiera, controller, ricerca ed elenchi. Ogni finestra (`arena`, `reliquia`) dice solo cosa mostra e cosa fa.
-use crate::{comando, fuoco, gioco::*, icone, indietro, lista::{porta, Quadro, Riquadro, FUORI}, misure::*, mouse, scrivi, tasti, topo, ui};
+use crate::{comando, fuoco, gioco::*, icone, indietro, lista::{porta, Quadro, Riquadro, FUORI}, misure::*, mouse, scrivi, suoni::{self, Suono}, tasti, topo, ui};
 use std::{fmt::Debug, sync::Mutex, time::Instant};
 
 pub const RB: u32 = 0x20;
@@ -492,6 +492,19 @@ pub trait Schermo {
         }
     }
 }
+/// Che suono fa un tasto. `era`: prima di premerlo si era fuori dai menu, e indietro chiude tutto (suona chi chiude).
+fn suono_del_tasto(tasti: u32, era: bool, negato: bool, spostato: bool, cambiato: bool) -> Option<Suono> {
+    let ha = |t: u32| tasti & t != 0;
+    match () {
+        _ if ha(fuoco::B) => Some(Suono::Indietro).filter(|_| !era),
+        _ if negato => Some(Suono::Errore),
+        _ if ha(fuoco::A) => Some(Suono::Conferma),
+        _ if !(spostato || cambiato) => None,
+        _ if ha(fuoco::LB | RB | LT | RT) => Some(Suono::Scheda),
+        _ if ha(X | fuoco::Y) => Some(Suono::Conferma),
+        _ => Some(if spostato { Suono::Sposta } else { Suono::Valore }),
+    }
+}
 pub struct Aperta<S: Schermo> {
     pub s: S,
     ultimo: Instant,
@@ -601,8 +614,14 @@ impl<S: Schermo> Aperta<S> {
         for t in giu.iter().filter(|t| !self.giu.contains(t)) {
             match t {
                 0x08 => self.s.digita('\u{8}'),
-                0x0d | 0x28 => self.s.finito_di_scrivere(),
-                0x1b => self.s.indietro(),
+                0x0d | 0x28 => {
+                    self.s.finito_di_scrivere();
+                    suoni::suona(Suono::Conferma);
+                }
+                0x1b => {
+                    self.s.indietro();
+                    suoni::suona(Suono::Indietro);
+                }
                 t => self.s.digita((*t as u8 as char).to_ascii_lowercase()),
             }
             self.ridisegna = true;
@@ -639,12 +658,22 @@ impl<S: Schermo> Aperta<S> {
                         let inizio = self.s.inizio();
                         *self.s.mani().fuoco = Some(inizio);
                         self.ridisegna = true;
+                        suoni::suona(Suono::Sposta);
                         return;
                     }
                 }
             }
         }
+        let (era, qui, prima) = (self.s.fuori(), *self.s.mani().fuoco, self.s.finale());
+        suoni::negato();
         self.s.premi(tasti);
+        let (ora, dopo) = (*self.s.mani().fuoco, self.s.finale());
+        let cambiato = prima.quadro.0 != dopo.quadro.0 || prima.zone != dopo.zone;
+        // il primo tasto, senza ancora un riquadro, lo accende e basta
+        let tasti = if qui.is_none() && ora.is_some() && tasti & fuoco::B == 0 { fuoco::GIU } else { tasti };
+        if let Some(x) = suono_del_tasto(tasti, era, suoni::negato(), qui != ora, cambiato) {
+            suoni::suona(x);
+        }
         self.ridisegna = true;
     }
     pub fn col_mouse(&mut self, m: mouse::Mouse, mosso: bool, scatti: i32) {
@@ -662,6 +691,7 @@ impl<S: Schermo> Aperta<S> {
                 self.chiudi = true;
             } else {
                 self.s.indietro();
+                suoni::suona(Suono::Indietro);
                 let sotto = self.s.vista().zone.iter().find(|z| dentro(z.0, m.x, m.y)).map(|z| z.1);
                 *self.s.mani().fuoco = sotto;
             }
@@ -696,13 +726,18 @@ impl<S: Schermo> Aperta<S> {
         if sotto != *self.s.mani().fuoco {
             *self.s.mani().fuoco = sotto;
             self.ridisegna = true;
+            if sotto.is_some() && !clic {
+                suoni::suona(Suono::Sposta);
+            }
         }
         if clic {
             if sotto != Some(S::casella_cerca()) {
                 *self.s.mani().scrive = false;
             }
             if let Some(a) = sotto {
+                suoni::negato();
                 self.s.clicca(a);
+                suoni::suona(if suoni::negato() { Suono::Errore } else { Suono::Conferma });
             }
             self.ridisegna = true;
         }
@@ -768,6 +803,7 @@ impl<S: Schermo> Aperta<S> {
         if fuori && libera && indietro_ora {
             self.s.chiude();
             self.congedata = true;
+            suoni::suona(Suono::Indietro);
             unsafe { crate::spedizioni::rivela() };
             self.uscita = Some(Instant::now());
         }
@@ -802,6 +838,9 @@ pub unsafe fn giro_di<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, dialogo: usiz
     let mut chiave = dove.lock().unwrap();
     let Some(a) = chiave.as_mut() else { return };
     ULTIMO.store(adesso() + 120, std::sync::atomic::Ordering::SeqCst);
+    if a.primo {
+        suoni::zitta(dialogo);
+    }
     a.giro();
     if std::mem::replace(&mut a.ridisegna, false) {
         let v = a.s.vista();

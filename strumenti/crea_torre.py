@@ -3,16 +3,18 @@
 uso: python crea_torre.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA USCITA
   gli stessi di crea_boss_rush.py, da lanciare prima; in ORIGINALI servono anche, coi nomi data2_*, i file del gioco:
   - di m13_20_00_00: .nva.dcx, .nvmhktbnd.dcx, e i due indici h13_20_00_00.hkxbhd e l13_20_00_00.hkxbhd
-  - di m60_45_36_40: .msb.dcx (i pezzi della torre vera)
+  - di m60_45_36_40: .msb.dcx (i pezzi della torre vera), .nvmhktbnd.dcx (la sua rete di camminata) e _0000.btl.dcx (le sue luci)
   - i .msb.dcx delle mappe in MODELLI_DA (solo per copiare le righe dei modelli)
+  - data0_m13_20_0000.gparam.dcx (param/drawparam): quanta luce vede chi gioca
 
 Fa torre/ e, in solo/, la rete di camminata e gli indici del gioco com'erano: la mod li mette al loro posto prima della partita,
-quindi quelli di solo/ vanno anche in skin/mod/map/m13/m13_20_00_00. Vale da soli e in gruppo."""
+quindi quelli di solo/ vanno anche in skin/mod/map/m13/m13_20_00_00 (il gparam in skin/mod/param/drawparam). Vale da soli e in gruppo."""
 import math, os, struct, sys
 import crea_boss_rush as R
 from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, fine_se, flag, i, se_acceso_salta, se_spento_salta
 from crea_boss_rush import smonta, monta, cambia, comune, passaggio, SEMPRE_SPENTO, BASTA
-MAPPA, EVENTI, NVA, NVM = (('m13_20_00_00' + x) for x in ('.msb.dcx', '.emevd.dcx', '.nva.dcx', '.nvmhktbnd.dcx'))
+MAPPA, EVENTI, NVA, NVM, LUCI = (('m13_20_00_00' + x) for x in ('.msb.dcx', '.emevd.dcx', '.nva.dcx', '.nvmhktbnd.dcx', '_0000.btl.dcx'))
+OCCHI = 'm13_20_0000.gparam.dcx'
 MODELLI_DA = ('m50_10_00_00.msb.dcx', 'm34_00_00_00.msb.dcx', 'm50_06_00_00.msb.dcx', 'm51_00_00_00.msb.dcx', 'm32_20_00_00.msb.dcx', 'm40_00_00_00.msb.dcx', 'm50_11_00_00.msb.dcx', 'm20_00_00_00.msb.dcx', 'm38_10_00_00.msb.dcx', 'm41_00_00_00.msb.dcx')
 COLLISIONI = ('h13_20_00_00.hkxbhd', 'l13_20_00_00.hkxbhd')
 # centro dei pezzi del primo piano nella mappa vera; il loro pavimento sta 0.96 sotto (1.35 al centro), quello del Colosseo
@@ -41,8 +43,12 @@ TAVOLI, OGG_TAVOLI = (13200980, 13200981, 13200982), (13201980, 13201981, 132019
 # da che parte si esce da ogni piano (gradi), e da dove si arriva: la torre ha due porte per piano, una di fronte all'altra.
 # I boss compaiono di fronte a chi entra
 ESCE, ENTRA = (120, -168, 120), (-60, 12, -60)
-# secondi fra un boss e l'altro dello stesso piano, e appena arrivati a un piano nuovo
-PAUSA, ARRIVO = 10.0, 4.0
+# secondi fra un boss e l'altro dello stesso piano (con cadute e comparse in tutto sono circa 16: serve per raccogliere), e appena
+# arrivati a un piano nuovo
+PAUSA, ARRIVO = 12.0, 4.0
+# quando compare un boss: la luce a terra, poi lui che prende forma col suo suono, come i boss notturni del gioco. Il rintocco e'
+# quello che il gioco usa quando, caduto un boss, ne arriva un altro
+LUCE, FORMA, RINTOCCO = 690050, 690048, 999997310
 giro = lambda a, r, y, piano: (r * math.sin(math.radians(a)), y + PIANI[piano], r * math.cos(math.radians(a)), float(a))
 
 
@@ -77,7 +83,7 @@ PORTE = {13201990: ('AEG399_001', 120, 0, CADUTI[2]), 13201991: ('AEG399_001', -
          13201994: ('AEG399_001', -60, 2, TREGUA), 13201995: ('AEG399_001', 120, 2, CADUTI[8])}
 # zone (scatole: centro in basso, misure e giro) e punti dove si torna se si cade di sotto o si resta fuori
 ZONE = {13202120: ((0.0, 29.0, 0.0), (42.0, 8.0, 42.0), 0.0), 13202121: ((0.0, 60.0, 0.0), (42.0, 8.0, 42.0), 0.0),
-        13202122: ((-12.0, 99.0, -56.4), (9.0, 8.0, 7.0), 12.0), 13202123: ((0.0, -80.0, 0.0), (500.0, 60.0, 500.0), 0.0),
+        13202122: ((-12.0, 99.0, -56.4), (9.0, 8.0, 7.0), 12.0), 13202123: ((0.0, -80.0, 0.0), (500.0, 70.0, 500.0), 0.0),
         # dentro ogni piano, da una porta all'altra
         **{13202124 + f: ((0.0, PIANI[f] - 3.0, 0.0), (80.0, 26.0, 2 * ALLA_PORTA[f]), float(ENTRA[f])) for f in range(3)}}
 PIANO_2, PIANO_3, CIMA, SOTTO, *DENTRO = ZONE
@@ -125,9 +131,9 @@ assert TEMI == tuple(GRANDI)
 PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 33
 # gli archi del muro, in gradi dalla porta: uno grande, uno piccolo
 ARCHI = (34, 50, 66, 82, 98, 114, 130, 146)
-# torce e bracieri della torre vera: li accende un evento, con la fiamma del colore del piano, che al posto di questi numeri
-# mette la mod. Sono le fiamme colorate che il gioco usa in questa stessa torre
-TORCE, PRIMA_LUCE, FIAMME = ('AEG361_532', 'AEG360_057'), 13205000, (990000011, 990000012, 990000013)
+# chi ha una fiamma sua: si accende da sola col numero 0 al posto di -1 (a 0x1c dei dati dell'oggetto). Le fiamme colorate della
+# torre vera (807650-807659) stanno in SfxBnd_CommonEffects_dlc01, e nel Colosseo non si vedevano
+ACCESI = ('AEG361_532', 'AEG360_057', 'AEG003_071', 'AEG350_325', 'AEG350_350', 'AEG023_862')
 # in cima la porta del Signore della Notte, avvolta dalla sua melma: pezzi veri di quella del giorno 3. Davanti a un portale
 IN_CIMA = [(m, 0.8, (-12.68, 101.9, -59.67, -168.0)) for m in ('AEG576_400', 'AEG576_401')]
 
@@ -166,7 +172,7 @@ def in_giro(q, gradi, centro=(0.0, 0.0)):
 
 def fuori(pezzi):
     """Cosa cambia attorno alla torre: il terrazzo d'ingresso si chiude al posto della scalinata, torre e terrazzo vanno avanti
-    di sotto, dove non si vede la fine, e intorno ci sono altre guglie."""
+    di sotto, dove non si vede la fine."""
     uno = lambda n: next(p for p in pezzi if p[0] == n)
     copia = lambda p, gradi, su, centro=(0.0, 0.0): (p[0][:10], [a + b for a, b in zip(in_giro(p[1], gradi, centro), (0, su, 0))], (p[2][0], p[2][1] + gradi, p[2][2]), p[3], 0)
     bordo, lato = uno('AEG361_522_2000'), uno('AEG361_503_2003')
@@ -176,27 +182,36 @@ def fuori(pezzi):
     nuovi += [(m, (-62.979, y, 36.368), (0.0, 30.0, 0.0), (1.0,) * 3, 0) for m, y in (('AEG360_041', FUORI), ('AEG360_042', -2.44))]
     angoli = [uno(f'AEG361_520_200{k}') for k in range(5)]
     nuovi += [copia(p, 0, -119.0) for p in angoli]
-    for gradi, lontano, y in GUGLIE:
-        # il pezzo ha il perno in mezzo alla torre: la guglia sta 72 metri dall'altra parte
-        a, r = math.radians(gradi), lontano - 72.0
-        nuovi += [('AEG361_520', (r * math.sin(a), y - giu, r * math.cos(a)), (0.0, gradi + 180.0, 0.0), (1.0,) * 3, 0) for giu in (0.0, 119.0)]
-    # muri invisibili dove si potrebbe cadere: lungo i lati del pentagono, sulle scale e in cima, e attorno al terrazzo
+    # muri invisibili dove si potrebbe cadere: lungo i lati del pentagono, sulle scale e in cima. Dal
+    # terrazzo invece ci si puo' buttare: si torna al piano (evento 13202622)
     for k in range(5):
         a = 30 - 72 * k
         for dist, y in ((58.42, 20.0), (59.4, 96.0)):
             for c in (-29.94, 0.0, 29.94):
                 nuovi.append((MURO, in_giro((-dist, y, c), a), (0.0, a + 90.0, 0.0), (3.0,) * 3, 0))
-    for k in range(-3, 4):
-        a = 30 - 36 * k
-        x, y, z = in_giro((-15.4, -1.0, 0.0), a)
-        nuovi.append((MURO, (x + TERRAZZO[0], y, z + TERRAZZO[1]), (0.0, a + 90.0, 0.0), (1.0,) * 3, 0))
+    # le scale hanno finestre: quelle dal secondo piano al terzo nella torre vera sono buchi, e ci si cadeva dentro, fra la
+    # parete e il muro di fuori. Prendono le grate delle altre scale, a specchio, e un muro invisibile chiude tutto il lato
+    grate = [uno(f'AEG361_534_30{k:02d}') for k in range(7, 11)]
+    nuovi += [(p[0][:10], specchio(p[1], PIANI[1]), (0.0, BUCHI, 0.0), p[3], 0) for p in grate]
+    for lato, da, a in ((GRATE, -1.0, 95.0), (BUCHI, 28.0, 95.0)):
+        for c in (-25.0, 0.0, 25.0):
+            nuovi.append((MURO, in_giro((c, da, FINESTRE), lato), (0.0, lato, 0.0), (3.0, (a - da) / 26, 3.0), 0))
     return nuovi
 
 
-# un muro invisibile del gioco: solo la parete, larga 10 e alta 26
+# i due lati con le scale (gradi): quello con le finestre chiuse e quello coi buchi, e quanto sono lontane dal centro
+GRATE, BUCHI, FINESTRE = 84.0, -132.0, 55.3
+
+
+def specchio(q, su):
+    """Una finestra del lato chiuso, portata a specchio su quello coi buchi."""
+    x, y, z = in_giro(q, -GRATE)
+    return in_giro((-x, y + su, z), BUCHI)
+
+
+# un muro invisibile del gioco: solo la parete, larga 10 e alta 26, col centro in basso
 MURO = 'AEG099_242'
 SCALINATA = ('AEG361_550', 'AEG361_523')
-GUGLIE = ((20, 150, -60), (65, 230, -20), (105, 170, -80), (140, 250, -10), (185, 160, -50), (220, 210, -90), (260, 260, 0), (300, 190, -70), (335, 240, -30))
 
 
 def metti_la(x, dove):
@@ -262,15 +277,14 @@ def mappa(b, vera, altre):
             q, r = min(vere, key=lambda v: abs(v[0][1]))
             q, r = [-q[0], q[1], -q[2]], (r[0], r[1] + 180, r[2])
         pezzi.append((f'{m}_{9000 + k}', q, r, (1.0,) * 3, c))
-    luci = sorted((p for p in pezzi if p[0][:10] in TORCE), key=lambda p: p[0])
     altri = fuori(pezzi)
-    pezzi = [p for p in pezzi if p[0][:10] not in SCALINATA + TORCE] + [(*p[:4], PRIMA_LUCE + k) for k, p in enumerate(luci)]
+    pezzi = [p for p in pezzi if p[0][:10] not in SCALINATA]
     conto = {}
     for m, pos, rot, scala, c in altri + [(m, p[:3], (0.0, p[3], 0.0), g if isinstance(g, tuple) else (g,) * 3, c)
                                           for m, p, g, c in [(m, p, g, 0) for m, g, p in IN_CIMA] + list(arredi())]:
         conto[m] = conto.get(m, -1) + 1
         pezzi.append((f'{m}_{8000 + conto[m]}', pos, rot, scala, c))
-    assert conto.keys().isdisjoint(TORCE) or max(conto.values()) < 1000
+    assert max(conto.values()) < 1000
     pezzi.sort(key=lambda z: z[0])
     # chi non sta nelle mappe che si leggono ha la riga di un pezzo della torre, che cambia solo nel nome
     modello = lambda k: gm.get(k) or cambia(cambia(gm['AEG361_520'], 'AEG361_520', k), 'AEG361', k[:6])
@@ -286,6 +300,9 @@ def mappa(b, vera, altre):
         struct.pack_into('<i', x, 8, int(m[-4:]))
         struct.pack_into('<9f', x, 32, *pos, *rot, *scala)
         struct.pack_into('<i', x, qg(x, 96), c)
+        assert struct.unpack_from('<h', x, qg(x, 104) + 0x1c)[0] == -1
+        if m[:10] in ACCESI:
+            struct.pack_into('<h', x, qg(x, 104) + 0x1c, 0)
         nuove.append(bytes(x))
     P[n:] = resto + nuove
     for k, x in enumerate(P[n:]):
@@ -311,8 +328,7 @@ def mappa(b, vera, altre):
     r = monta(testa, S)
     assert monta(*smonta(r)) == r
     print('pezzi', len(pezzi), 'modelli', len(M), 'parti', len(P))
-    # torce e bracieri, per piano: li accende un evento
-    return r, [[PRIMA_LUCE + k for k, p in enumerate(luci) if sum(p[1][1] > y for y in (22.0, 53.0)) == f] for f in range(3)]
+    return r
 
 
 CHI_ZONA = lambda x: qg(x, 0x60) or qg(x, 0x58)
@@ -367,11 +383,11 @@ def zone(Z):
     Z[k] = bytes(x)
 
 
-def eventi(d, func, m12, luci):
+def eventi(d, func, m12):
     """Dagli eventi del Colosseo con un boss solo ai tre piani, e in cima il passaggio dal Signore."""
     E = d.E
     zero, comparsa, spenti, buio = 0, 13202595, 13202596, 13202599
-    nostri = {*DOVE, *BOSS[1:], *CADUTI, TREGUA, *OGG_GRAZIE, *OGG_MERCANTI, *OGG_TAVOLI, *PORTE, *ZONE, *PUNTI, *FIAMME, *(c for q in luci for c in q)}
+    nostri = {*DOVE, *BOSS[1:], *CADUTI, TREGUA, *OGG_GRAZIE, *OGG_MERCANTI, *OGG_TAVOLI, *PORTE, *ZONE, *PUNTI}
     gia = {ig(v, o) for r, L, P in E.values() for _, _, v, _ in L for o in range(0, len(v) - 3, 4)}
     assert not gia & nostri, gia & nostri
     vecchio = struct.unpack('<5i', next(v for b, x, v, _ in E[zero][1] if (b, x) == (2000, 6) and ig(v, 4) == 90075901))[4]
@@ -406,7 +422,7 @@ def eventi(d, func, m12, luci):
     for c in BOSS[1:]:
         E[buio][1] += [i(2004, 5, c, 0), i(2004, 1, c, 0)]
         E[spenti][1] += [(2004, x, struct.pack('<2i', c, v), -1) for x, v in ((35, 1), (34, 1), (30, 0))]
-    nuovi = [13202620, 13202621, 13202622, 13202623, 13202624, 13202625, 13202626, 13202627]
+    nuovi = [13202620, 13202621, 13202622, 13202623, 13202625, 13202626, 13202627]
     assert not set(nuovi) & set(E)
     E[13202620] = [0, [SOLO_QUI, fine_se(R.INIZIO, 1), i(1001, 0, 2.0), i(2007, 19, R.GIORNI[0])], []]
     resta = []
@@ -424,8 +440,6 @@ def eventi(d, func, m12, luci):
     ingresso = next(p for p, v in PORTE.items() if v[3] is None)
     si_vede, spento = lambda si: i(2005, 3, ingresso, (si, 0, 0, 0)), i(2006, 5, ingresso, (1, 0, 0, 0))
     E[13202623] = [1, [SOLO_QUI, si_vede(0), spento, flag(R.INIZIO, 1), si_vede(1), spento, i(2006, 4, ingresso, 101, 4)], []]
-    # torce e bracieri: a ogni piano la fiamma del suo tema
-    E[13202624] = [1, [SOLO_QUI, *[i(2006, 4, c, 200, FIAMME[f]) for f in range(3) for c in luci[f]]], []]
     # chi e' fuori dal piano mentre c'e' un boss in campo ci viene riportato
     for f in range(3):
         E[13202625 + f] = [1, [SOLO_QUI, se(1, 1, CADUTI[3 * f - 1] if f else R.INIZIO), se(1, 0, CADUTI[3 * f + 2]), se(1, 0, TREGUA), sta(1, 0, DENTRO[f]),
@@ -461,7 +475,8 @@ def eventi(d, func, m12, luci):
         E[arriva] = [0, [se_spento_salta(CADUTI[k + 1], 2), i(2004, 4, c, 0), BASTA,
                          se_spento_salta(CADUTI[k], len(subito)), *subito,
                          i(2004, 5, c, 0), i(2004, 1, c, 0), *pausa,
-                         i(2006, 3, 2, c, 900, 690050), i(1001, 0, 2.5), *vivo, i(1001, 0, 2.0), barra], []]
+                         i(2010, 2, 10000, 1, RINTOCCO), i(2006, 3, 2, c, 900, LUCE), i(1001, 0, 2.5),
+                         i(2006, 3, 2, c, 900, FORMA), i(1001, 0, 4.0), *vivo, i(1001, 0, 2.0), barra], []]
     E[zero][1] = L + [i(2000, 0, 0, k, 0) for k in nuovi]
     # istruzioni solo di forme gia' usate dal gioco o da Daybreak
     vere = {(b, x, len(v)) for e in (func, m12, d) for r, I, P in ((r, I, P) for k, (r, I, P) in e.E.items() if e is not d or k not in nuovi) for b, x, v, _ in I}
@@ -489,15 +504,9 @@ def pezzi_hkx(h):
     return d, [(a & 0xffffff, d + o, c) for a, o, c in (struct.unpack_from('<III', h, q + 12 * k) for k in range(n // 12))]
 
 
-# la rete del Colosseo e' a conca: sale di due metri dal centro al bordo. Il pavimento della torre e' piatto, e chi e' piccolo la
-# cercava un metro sopra i suoi piedi e restava fermo. Qui si appiattisce (per ogni rete quanto resta della conca, e quanto va
-# giu') e si allarga fino al muro
-LARGA, PIATTA = 1.08, {'n': (0.1, -0.92), 'o': (0.1, -0.92)}
-
-
-def stendi(h, largo, alto, su):
-    """Una rete di camminata piu' larga, piu' piatta e a un'altra altezza: vertici, riquadro e riquadro dell'albero (i cui nodi
-    sono relativi, quindi restano giusti)."""
+def sposta(h, di):
+    """Una rete di camminata in un altro posto: vertici, riquadro e riquadro dell'albero (i cui nodi sono relativi, quindi
+    restano giusti). Con quante facce ha."""
     h = bytearray(h)
     _, V = pezzi_hkx(h)
     rete, (vert, nv), albero = V[3][1], V[9][1:], V[17][1]
@@ -508,8 +517,7 @@ def stendi(h, largo, alto, su):
     box = [struct.unpack_from('<4f', h, rete + 0x90 + 16 * k) for k in range(2)]
     assert box[0][3] == -box[1][3] and all(box[0][a] < lim[a] and box[1][a] > lim[3 + a] for a in range(3)), box
     for o in lati + [albero + 48, albero + 64, rete + 0x90, rete + 0xa0]:
-        x, y, z = struct.unpack_from('<3f', h, o)
-        struct.pack_into('<3f', h, o, x * largo, y * alto + su, z * largo)
+        struct.pack_into('<3f', h, o, *(v + di[a] for a, v in enumerate(struct.unpack_from('<3f', h, o))))
     return bytes(h), V[7][2]
 
 
@@ -527,20 +535,19 @@ def voci(b):
     return r
 
 
-# il gioco ha tre reti per il Colosseo: una vera e due vuote, quelle dei muri invisibili. La prima e' il primo piano, le due
-# vuote diventano il secondo e il terzo: la stessa, piu' in alto
-RETI = {1000: 0, 900020: 1, 900200: 2}
+# il gioco ha tre reti per il Colosseo: una vera e due vuote, quelle dei muri invisibili. La prima diventa quella della torre
+# vera, che ha tutti e tre i piani, le scale e la cima; le vuote restano vuote
+VERA = 1000
 
 
-def reti(nva, nvm):
-    V, nuovi, facce = voci(nvm), {}, {}
-    pezzo = {m: nvm[da:da + c] for _, m, da, c in V}
+def reti(nva, nvm, torre):
+    V, facce = voci(nvm), {}
+    nuovi = {m: nvm[da:da + c] for _, m, da, c in V}
+    della_torre = {m: torre[da:da + c] for _, m, da, c in voci(torre)}
     for l in 'no':
-        for modello, f in RETI.items():
-            m = f'{l}13_20_00_00_{modello:06d}.hkx'
-            alto, su = PIATTA[l]
-            nuovi[m], facce[l, modello] = stendi(pezzo[f'{l}13_20_00_00_001000.hkx'], LARGA, alto, su + PIANI[f])
-    assert set(nuovi) == set(pezzo)
+        m = f'{l}13_20_00_00_{VERA:06d}.hkx'
+        assert m in nuovi
+        nuovi[m], facce[l] = sposta(della_torre[f'{l}60_45_36_40_453600.hkx'], SCARTO)
     o = bytearray(nvm[:min(da for _, _, da, _ in V)])
     for k, (_, m, da, c) in enumerate(V):
         d = nuovi[m]
@@ -553,14 +560,72 @@ def reti(nva, nvm):
     for k in range(6):
         e = 0x40 + 0x90 * k
         modello = ig(a, e + 0x34)
-        quante = facce['no'[k // 3], modello]
+        quante = facce['no'[k // 3]] if modello == VERA else 0
         struct.pack_into('<i', a, e + 0x38, conto)
-        dove = [o for o in (0x3c, 0x40) if ig(nva, 0x40 + 0x90 * (3 * (k // 3)) + o)]
-        assert len(dove) == 1 and (modello != 1000 or ig(nva, e + dove[0]) == quante)
-        struct.pack_into('<i', a, e + dove[0], quante)
+        assert (ig(nva, e + 0x40) > 0) == (modello == VERA) and (k % 3 == 0) == (modello == VERA)
+        struct.pack_into('<i', a, e + 0x40, quante)
         conto += quante
     print('facce delle reti', facce)
     return bytes(a), bytes(o)
+
+
+def luci(b, dentro):
+    """Le luci della torre vera, portate qui. Senza `dentro` ne resta una sola, sotto terra: per l'Arena, dove non ce ne sono."""
+    b, lunga = bytearray(b), 232
+    n, nomi = ig(b, 8), ig(b, 12)
+    da = len(b) - n * lunga
+    assert ig(b, 4) == 19 and ig(b, 20) == lunga and da == 0x3c + nomi
+    v = []
+    for k in range(n):
+        x = b[da + lunga * k:da + lunga * (k + 1)]
+        p = [a + s for a, s in zip(struct.unpack_from('<3f', x, 0x38), SCARTO)]
+        if math.hypot(p[0], p[2]) < 75 and -5 < p[1] < 125:
+            struct.pack_into('<3f', x, 0x38, *p)
+            v.append(x)
+    assert len(v) > 20, len(v)
+    if not dentro:
+        v = v[:1]
+        struct.pack_into('<3f', v[0], 0x38, 0.0, -3000.0, 0.0)
+    struct.pack_into('<i', b, 8, len(v))
+    print('luci', len(v))
+    return bytes(b[:da]) + b''.join(v)
+
+
+# L'occhio di chi gioca, come nella torre vera (m60_00_0040): al Colosseo e' fermo e tarato sul sole a picco, e qui dentro il
+# sole non arriva. Le misure sono in stop: con +1 di adattamento si vede da due a quattro volte di piu'. Fuori il sole cala
+OCCHIO = {'ToneMap-Exposure': 4.5, 'ToneMap-Enable AutoExposure': 1, 'ToneMap-AutoExposure LightAdapt Speed': 0.25,
+          'ToneMap-AutoExposure DarkAdapt Speed': 0.25, 'ToneMap-AutoExposure Middle Gray': -7.0, 'ToneMap-AutoExposure Center Weight': 3.0,
+          'ToneMap-AutoExposure Adaption Max': 1.0, 'ToneMap-AutoExposure Adaption Min': -0.5}
+SOLE = ('Directional Light DiffColor0', 0.6)
+
+
+def valori(b):
+    """Nome di ogni valore di un gparam: tipo, quanti, dove stanno."""
+    h, v = struct.unpack_from('<13i', b, 0), {}
+    assert b[:8] == 'filt'.encode('utf-16le') and h[2] == 6
+    for g in range(h[4]):
+        o = h[7] + ig(b, h[6] + 4 * g)
+        for k in range(ig(b, o)):
+            p = h[9] + ig(b, h[8] + ig(b, o + 4) + 4 * k)
+            e = p + 12
+            while b[e:e + 2] != b'\0\0':
+                e += 2
+            v[b[p + 12:e].decode('utf-16le').replace('GS Presents - ', '')] = b[p + 10], struct.unpack_from('<H', b, p + 8)[0], h[10] + ig(b, p)
+    return v
+
+
+def occhio(b):
+    """La luce del Colosseo (m13_20_0000.gparam) con l'occhio della torre vera."""
+    v, b = valori(b), bytearray(b)
+    for n, x in OCCHIO.items():
+        tipo, quanti, o = v[n]
+        assert (tipo, quanti) == (7 if isinstance(x, int) else 9, 1), n
+        struct.pack_into('<i' if tipo == 7 else '<f', b, o, x)
+    tipo, quanti, o = v[SOLE[0]]
+    assert tipo == 14
+    for k in range(quanti):
+        struct.pack_into('<f', b, o + 16 * k + 12, SOLE[1])
+    return bytes(b)
 
 
 def collisioni(b):
@@ -591,9 +656,13 @@ def crea(gioco, daybreak, orig, prova, uscita):
     m = base(apri(os.path.join(prova, 'map/mapstudio', MAPPA), OO), apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO))
     # solo per copiare le righe dei modelli degli arredi e della porta in cima
     altre = [van(f) for f in MODELLI_DA] + [apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO)]
-    pronta, luci = mappa(m, van('m60_45_36_40.msb.dcx'), altre)
-    fatti = {MAPPA: pronta, EVENTI: eventi(Eventi(apri(os.path.join(prova, 'event', EVENTI), OO)), func, m12e, luci).scrivi()}
-    fatti[NVA], fatti[NVM] = reti(van(NVA), van(NVM))
+    pronta = mappa(m, van('m60_45_36_40.msb.dcx'), altre)
+    fatti = {MAPPA: pronta, EVENTI: eventi(Eventi(apri(os.path.join(prova, 'event', EVENTI), OO)), func, m12e).scrivi()}
+    fatti[NVA], fatti[NVM] = reti(van(NVA), van(NVM), van('m60_45_36_40.nvmhktbnd.dcx'))
+    della_torre = van('m60_45_36_40_0000.btl.dcx')
+    fatti[LUCI] = luci(della_torre, True)
+    colosseo = open(os.path.join(orig, 'data0_' + OCCHI), 'rb').read()
+    fatti[OCCHI] = occhio(apri(os.path.join(orig, 'data0_' + OCCHI), OO))
     for c in ('torre', 'solo'):
         os.makedirs(os.path.join(uscita, c), exist_ok=True)
     for f, d in fatti.items():
@@ -604,7 +673,9 @@ def crea(gioco, daybreak, orig, prova, uscita):
     for f in COLLISIONI:
         b = open(os.path.join(orig, 'data2_' + f), 'rb').read()
         open(os.path.join(uscita, 'torre', f), 'wb').write(collisioni(b))
-    # per l'Arena rete e collisioni sono quelle del gioco, com'e'
+    open(os.path.join(uscita, 'solo', LUCI), 'wb').write(chiudi(luci(della_torre, False), OO))
+    # per l'Arena occhio, rete e collisioni sono quelli del gioco, com'e'
+    open(os.path.join(uscita, 'solo', OCCHI), 'wb').write(colosseo)
     for f in (NVA, NVM, *COLLISIONI):
         open(os.path.join(uscita, 'solo', f), 'wb').write(open(os.path.join(orig, 'data2_' + f), 'rb').read())
 

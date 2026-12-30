@@ -13,10 +13,6 @@ const NOMI: [u32; 9] = [990000001, 990000002, 990000003, 990000004, 990000005, 9
 /// Negli eventi, l'interruttore che fa saltare i premi se e' acceso: in gruppo quello dell'arena, che li' lo e' sempre; da
 /// soli uno che nel gioco e' sempre spento.
 const SENZA_PREMI: u32 = 990000010;
-/// Negli eventi della torre, la fiamma di torce e bracieri di ogni piano. Al suo posto va quella del tema, nell'ordine di
-/// temi_boss.txt: sono le fiamme colorate che il gioco usa in quella torre.
-const FIAMME: [u32; 3] = [990000011, 990000012, 990000013];
-const COLORI: [u32; 7] = [807658, 807652, 807651, 807655, 807654, 807653, 807656];
 const IN_GRUPPO: u32 = 7525;
 const DA_SOLI: u32 = 6000;
 /// I boss di una Boss Rush, in ordine.
@@ -108,21 +104,22 @@ fn tema_del_piano(boss: &[&Voce]) -> usize {
     t.iter().copied().rev().max_by_key(|x| quanti(*x)).unwrap_or(0)
 }
 /// I nove boss della torre, tre per piano: quelli del primo sono quelli del giorno 1, gli altri escono da quello che viaggia
-/// nel gruppo, tre per volta dello stesso tema.
-pub fn torre(signore: u8, giorno_1: [u8; 3], grado: u8) -> Option<Serie> {
+/// nel gruppo, tre per volta dello stesso tema. `sorte`: da soli cambia a ogni partenza, se no con lo stesso giorno 1 e lo stesso
+/// Signore salendo si trovavano sempre gli stessi; in gruppo e' zero, perche' non viaggia e deve essere uguale per tutti.
+pub fn torre(signore: u8, giorno_1: [u8; 3], grado: u8, sorte: u8) -> Option<Serie> {
     col_numero(signore).filter(|v| matches!(v.dove, Dove::SuaArena(_)))?;
     let mut v = giorno_1.iter().map(|n| da_serie(col_numero(*n)?.id)).collect::<Option<Vec<_>>>()?;
-    let mut caso = giorno_1.iter().chain([&signore, &grado]).fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+    let mut caso = giorno_1.iter().chain([&signore, &grado]).chain(Some(&sorte).filter(|s| **s > 0)).fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
     let mut uno = |n: usize| {
         caso = (caso ^ caso >> 29).wrapping_mul(0xbf58_476d_1ce4_e5b9).wrapping_add(1);
         (caso >> 33) as usize % n.max(1)
     };
     let mut usati = vec![tema_del_piano(&v)];
-    for posti in [GIORNO_2, [3; 3]] {
-        let liberi: Vec<usize> = (0..temi().0.len()).filter(|t| !usati.contains(t)).collect();
+    for posti in &DELLA_TORRE[1..] {
+        let liberi: Vec<usize> = temi_da(posti).filter(|t| !usati.contains(t)).collect();
         let t = *liberi.get(uno(liberi.len()))?;
         usati.push(t);
-        for posto in posti {
+        for posto in *posti {
             let buoni: Vec<_> = candidati().iter().filter(|c| c.posto == posto).map(|c| c.voce).filter(|x| !v.iter().any(|p| stesso(p, x))).collect();
             let a_tema: Vec<_> = buoni.iter().copied().filter(|x| tema(x.id) == Some(t)).collect();
             let buoni = if a_tema.is_empty() { buoni } else { a_tema };
@@ -152,6 +149,13 @@ pub fn rush(signore: u8, giorno_1: [u8; 3], grado: u8) -> Option<Serie> {
 }
 /// Da che gruppo escono i tre boss del giorno 2: la notte 1, poi due volte la notte 2.
 const GIORNO_2: [usize; 3] = [2, 3, 3];
+/// Nella torre ogni piano ha i suoi gruppi, sempre piu' forti: boss della mappa, poi della notte 1, poi della notte 2.
+const DELLA_TORRE: [[usize; 3]; 3] = [[0, 0, 1], [2; 3], [3; 3]];
+/// I temi con abbastanza boss per un piano che pesca da quei gruppi.
+fn temi_da(posti: &[usize; 3]) -> impl Iterator<Item = usize> + '_ {
+    let quanti = |t: usize, posto: usize| candidati().iter().filter(|c| c.posto == posto && tema(c.voce.id) == Some(t)).count();
+    (0..temi().0.len()).filter(move |t| posti.iter().all(|p| quanti(*t, *p) >= posti.iter().filter(|q| *q == p).count()))
+}
 fn stesso(a: &Voce, b: &Voce) -> bool {
     a.id == b.id || matches!((a.dove, b.dove), (Dove::Colosseo(x, ..), Dove::Colosseo(y, ..)) if x == y)
 }
@@ -159,7 +163,9 @@ fn stesso(a: &Voce, b: &Voce) -> bool {
 /// I Sovrani Oscuri solo nelle difficolta' alte.
 pub fn signore(grado: u8, aperti: impl Fn(u32) -> bool) -> Option<&'static Voce> {
     static PRIMA: Mutex<u8> = Mutex::new(0);
-    let mut prima = PRIMA.lock().unwrap();
+    signore_dopo(&mut PRIMA.lock().unwrap(), grado, aperti)
+}
+fn signore_dopo(prima: &mut u8, grado: u8, aperti: impl Fn(u32) -> bool) -> Option<&'static Voce> {
     let si_puo = |v: &&Voce| matches!(v.dove, Dove::SuaArena(r) if aperti(r) && (r < SOVRANI_DA || grado >= ALTA));
     let v: Vec<_> = tabella().iter().filter(si_puo).collect();
     let nuovi: Vec<_> = v.iter().copied().filter(|v| v.numero != *prima).collect();
@@ -179,7 +185,7 @@ pub fn da_serie(id: u32) -> Option<&'static Voce> {
 pub fn sorteggia(scelti: [Option<u32>; 3], grado: u8, prima: &[u32]) -> Option<[u8; 3]> {
     sorteggia_di(scelti, grado, prima, None)
 }
-/// Come sopra, ma se si puo' tutti del `voluto` tema.
+/// Come sopra. Col `voluto` tema e' il primo piano della torre: i suoi gruppi, e se si puo' tutti di quel tema.
 fn sorteggia_di(scelti: [Option<u32>; 3], grado: u8, prima: &[u32], voluto: Option<usize>) -> Option<[u8; 3]> {
     let mut presi = scelti.iter().flatten().map(|id| da_serie(*id)).collect::<Option<Vec<_>>>()?;
     let mut fuori = [0; 3];
@@ -187,7 +193,10 @@ fn sorteggia_di(scelti: [Option<u32>; 3], grado: u8, prima: &[u32], voluto: Opti
         let v = match x {
             Some(id) => da_serie(id)?,
             None => {
-                let del_posto = |c: &&Candidato| c.posto == k || c.posto == 3 && k == 2 && grado >= ALTA;
+                let del_posto = |c: &&Candidato| match voluto {
+                    Some(_) => c.posto == DELLA_TORRE[0][k],
+                    None => c.posto == k || c.posto == 3 && k == 2 && grado >= ALTA,
+                };
                 let buoni: Vec<_> = candidati().iter().filter(del_posto).map(|c| c.voce).filter(|v| !presi.iter().any(|p| stesso(p, v))).collect();
                 let a_tema: Vec<_> = buoni.iter().copied().filter(|v| voluto.is_some() && tema(v.id) == voluto).collect();
                 let buoni = if a_tema.is_empty() { buoni } else { a_tema };
@@ -206,7 +215,8 @@ fn sorteggia_di(scelti: [Option<u32>; 3], grado: u8, prima: &[u32], voluto: Opti
 pub fn nuova_serie(scelti: [Option<u32>; 3], grado: u8, a_tema: bool) -> Option<[u8; 3]> {
     static PRIMA: Mutex<Vec<u32>> = Mutex::new(vec![]);
     let mut prima = PRIMA.lock().unwrap();
-    let suo = scelti.iter().flatten().find_map(|id| tema(*id)).unwrap_or_else(|| a_caso(temi().0.len()));
+    let buoni: Vec<usize> = temi_da(&DELLA_TORRE[0]).collect();
+    let suo = scelti.iter().flatten().find_map(|id| tema(*id)).or_else(|| buoni.get(a_caso(buoni.len())).copied())?;
     let v = sorteggia_di(scelti, grado, &prima, a_tema.then_some(suo))?;
     *prima = v.iter().filter_map(|n| Some(col_numero(*n)?.id)).collect();
     Some(v)
@@ -327,14 +337,14 @@ fn arreda(m: &mut [u8], temi_piani: &[usize]) -> Option<usize> {
     }
     Some(restano)
 }
-/// Gli eventi del Boss Rush coi nomi dei suoi boss e, nella torre, le fiamme dei suoi `piani`. In gruppo niente premi.
-fn eventi_rush(d: &mut [u8], serie: &[&Voce], piani: &[usize], gruppo: bool) -> Option<()> {
+/// Gli eventi del Boss Rush coi nomi dei suoi boss. In gruppo niente premi.
+fn eventi_rush(d: &mut [u8], serie: &[&Voce], gruppo: bool) -> Option<()> {
     let (l_arg, o_arg) = (u64_(d, 16 + 8 * 12)?, u64_(d, 16 + 8 * 13)?);
     if !d.starts_with(b"EVD\0") {
         return None;
     }
     let premi = (SENZA_PREMI, if gruppo { IN_GRUPPO } else { DA_SOLI });
-    for (n, v) in NOMI.into_iter().zip(serie.iter().map(|v| v.id)).chain([premi]).chain(FIAMME.into_iter().zip(piani.iter().map(|t| COLORI[*t]))) {
+    for (n, v) in NOMI.into_iter().zip(serie.iter().map(|v| v.id)).chain([premi]) {
         let posti: Vec<usize> = (o_arg..o_arg + l_arg).step_by(4).filter(|o| u32_(d, *o) == Some(n)).collect();
         if posti.is_empty() {
             return None;
@@ -384,17 +394,22 @@ fn cambia(modello: &Path, p: &Path, f: impl FnOnce(&mut [u8]) -> Option<()>) -> 
 }
 const MAPPA: &str = "m13_20_00_00.msb.dcx";
 const EVENTI: &str = "m13_20_00_00.emevd.dcx";
-/// Le reti su cui camminano i boss e l'indice dei muri invisibili: nella torre i suoi, al Colosseo quelli del gioco.
-const RETI: [&str; 4] = ["m13_20_00_00.nva.dcx", "m13_20_00_00.nvmhktbnd.dcx", "h13_20_00_00.hkxbhd", "l13_20_00_00.hkxbhd"];
+/// Le reti su cui camminano i boss, l'indice dei muri invisibili, le luci e l'esposizione: nella torre i suoi, al Colosseo quelli
+/// del gioco.
+const RETI: [&str; 6] = ["m13_20_00_00.nva.dcx", "m13_20_00_00.nvmhktbnd.dcx", "h13_20_00_00.hkxbhd", "l13_20_00_00.hkxbhd", "m13_20_00_00_0000.btl.dcx", "m13_20_0000.gparam.dcx"];
+/// Dove il gioco cerca uno di quei file.
+fn dove_sta(f: &str) -> &'static str {
+    if f.contains(".gparam.") { "param/drawparam" } else { "map/m13/m13_20_00_00" }
+}
 /// Le copia dal modello solo se sono diverse. Se il modello non le ha si lascia tutto com'e'.
 fn reti(mod_: &Path, da: &Path) -> Result<bool, String> {
     let mut cambiate = false;
     if !RETI.iter().all(|f| da.join(f).is_file()) {
         return Ok(false);
     }
-    let dove = mod_.join("map/m13/m13_20_00_00");
-    std::fs::create_dir_all(&dove).map_err(|e| e.to_string())?;
     for f in RETI {
+        let dove = mod_.join(dove_sta(f));
+        std::fs::create_dir_all(&dove).map_err(|e| e.to_string())?;
         let p = dove.join(f);
         let nuova = std::fs::read(da.join(f)).map_err(|e| e.to_string())?;
         if std::fs::read(&p).is_ok_and(|v| v == nuova) {
@@ -429,7 +444,7 @@ fn rush_in_cartella(mod_: &Path, modelli: &Path, serie: &[&Voce], gruppo: bool) 
         cose = if torre { arreda(m, &piani)? } else { 0 };
         Some(())
     }).map_err(|e| format!("mappa: {e}"))?;
-    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, serie, if torre { &piani } else { &[] }, gruppo)).map_err(|e| format!("eventi: {e}"))?;
+    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, serie, gruppo)).map_err(|e| format!("eventi: {e}"))?;
     let c = reti(mod_, &if torre { da } else { modelli.join("solo") }).map_err(|e| format!("reti: {e}"))?;
     if torre {
         scrivi(&format!("[boss] Boss Rush nella torre: piani {:?}, {cose} oggetti a tema", piani.iter().map(|t| temi().0[*t]).collect::<Vec<_>>()));
@@ -629,21 +644,20 @@ mod prove {
     fn torre_a_tema() {
         let (nomi, di) = temi();
         assert_eq!(nomi[..], ["fuoco", "sacro", "cristallo", "morte", "natura", "guerra", "fulmine"]);
-        assert_eq!(nomi.len(), COLORI.len());
         assert!(include_str!("../../strumenti/crea_torre.py").contains("PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 33"));
-        assert!(include_str!("../../strumenti/crea_torre.py").contains("(990000011, 990000012, 990000013)"));
         // ogni boss che puo' uscire ha un tema, uno solo
         assert!(candidati().iter().all(|c| di.iter().filter(|t| t.0 == c.voce.id).count() == 1) && di.len() == candidati().iter().map(|c| c.voce.id).collect::<std::collections::HashSet<_>>().len());
         let (mut tutti_a_tema, mut visti) = (0usize, std::collections::HashSet::new());
         for k in 0..600u32 {
             let grado = (k % 6) as u8;
             let (fine, primo) = (signore(grado, |_| true).unwrap().numero, nuova_serie([None; 3], grado, true).unwrap());
-            let t = torre(fine, primo, grado).unwrap();
-            assert!(torre(fine, primo, grado).unwrap() == t && t.len() == NELLA_TORRE);
+            let t = torre(fine, primo, grado, 0).unwrap();
+            assert!(torre(fine, primo, grado, 0).unwrap() == t && t.len() == NELLA_TORRE);
             assert!(t[..3].iter().map(|v| v.numero).eq(primo));
             assert!((0..9).all(|a| (0..a).all(|b| !stesso(t[a], t[b]))), "{t:?}");
-            for (j, posto) in [2, 3, 3, 3, 3, 3].into_iter().enumerate() {
-                assert!(candidati().iter().any(|c| c.posto == posto && c.voce.id == t[3 + j].id));
+            // ogni piano solo dai suoi gruppi, che gli altri piani non toccano
+            for (v, posto) in t.iter().zip([0, 0, 1, 2, 2, 2, 3, 3, 3]) {
+                assert!(candidati().iter().any(|c| c.posto == posto && c.voce.id == v.id));
             }
             let piani: Vec<usize> = t.chunks(3).map(tema_del_piano).collect();
             assert!(piani[0] != piani[1] && piani[1] != piani[2] && piani[0] != piani[2], "{piani:?}");
@@ -654,7 +668,11 @@ mod prove {
         // chi sceglie un boss a mano ha il resto del piano come lui
         let t = nuova_serie([None, Some(904975000), None], 0, true).unwrap().map(|n| col_numero(n).unwrap().id);
         assert!(t[1] == 904975000 && t.iter().all(|id| nomi[tema(*id).unwrap()] == "fuoco"));
-        assert!(torre(3, primo_qualsiasi(), 0).is_none());
+        assert!(torre(3, primo_qualsiasi(), 0, 0).is_none());
+        // stesso giorno 1 e stesso Signore: da soli la sorte cambia i piani sopra, il primo no
+        let (primo, fine) = (nuova_serie([Some(903320110), Some(904311000), Some(904311000)], 0, true).unwrap(), signore(0, |_| true).unwrap().numero);
+        let t: Vec<_> = (1..=255).map(|s| torre(fine, primo, 0, s).unwrap().iter().map(|v| v.id).collect::<Vec<_>>()).collect();
+        assert!(t.iter().all(|v| v[..3] == t[0][..3]) && t.iter().map(|v| &v[3..]).collect::<std::collections::HashSet<_>>().len() > 230);
     }
     fn primo_qualsiasi() -> [u8; 3] {
         sorteggia([None; 3], 0, &[]).unwrap()
@@ -667,9 +685,9 @@ mod prove {
             let mut visti = std::collections::HashSet::new();
             let mut prima = 0;
             for _ in 0..400 {
-                let v = signore(grado, |r| r != 4).unwrap();
-                assert!(v.numero != prima && riga(v) != 4);
-                prima = v.numero;
+                let scorsa = prima;
+                let v = signore_dopo(&mut prima, grado, |r| r != 4).unwrap();
+                assert!(v.numero != scorsa && prima == v.numero && riga(v) != 4);
                 visti.insert(riga(v));
             }
             assert_eq!(visti.iter().any(|r| *r >= SOVRANI_DA), grado >= ALTA);
@@ -724,16 +742,16 @@ mod prove {
         serie.extend((0..nemici.len()).step_by(5).map(|k| (0..6).map(|j| nemici[(k + j * 37) % nemici.len()]).collect::<Serie>()));
         // le stesse, allungate, e altre sorteggiate per la torre
         let mut alte: Vec<Serie> = serie.iter().map(|s| s.iter().chain(s.iter().rev().take(3)).copied().collect()).collect();
-        alte.extend((0..12).map(|k| torre(238 + k, nuova_serie([None; 3], k % 6, true).unwrap(), k % 6).unwrap()));
+        alte.extend((0..12).map(|k| torre(238 + k, nuova_serie([None; 3], k % 6, true).unwrap(), k % 6, k).unwrap()));
         serie.extend(alte);
         for sei in &serie {
             let in_alto = sei.len() == NELLA_TORRE;
             rush_in_cartella(&qui, da, sei, false).unwrap();
             // rifarla uguale non cambia niente
             assert!(!rush_in_cartella(&qui, da, sei, false).unwrap());
-            let rete = |c: &Path| RETI.map(|f| std::fs::read(c.join(f)).unwrap());
+            let rete = |c: &dyn Fn(&str) -> std::path::PathBuf| RETI.map(|f| std::fs::read(c(f)).unwrap());
             let in_torre = |m: &[u8]| m.windows(12).any(|w| w == b"A\0E\0G\x003\x006\x001\0");
-            assert!(rete(&qui.join("map/m13/m13_20_00_00")) == rete(&da.join(if in_alto { "torre" } else { "solo" })) && in_torre(&leggi("map/mapstudio", MAPPA)) == in_alto);
+            assert!(rete(&|f| qui.join(dove_sta(f)).join(f)) == rete(&|f| da.join(if in_alto { "torre" } else { "solo" }).join(f)) && in_torre(&leggi("map/mapstudio", MAPPA)) == in_alto);
             assert!(!leggi("event", EVENTI).chunks_exact(4).any(|x| x == SENZA_PREMI.to_le_bytes()));
             if in_alto {
                 // di ogni piano si vedono solo le cose del suo tema, e ce n'e' abbastanza
@@ -756,10 +774,9 @@ mod prove {
                     }
                 }
                 assert!(viste.iter().all(|n| *n >= 20), "{viste:?}");
-                // e le torce hanno la fiamma di quel tema
-                let e = leggi("event", EVENTI);
-                let quante = |x: u32| e.chunks_exact(4).filter(|y| **y == x.to_le_bytes()).count();
-                assert!(FIAMME.iter().all(|x| quante(*x) == 0) && piani.iter().all(|t| quante(COLORI[*t]) > 5));
+                // e le torce sono accese: 0 a 0x1c dei loro dati, non -1
+                let torce: Vec<_> = sezione(&m, "PARTS_PARAM_ST").unwrap().into_iter().filter(|o| parola(&m, o + u64_(&m, *o).unwrap()).unwrap().starts_with("AEG361_532")).collect();
+                assert!(torce.len() > 50 && torce.iter().all(|o| u32_(&m, o + u64_(&m, o + 0x68).unwrap() + 0x1c).unwrap() & 0xffff == 0));
             }
             {
                 // da soli e in gruppo cambia solo l'interruttore dei premi, nelle sei pause
@@ -786,7 +803,7 @@ mod prove {
         }
         // dopo un Boss Rush l'arena torna com'era
         assert!(in_cartella(&qui, da, cerca(902500300).unwrap()).unwrap());
-        assert!(RETI.iter().all(|f| std::fs::read(qui.join("map/m13/m13_20_00_00").join(f)).unwrap() == std::fs::read(da.join("solo").join(f)).unwrap()));
+        assert!(RETI.iter().all(|f| std::fs::read(qui.join(dove_sta(f)).join(f)).unwrap() == std::fs::read(da.join("solo").join(f)).unwrap()));
         let mut dopo = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
         let mut p = prima.clone();
         mappa(&mut p.0, "c2500", 1, 1).and(mappa(&mut dopo.0, "c2500", 1, 1)).unwrap();

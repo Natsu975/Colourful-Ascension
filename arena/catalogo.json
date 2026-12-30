@@ -25,6 +25,26 @@
   {
    "id": "luoghi",
    "nome": "Boss di forti, accampamenti e castelli"
+  },
+  {
+   "id": "ds1",
+   "nome": "Dark Souls"
+  },
+  {
+   "id": "ds2",
+   "nome": "Dark Souls II"
+  },
+  {
+   "id": "ds3",
+   "nome": "Dark Souls III"
+  },
+  {
+   "id": "bloodborne",
+   "nome": "Bloodborne"
+  },
+  {
+   "id": "sekiro",
+   "nome": "Sekiro"
   }
  ],
  "difficolta": [
@@ -1105,7 +1125,8 @@
    "id": 904978000,
    "nome": "Cavaliere della missione",
    "categorie": [
-    "minori"
+    "minori",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -1335,7 +1356,8 @@
    "nome": "Demone del fuoco",
    "categorie": [
     "minori",
-    "luoghi"
+    "luoghi",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2068,7 +2090,8 @@
    "id": 904976000,
    "nome": "Cavaliere corvide",
    "categorie": [
-    "minori"
+    "minori",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2349,7 +2372,8 @@
    "id": 907700000,
    "nome": "Drago famelico",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds1"
    ],
    "difficolta": [
     "normale",
@@ -2366,7 +2390,8 @@
    "id": 907710000,
    "nome": "Demone centipede",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds1"
    ],
    "difficolta": [
     "normale",
@@ -2383,7 +2408,8 @@
    "id": 907800000,
    "nome": "Freja, Amata del Duca",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds2"
    ],
    "difficolta": [
     "normale",
@@ -2400,7 +2426,8 @@
    "id": 907820000,
    "nome": "Demone fonditore",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds2"
    ],
    "difficolta": [
     "normale",
@@ -2417,7 +2444,8 @@
    "id": 907900000,
    "nome": "Re senza nome",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2434,7 +2462,8 @@
    "id": 907920000,
    "nome": "Danzatrice della valle boreale",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2641,7 +2670,8 @@
    "id": 904973000,
    "nome": "Armatura dell'Ammazzadraghi",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2726,7 +2756,8 @@
    "id": 904975001,
    "nome": "Vecchio Re demone",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2811,7 +2842,8 @@
    "id": 904974000,
    "nome": "Padre dell'Abisso",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds1"
    ],
    "difficolta": [
     "normale",
@@ -2862,7 +2894,8 @@
    "id": 904970000,
    "nome": "Cavaliere schiavo",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2879,7 +2912,8 @@
    "id": 904971000,
    "nome": "Ricettacolo dell'anima oscura",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -2965,7 +2999,8 @@
    "id": 903050505,
    "nome": "Samurai del Forte Ferreo",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds2"
    ],
    "difficolta": [
     "normale",
@@ -3155,7 +3190,8 @@
    "nome": "Guardiano della Valle Boreale",
    "categorie": [
     "notte_1",
-    "minori"
+    "minori",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -3189,7 +3225,8 @@
    "id": 903050501,
    "nome": "Martire insanguinato",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "bloodborne"
    ],
    "difficolta": [
     "normale",
@@ -3223,7 +3260,8 @@
    "id": 904979000,
    "nome": "Campione della Cenere",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -3275,7 +3313,8 @@
    "id": 903050502,
    "nome": "Belva oscura",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "bloodborne"
    ],
    "difficolta": [
     "normale",
@@ -3292,7 +3331,8 @@
    "id": 904979100,
    "nome": "Presenza della luna",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "bloodborne"
    ],
    "difficolta": [
     "normale",
@@ -3309,7 +3349,8 @@
    "id": 903050504,
    "nome": "Re d'Avorio bruciato",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds2"
    ],
    "difficolta": [
     "normale",
@@ -3326,7 +3367,8 @@
    "id": 904979200,
    "nome": "Cacciatore Oscuro",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds2"
    ],
    "difficolta": [
     "normale",
@@ -3343,7 +3385,8 @@
    "id": 903050503,
    "nome": "Cacciatore afflitto",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "bloodborne"
    ],
    "difficolta": [
     "normale",
@@ -3360,7 +3403,8 @@
    "id": 904979300,
    "nome": "Peccatrice Perduta",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds2"
    ],
    "difficolta": [
     "normale",
@@ -3667,7 +3711,8 @@
    "id": 907930605,
    "nome": "Demone degli abissi",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -3684,7 +3729,8 @@
    "id": 907930600,
    "nome": "Demone agonizzante",
    "categorie": [
-    "notte_1"
+    "notte_1",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -3718,7 +3764,8 @@
    "id": 907720600,
    "nome": "Errante abissale",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds1"
    ],
    "difficolta": [
     "normale",
@@ -3735,7 +3782,8 @@
    "id": 907930615,
    "nome": "Principe demone",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -3752,7 +3800,8 @@
    "id": 907930610,
    "nome": "Principe demone",
    "categorie": [
-    "notte_2"
+    "notte_2",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -3854,7 +3903,8 @@
    "id": 904978001,
    "nome": "Cavalieri della missione",
    "categorie": [
-    "luoghi"
+    "luoghi",
+    "ds3"
    ],
    "difficolta": [
     "normale",
@@ -3990,7 +4040,8 @@
    "id": 904270602,
    "nome": "Il Senzascaglie",
    "categorie": [
-    "minori"
+    "minori",
+    "ds1"
    ],
    "difficolta": [
     "normale",
@@ -4024,7 +4075,8 @@
    "id": 907020000,
    "nome": "Demone dell'odio",
    "categorie": [
-    "minori"
+    "minori",
+    "sekiro"
    ],
    "difficolta": [
     "normale",

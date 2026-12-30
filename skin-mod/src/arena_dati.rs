@@ -124,7 +124,7 @@ impl J {
         l.salta();
         (l.1 == l.0.len()).then_some(v)
     }
-    fn di(&self, k: &str) -> &J {
+    pub fn di(&self, k: &str) -> &J {
         match self {
             J::Mappa(m) => m.get(k).unwrap_or(&NULLO),
             _ => &NULLO,
@@ -145,13 +145,13 @@ impl J {
     fn str(&self) -> String {
         self.testo().unwrap_or("").into()
     }
-    fn num(&self) -> Option<u32> {
+    pub fn num(&self) -> Option<u32> {
         match self {
             J::Num(n) if *n >= 0.0 && *n <= u32::MAX as f64 && n.fract() == 0.0 => Some(*n as u32),
             _ => None,
         }
     }
-    fn si(&self) -> Option<bool> {
+    pub fn si(&self) -> Option<bool> {
         match self {
             J::Si(b) => Some(*b),
             _ => None,
@@ -336,7 +336,6 @@ pub struct Scelta {
     pub serie: Quale,
     /// I tre boss della propria serie; niente = uno a caso.
     pub tua: [Option<u32>; 3],
-    pub difficolta_rush: usize,
 }
 /// Quale serie della Boss Rush.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -350,7 +349,7 @@ pub enum Quale {
 const TUA: &str = "tua";
 impl Scelta {
     pub fn vuota(c: &Catalogo) -> Self {
-        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()], sei_reliquie: false, respawn: false, rush: false, serie: Quale::Caso, tua: [None; 3], difficolta_rush: 0 }
+        Scelta { attiva: true, boss: None, segue: false, difficolta: 0, livello: c.livelli, modo: 0, confermate: false, armi: vec![Posto::Vuoto; c.posti], effetti: vec![[None; 3]; c.posti], poteri: vec![[None; 3]; c.posti], rarita: vec![Rarita::Sua; c.posti], passive: vec![], conteggi: [0; CONTI.len()], sei_reliquie: false, respawn: false, rush: false, serie: Quale::Caso, tua: [None; 3] }
     }
     pub fn da(t: &str, c: &Catalogo) -> Option<Self> {
         let j = J::leggi(t)?;
@@ -368,7 +367,6 @@ impl Scelta {
         for (p, x) in s.tua.iter_mut().zip(r.di("tua").lista()) {
             *p = x.num().filter(|b| crate::boss::da_serie(*b).is_some());
         }
-        s.difficolta_rush = grado(r.di("difficolta"));
         s.livello = j.di("livello").num().unwrap_or(c.livelli).clamp(1, c.livelli);
         s.modo = MODI.iter().position(|m| Some(m.0) == a.di("modo").testo()).unwrap_or(0);
         // nei file di prima non c'e': "Di partenza" poteva essere solo perche' nessuno aveva scelto
@@ -466,8 +464,8 @@ impl Scelta {
         }).collect();
         let numeri = |v: &[u32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
         format!(
-            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"boss_rush\": {{ \"attivo\": {}, \"ultimo\": {}, \"tua\": [{}], \"difficolta\": \"{}\" }},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
-            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, self.rush, match self.serie { Quale::Caso => "null".into(), Quale::Tua => format!("\"{TUA}\"") }, self.tua.map(|b| numero(&b)).join(", "), c.difficolta[self.difficolta_rush].0, MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
+            "{{\n  \"versione\": 2,\n  \"attiva\": {},\n  \"boss\": {},\n  \"difficolta\": \"{}\",\n  \"livello\": {},\n  \"passive\": [{}],\n  \"conteggi\": [{}],\n  \"reliquie\": {},\n  \"respawn\": {},\n  \"boss_rush\": {{ \"attivo\": {}, \"ultimo\": {}, \"tua\": [{}] }},\n  \"armi\": {{\n    \"modo\": \"{}\",\n    \"confermate\": {},\n    \"elenco\": [{}],\n    \"rarita\": [{}],\n    \"effetti\": [\n{}\n    ],\n    \"abilita\": [{}],\n    \"incantesimi\": [{}]\n  }}\n}}\n",
+            self.attiva, self.boss.map_or(format!("\"{}\"", if self.segue { COMPAGNO } else { "casuale" }), |b| b.to_string()), c.difficolta[self.difficolta].0, self.livello, numeri(&self.passive), numeri(&self.conteggi), if self.sei_reliquie { 6 } else { 3 }, self.respawn, self.rush, match self.serie { Quale::Caso => "null".into(), Quale::Tua => format!("\"{TUA}\"") }, self.tua.map(|b| numero(&b)).join(", "), MODI[self.modo].0, self.confermate, armi.join(", "), rarita.join(", "), effetti.join(",\n"), abilita.join(", "), incantesimi.join(", "))
     }
 }
 /// Dove sta il malus fra i tre effetti di un'arma.
@@ -515,9 +513,12 @@ pub fn leggi_file(nome: &str) -> Option<String> {
 }
 /// Prima un file provvisorio e poi il nome vero: il motore non legge mai un file a meta'.
 pub fn salva(testo: &str) -> Result<(), String> {
+    salva_in("scelta.json", testo)
+}
+pub fn salva_in(nome: &str, testo: &str) -> Result<(), String> {
     let c = cartella().ok_or("cartella dell'arena sconosciuta")?;
-    let tmp = c.join("scelta.json.tmp");
-    std::fs::write(&tmp, testo).and_then(|_| std::fs::rename(&tmp, c.join("scelta.json"))).map_err(|e| e.to_string())
+    let tmp = c.join(format!("{nome}.tmp"));
+    std::fs::write(&tmp, testo).and_then(|_| std::fs::rename(&tmp, c.join(nome))).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -533,7 +534,7 @@ pub mod prove {
     #[test]
     fn legge_il_catalogo_vero() {
         let c = catalogo(false);
-        assert_eq!((c.categorie.len(), c.difficolta.len(), c.posti, c.posti_effetti), (6, 6, 6, 3));
+        assert_eq!((c.categorie.len(), c.difficolta.len(), c.posti, c.posti_effetti), (11, 6, 6, 3));
         assert!(c.boss.len() > 200 && c.armi.len() > 500 && c.effetti.len() > 250);
         // ogni effetto ammesso per un'arma esiste
         assert!(c.armi.iter().all(|a| a.effetti == 0 || a.gruppo.iter().all(|e| c.effetto(*e).is_some())));

@@ -1,6 +1,6 @@
 //! Finestra dell'arena: boss, difficolta' e armi prima di partire. Sta nella stessa schermata della finestra dei colori
 //! (gruppo "Arena" di 01_071_SkinEditor) e usa gli stessi pezzi del gioco. Col motore parla solo coi file di `arena_dati`.
-use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, boss::da_serie, compagno::{self, Parte}, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, poteri::{Serie, RARITA}, scrivi};
+use crate::{arena_dati::*, arena_numeri::{lettera, Numeri, Schede, SCALE, STATI, TIPI}, azione, boss::da_serie, compagno::{self, Parte}, finestra::{self, *}, fuoco, gioco::*, lista::Riquadro, passive::{self, Addosso, Passiva, CONTEGGI, CONTI, GRUPPI}, penombra::{self, Penombra}, poteri::{Serie, RARITA}, scrivi};
 use std::{ffi::c_void, sync::Mutex};
 
 type Tela = finestra::Tela<Az>;
@@ -10,25 +10,24 @@ type Vista = finestra::Vista<Az>;
 const NASCE: Riquadro = [85.0, 842.0, 470.0, 68.0];
 const NOMI_MENU: [&str; 4] = ["Boss", "Difficoltà", "Armi", "Passive"];
 /// I pannelli della Boss Rush, sempre aperti, e quanto sono larghi: sono tre, il quarto si chiude.
-const NOMI_RUSH: [&str; 4] = ["Serie", "Difficoltà", "Come funziona", ""];
+const NOMI_RUSH: [&str; 4] = ["Serie", "Penombra", "Come funziona", ""];
 const LARGHI_RUSH: [f32; 4] = [4.6, 1.7, 2.7, 0.0];
 /// Mentre si sceglie un boss della propria serie: al posto di "Come funziona" c'e' l'elenco, e gli serve spazio.
 const LARGHI_TUA: [f32; 4] = [4.1, 1.5, 3.4, 0.0];
 const QUALE_BOSS: [&str; 3] = ["Il tuo primo boss", "Il tuo secondo boss", "Il tuo terzo boss"];
 /// Un pannello piu' stretto di cosi' non si disegna.
 const STRETTO: f32 = 60.0;
-const COME_RUSH: [(&str, &str); 5] = [
-    ("Due giorni, poi il Signore della Notte", "Tre boss al giorno nel Colosseo, il secondo giorno più forti"),
+const COME_RUSH: [(&str, &str); 6] = [
+    ("Tre piani, poi il Signore della Notte", "Tre boss per piano, sempre più forti"),
     ("Parti dal livello 2", "Con le armi del tuo personaggio e 4 ampolle"),
-    ("La grazia è al centro", "Spenta durante lo scontro, accesa nelle pause: 60 secondi, 90 a fine giorno"),
+    ("Grazia e mercante nelle pause", "Dopo ogni boss, una quindicina di secondi per prendere i premi"),
     ("Rune dopo ogni boss", "Per salire di livello o per il mercante: per tutti e due non bastano"),
-    ("Da soli, due premi per boss", "Un potenziamento e un'arma; tre premi a fine giorno"),
+    ("Da soli, due premi per boss", "Un potenziamento e un'arma; tre premi a fine piano"),
+    ("Più punti, più Profondità", "La difficoltà sale da sola con la Penombra"),
 ];
 
 /// Le due righe della Boss Rush: 0 a caso, e quella del giocatore.
 const LA_TUA: usize = 1;
-/// Dalla Profondita' 3 il terzo boss sorteggiato puo' essere della notte 2 (`boss::ALTA`).
-const NOTTE_2_DA: usize = 3;
 const QUANTE_RELIQUIE: [&str; 2] = ["3 reliquie", "6 reliquie"];
 /// Quanto resta ogni riga dell'incontro col compagno di prova.
 const LEGGI: f32 = 1.3;
@@ -234,6 +233,9 @@ pub struct Stato {
     incontro: Option<(Vec<String>, f32)>,
     /// Statistiche mostrate: da dove, verso dove e a che punto.
     conta: (Numeri, Numeri, f32),
+    /// La graduatoria di questo PC, e se il suo simbolo e' pronto da mostrare.
+    penombra: Penombra,
+    simbolo: bool,
 }
 impl Stato {
     pub fn nuovo(c: Catalogo, scelta: Option<Scelta>, motore: Option<Motore>) -> Self {
@@ -273,6 +275,8 @@ impl Stato {
             prova: false,
             incontro: None,
             conta: (Numeri::default(), Numeri::default(), 1.0),
+            penombra: Penombra::default(),
+            simbolo: false,
             c,
         };
         r.da = r.larghezze_finali();
@@ -488,7 +492,7 @@ impl Stato {
     /// Senza nessuna scelta. Boss e difficolta' restano se li decide chi ospita.
     fn da_zero(&self) -> Scelta {
         let mut v = Scelta::vuota(&self.c);
-        (v.serie, v.tua, v.difficolta_rush) = (self.s.serie, self.s.tua, self.s.difficolta_rush);
+        (v.serie, v.tua) = (self.s.serie, self.s.tua);
         if self.solo_ospite() {
             (v.boss, v.segue, v.difficolta) = (self.s.boss, self.s.segue, self.s.difficolta);
         }
@@ -503,7 +507,7 @@ impl Stato {
         let (nuova, prima, dice) = if self.si_rimette() {
             (self.svuotata.take().unwrap_or(zero), None, "Tutto rimesso com'era")
         } else if self.s == zero {
-            return self.dice("È già tutto vuoto");
+            return self.nega("È già tutto vuoto");
         } else {
             (zero, Some(self.s.clone()), "Svuotato tutto. Premi «Rimetti» per tornare com'era")
         };
@@ -673,6 +677,11 @@ impl Stato {
         }
     }
     // ---- azioni ----
+    /// Come `dice`, per quello che non si puo' fare: si sente anche.
+    fn nega(&mut self, t: impl Into<String>) {
+        crate::suoni::nega();
+        self.dice(t);
+    }
     fn dice(&mut self, t: impl Into<String>) {
         self.avviso = t.into();
     }
@@ -819,11 +828,11 @@ impl Stato {
         match cosa {
             Cosa::Boss(id) => {
                 if self.solo_ospite() {
-                    return self.dice("Boss e difficoltà li decide chi ospita");
+                    return self.nega("Boss e difficoltà li decide chi ospita");
                 }
                 match id.and_then(|i| self.c.boss(i)) {
-                    None if !self.qualcuno() => return self.dice("Nessun boss è ancora pronto"),
-                    Some(b) if !b.pronto => return self.dice("Questo boss non è ancora pronto"),
+                    None if !self.qualcuno() => return self.nega("Nessun boss è ancora pronto"),
+                    Some(b) if !b.pronto => return self.nega("Questo boss non è ancora pronto"),
                     _ => {}
                 }
                 if self.s.rush {
@@ -840,7 +849,7 @@ impl Stato {
                     self.allarga(Some(1));
                 }
             }
-            Cosa::Compagno if self.solo_ospite() => self.dice("Boss e difficoltà li decide chi ospita"),
+            Cosa::Compagno if self.solo_ospite() => self.nega("Boss e difficoltà li decide chi ospita"),
             Cosa::Compagno => {
                 (self.s.boss, self.s.segue) = (None, true);
                 if self.coi_tasti() {
@@ -887,7 +896,7 @@ impl Stato {
             Cosa::Potere(x) => {
                 let (k, ora) = (self.posto_potere, &mut self.s.poteri[self.posto]);
                 if k > 0 && x.is_some() && ora[3 - k] == x {
-                    return self.dice("Questo incantesimo c'è già nell'altro posto");
+                    return self.nega("Questo incantesimo c'è già nell'altro posto");
                 }
                 ora[k] = x;
                 if self.cerca() {
@@ -897,7 +906,7 @@ impl Stato {
             }
             Cosa::Effetto(e) => {
                 if e.is_some_and(|e| contrasta(&self.c, &self.s.effetti[self.posto], self.posto_effetto, e)) {
-                    return self.dice("Non può stare insieme a un effetto già scelto");
+                    return self.nega("Non può stare insieme a un effetto già scelto");
                 }
                 self.s.effetti[self.posto][self.posto_effetto] = e;
                 if self.cerca() {
@@ -922,7 +931,7 @@ impl Stato {
         match a {
             Az::Capo(m) => self.allarga(Some(m).filter(|_| self.menu != Some(m))),
             Az::Categoria(k) => self.cambia_categoria(k),
-            Az::Cerca if self.fonte == Fonte::Controller => self.dice(format!("La ricerca si scrive con la tastiera: qui usa {}", if self.ps { "L2 e R2" } else { "LT e RT" })),
+            Az::Cerca if self.fonte == Fonte::Controller => self.nega(format!("La ricerca si scrive con la tastiera: qui usa {}", if self.ps { "L2 e R2" } else { "LT e RT" })),
             Az::Cerca => self.scrive = true,
             Az::Riga(i) => {
                 if let Some(cosa) = self.righe().get(i).map(|r| r.cosa) {
@@ -942,7 +951,7 @@ impl Stato {
                 }
                 self.vai(Az::Rush(si));
             }
-            Az::Serie(_) | Az::Tuo(_) | Az::Diff(_) if self.s.rush && self.solo_ospite() => self.dice("Serie e difficoltà le decide chi ospita"),
+            Az::Serie(_) | Az::Tuo(_) if self.s.rush && self.solo_ospite() => self.nega("La serie la decide chi ospita"),
             Az::Serie(k) => {
                 self.s.serie = if k == LA_TUA { Quale::Tua } else { Quale::Caso };
                 // la propria, ancora vuota: si comincia subito a riempirla
@@ -950,7 +959,7 @@ impl Stato {
                     return self.usa(Az::Tuo(0));
                 }
                 self.allarga(None);
-                self.vai(Az::Diff(self.s.difficolta_rush));
+                self.vai(Az::Conferma);
             }
             // toccare di nuovo il posto aperto chiude l'elenco
             Az::Tuo(k) => {
@@ -961,13 +970,9 @@ impl Stato {
                     self.vai(a);
                 }
             }
-            Az::Diff(k) if self.s.rush => {
-                self.s.difficolta_rush = k;
-                self.vai(Az::Conferma);
-            }
-            Az::Diff(_) if self.solo_ospite() => self.dice("Boss e difficoltà li decide chi ospita"),
+            Az::Diff(_) if self.solo_ospite() => self.nega("Boss e difficoltà li decide chi ospita"),
             Az::Diff(_) if self.s.segue => {
-                self.dice("La difficoltà la decide il compagno che sceglie il boss");
+                self.nega("La difficoltà la decide il compagno che sceglie il boss");
                 self.vai(Az::Livello(self.s.livello));
             }
             Az::Diff(k) => {
@@ -1099,24 +1104,24 @@ impl Stato {
             Az::Conferma | Az::Salva => {
                 let p = self.perche();
                 if !p.is_empty() {
-                    self.dice(p);
+                    self.nega(p);
                 } else if a == Az::Conferma && !self.manca().is_empty() {
                     self.allarga(Some(2));
-                    self.dice(self.manca());
+                    self.nega(self.manca());
                 } else if a == Az::Conferma && !crate::motore::pronto() {
-                    self.dice("Il salto al Colosseo non è installato: riavvia l'installatore");
+                    self.nega("Il salto al Colosseo non è installato: riavvia l'installatore");
                 } else {
                     self.sistema();
                     if a == Az::Conferma {
                         if let Err(e) = crate::motore::prepara(&self.s, &self.c) {
-                            self.dice(e);
+                            self.nega(e);
                             return None;
                         }
                         if self.prova && compagno::acceso() {
                             match compagno::incontro() {
                                 Ok(r) => self.incontro = Some((r, 0.0)),
                                 Err(e) => {
-                                    self.dice(e);
+                                    self.nega(e);
                                     return None;
                                 }
                             }
@@ -1147,7 +1152,7 @@ impl Stato {
             Err(e) => {
                 scrivi(&format!("[arena] scelta non salvata: {e}"));
                 self.avvia = false;
-                self.dice("Non riesco a salvare la scelta");
+                self.nega("Non riesco a salvare la scelta");
             }
         }
     }
@@ -1948,7 +1953,7 @@ impl Stato {
     /// La serie del giocatore: i tre boss si cambiano uno per uno.
     fn riga_tua(&self, z: &mut Tela, r: Riquadro, scelta: bool) {
         let tre = self.s.tua.map(|b| b.map_or(("A caso".into(), true), |_| (self.c.nome_boss(b), false)));
-        let posti = self.riga_serie(z, r, scelta, ["La tua", "Il giorno 1, coi boss che vuoi"], tre);
+        let posti = self.riga_serie(z, r, scelta, ["La tua", "Il primo piano, coi boss che vuoi"], tre);
         z.zone.push(([r[0], r[1], r[2], 38.0], Az::Serie(LA_TUA)));
         for (k, q) in posti.into_iter().enumerate() {
             if self.menu.is_some() && self.tuo == k {
@@ -1965,18 +1970,12 @@ impl Stato {
                 let alto = (h - 8.0) / 2.0;
                 let (caso, tua) = ([x, y, w, alto], [x, y + alto + 8.0, w, alto]);
                 let mia = self.s.serie == Quale::Tua;
-                let notte = if self.s.difficolta_rush >= NOTTE_2_DA { "Un boss della notte 1 o 2" } else { "Un boss della notte 1" };
-                let gruppi = ["Un boss della mappa", "Un boss della mappa più forte", notte].map(|t| (t.to_string(), true));
-                self.riga_serie(z, caso, !ospite && !mia, ["Casuale", "Il giorno 1, a sorte a ogni partenza"], gruppi);
+                let gruppi = ["Un boss della mappa", "Un boss della mappa", "Un boss della mappa più forte"].map(|t| (t.to_string(), true));
+                self.riga_serie(z, caso, !ospite && !mia, ["Casuale", "Il primo piano, a sorte a ogni partenza"], gruppi);
                 z.zone.push((caso, Az::Serie(0)));
                 self.riga_tua(z, tua, !ospite && mia);
             }
-            1 => {
-                z.titolo(x, y, w, if ospite { "Decide chi ospita" } else { "Quanto sono forti" });
-                for (d, nome) in self.c.difficolta.iter().enumerate() {
-                    self.riga_difficolta(z, [x, y + 48.0 + d as f32 * 54.0, w, 48.0], &nome.1, d == self.s.difficolta_rush && !ospite, ospite, d);
-                }
-            }
+            1 => self.graduatoria(z, [x, y, w, h]),
             _ => {
                 let mut y1 = y + 8.0;
                 for (k, (t, sotto)) in COME_RUSH.iter().enumerate() {
@@ -1987,7 +1986,7 @@ impl Stato {
                         z.scritta(x + 30.0, y1, w - 30.0, 17.0, true, &r);
                         y1 += 22.0;
                     }
-                    y1 += 18.0;
+                    y1 += 14.0;
                 }
                 let y1 = y + h - 88.0;
                 z.titolo(x, y1, w, "Reliquie che valgono");
@@ -1997,6 +1996,35 @@ impl Stato {
                 }
             }
         }
+    }
+    /// Simbolo, punti e i gradi uno sotto l'altro. La difficolta' non si sceglie: e' la Profondita' del proprio grado, e in
+    /// gruppo quella di chi ospita.
+    fn graduatoria(&self, z: &mut Tela, [x, y, w, h]: Riquadro) {
+        const L: f32 = 176.0;
+        let p = &self.penombra;
+        let mut y1 = y;
+        if self.simbolo {
+            z.immagine([x + (w - L) / 2.0, y - 6.0, L, L * penombra::MISURE[1] as f32 / penombra::MISURE[0] as f32], penombra::IMMAGINE);
+            y1 += L - 6.0;
+        }
+        let ultima = p.ultima.map_or(String::new(), |u| format!(" ({u:+})"));
+        z.centro([x, y1, w, 30.0], 24.0, &format!("{} punti{ultima}", p.punti));
+        let manca = p.mancano().map_or("Il simbolo più alto".into(), |m| format!("{m} al prossimo"));
+        z.centro([x, y1 + 28.0, w, 24.0], 17.0, &manca);
+        y1 += 62.0;
+        let gradi = penombra::SOGLIE.iter().enumerate().map(|(k, s)| (self.c.difficolta[k + 1].1.as_str(), *s)).chain([("Il sesto simbolo", penombra::MASSIMO)]);
+        for (k, (nome, soglia)) in gradi.enumerate() {
+            let r = [x, y1 + 40.0 * k as f32, w, 36.0];
+            let (mio, mezzo, n) = (p.simbolo() as usize == k + 1, r[1] + 18.0, soglia.to_string());
+            if mio {
+                z.cornice(P::Cursore, r);
+            }
+            z.scritta(x + 12.0, mezzo, w - 80.0, 18.0, !mio, nome);
+            z.scritta(x + w - 12.0 - largo(&n, 18.0), mezzo, largo(&n, 18.0) + 4.0, 18.0, !mio, &n);
+        }
+        let grado = p.grado();
+        let sotto = if self.solo_ospite() { "Vale la Profondità di chi ospita".into() } else { format!("Se vinci: +{}", p.se_vinci(grado)) };
+        z.centro([x, y + h - 28.0, w, 24.0], 17.0, &sotto);
     }
     fn riga_difficolta(&self, z: &mut Tela, r: Riquadro, nome: &str, scelta: bool, grigia: bool, d: usize) {
         if scelta {
@@ -2080,8 +2108,9 @@ impl Schermo for Stato {
     }
     fn ogni_secondo(&mut self) -> bool {
         let m = leggi_file("stato.json").and_then(|t| Motore::da(&t));
-        let cambiato = m != self.motore;
-        self.motore = m;
+        let simbolo = penombra::c_e_il_simbolo();
+        let cambiato = m != self.motore || simbolo != self.simbolo;
+        (self.motore, self.simbolo) = (m, simbolo);
         cambiato
     }
     fn quante_righe(&self) -> usize {
@@ -2126,6 +2155,12 @@ pub unsafe fn apri(d: usize) -> bool {
     let mut s = Stato::nuovo(c, scelta, motore).con_tabella(tabella, passive);
     s.addosso = passive::addosso();
     s.prova = compagno::permesso();
+    s.penombra = penombra::leggi();
+    let simbolo = s.penombra.simbolo();
+    std::thread::spawn(move || {
+        penombra::rimetti_emblemi();
+        penombra::prepara(simbolo);
+    });
     scrivi(&format!("[arena] condizioni accese dalle reliquie: {:?}", s.addosso));
     finestra::apri(&APERTA, d, s, &FOTOGRAMMA);
     true
@@ -2214,6 +2249,46 @@ mod prove {
         assert!(mancano.is_empty(), "{dove}: non si arriva a {mancano:?}");
     }
     /// Il clic che ha aperto la finestra non conta; dopo averlo lasciato, ogni clic vale una volta.
+    #[test]
+    fn suoni() {
+        use crate::suoni::{sentiti, Suono::*};
+        let mut a = Aperta::nuova(pronto(None), (0.0, 0.0));
+        let fai = |a: &mut Aperta<Stato>, t: u32| {
+            a.fai(Fonte::Controller, t);
+            sentiti()
+        };
+        sentiti();
+        // il primo tasto accende solo il riquadro
+        assert_eq!(fai(&mut a, fuoco::A), [Sposta]);
+        assert_eq!((fai(&mut a, fuoco::A), a.s.menu), (vec![Conferma], Some(0)));
+        assert_eq!(fai(&mut a, fuoco::GIU), [Sposta]);
+        assert_eq!((fai(&mut a, RB), a.s.menu), (vec![Scheda], Some(1)));
+        assert_eq!((fai(&mut a, fuoco::B), a.s.menu), (vec![Indietro], None));
+        // in cima non si va piu' su
+        for _ in 0..30 {
+            a.fai(Fonte::Controller, fuoco::SU);
+        }
+        sentiti();
+        assert_eq!(fai(&mut a, fuoco::SU), []);
+        // da fuori B chiude la finestra: lo dice chi la chiude, una volta sola
+        assert!(a.s.fuori());
+        assert_eq!(fai(&mut a, fuoco::B), []);
+        // quello che non si puo' fare
+        a.s.vai(Az::Cerca);
+        assert_eq!(fai(&mut a, fuoco::A), [Errore]);
+        // mouse: ci si passa sopra, si clicca, si tiene premuto, si torna indietro
+        let r = a.s.vista().zone.iter().find(|z| z.1 == Az::Capo(3)).unwrap().0;
+        let m = |sinistro, destro| crate::mouse::Mouse { x: r[0] + r[2] / 2.0, y: r[1] + r[3] / 2.0, sinistro, destro };
+        a.col_mouse(m(false, false), true, 0);
+        assert_eq!(sentiti(), [Sposta]);
+        a.col_mouse(m(false, false), true, 0);
+        assert_eq!(sentiti(), []);
+        a.col_mouse(m(true, false), false, 0);
+        a.col_mouse(m(true, false), false, 0);
+        assert_eq!((sentiti(), a.s.menu), (vec![Conferma], Some(3)));
+        a.col_mouse(m(false, true), false, 0);
+        assert_eq!((sentiti(), a.s.menu), (vec![Indietro], None));
+    }
     #[test]
     fn clic_del_mouse() {
         let mut a = Aperta::nuova(pronto(None), (0.0, 0.0));
@@ -2567,16 +2642,20 @@ mod prove {
             }
             s.prova = false;
             s.fonte = fonte;
-            // si legge da dove si sorteggia, e cambia con la difficolta'
+            // si legge da dove si sorteggia
             let dice = |s: &Stato, t: &str| s.vista().quadro.0.iter().any(|e| e.testo.as_deref() == Some(t));
-            s.usa(Az::Diff(2));
-            assert!(dice(&s, "Un boss della notte 1") && dice(&s, "Un boss della mappa") && dice(&s, "Un boss della mappa più forte"));
-            s.usa(Az::Diff(4));
-            assert!(dice(&s, "Un boss della notte 1 o 2"));
-            assert_eq!(s.c.difficolta[NOTTE_2_DA].0, "profondo_3");
-            assert_eq!((s.s.difficolta_rush, s.s.difficolta), (4, 2));
+            assert!(dice(&s, "Un boss della mappa") && dice(&s, "Un boss della mappa più forte"));
+            // la difficolta' non si sceglie: e' quella del grado
+            assert!(s.vista().zone.iter().all(|z| !matches!(z.1, Az::Diff(_))));
+            (s.penombra, s.simbolo) = (Penombra { punti: 2350, ..Default::default() }, true);
+            assert!(dice(&s, "2350 punti") && dice(&s, "1650 al prossimo") && dice(&s, "Se vinci: +300") && dice(&s, "9999"));
+            controlla(&s, "grado 3");
+            s.penombra.punti = penombra::MASSIMO;
+            assert!(dice(&s, "Il simbolo più alto"));
+            controlla(&s, "9999 punti");
+            s.usa(Az::Serie(LA_TUA));
             if fonte != Fonte::Mouse {
-                assert_eq!(s.fuoco, Some(Az::Conferma), "scelta la difficolta' si va ad Avvia");
+                assert_eq!(s.fuoco, Some(Az::Conferma), "scelta la serie si va ad Avvia");
                 // i tasti che qui non servono non fanno niente
                 let prima = s.s.clone();
                 for t in [fuoco::X, fuoco::LB, RB, LT, RT] {
@@ -2591,7 +2670,7 @@ mod prove {
             assert!(crate::motore::e_rush());
             // l'arena di prima e' ancora li'
             s.usa(Az::Rush(false));
-            assert_eq!(Scelta { serie: Quale::Caso, tua: [None; 3], difficolta_rush: 0, ..s.s.clone() }, arena);
+            assert_eq!(Scelta { serie: Quale::Caso, tua: [None; 3], ..s.s.clone() }, arena);
             assert_eq!(s.s.armi[0], Posto::Arma(a));
             raggiunge(&mut s, "di nuovo arena");
             assert!(s.usa(Az::Conferma).is_none(), "nell'arena le armi servono");
@@ -2602,9 +2681,8 @@ mod prove {
         let mut s = pronto(Some(Motore { ospite: Some(false), ..Motore::default() }));
         s.usa(Az::Rush(true));
         s.usa(Az::Serie(LA_TUA));
-        s.usa(Az::Diff(1));
         s.usa(Az::Tuo(1));
-        assert!(s.s.serie == Quale::Caso && s.menu.is_none() && s.s.difficolta_rush == 0 && s.avviso.contains("chi ospita"));
+        assert!(s.s.serie == Quale::Caso && s.menu.is_none() && s.avviso.contains("chi ospita"));
         raggiunge(&mut s, "Boss Rush da ospite");
     }
     /// La propria serie: si riempie un posto dopo l'altro, si cambia quello che si vuole e il file la ricorda.
@@ -2627,12 +2705,12 @@ mod prove {
                 s.fonte = fonte;
                 assert!(s.menu == Some(0) && s.tuo == k);
                 // solo boss del Colosseo, in ogni categoria che si vede, con la ricerca e coi tasti
-                assert_eq!(s.categorie_boss(), [2, 3, 4, 5]);
-                for _ in 0..4 {
+                assert_eq!(s.categorie_boss(), [2, 3, 4, 5, 6, 7, 8, 9, 10], "i giochi in fondo");
+                for _ in 0..s.categorie_boss().len() {
                     s.tasti(RT);
                     s.tasti(RT);
                     let v = s.righe();
-                    assert!(v.len() > 5 && v.iter().skip(1).all(|r| matches!(r.cosa, Cosa::Boss(Some(b)) if da_serie(b).is_some())), "{}", s.categoria);
+                    assert!(v.len() > 1 && v.iter().skip(1).all(|r| matches!(r.cosa, Cosa::Boss(Some(b)) if da_serie(b).is_some())), "{}", s.categoria);
                 }
                 s.testo = "a".into();
                 assert!(s.righe().iter().all(|r| matches!(r.cosa, Cosa::Boss(Some(b)) if da_serie(b).is_some())));
@@ -2694,11 +2772,11 @@ mod prove {
             s.usa(Az::Tuo(0));
             s.usa(Az::Rush(false));
             s.allarga(Some(0));
-            assert!(s.categorie_boss().len() == 6 && s.righe()[1].testo.contains("compagno"));
+            assert!(s.categorie_boss().len() == 11 && s.righe()[1].testo.contains("compagno"));
         }
         // una scelta salvata dalla 1.8 con una serie pronta diventa una a caso, e il resto resta
         let c = catalogo(true);
-        let vecchia = Scelta { rush: true, difficolta_rush: 2, ..Scelta::vuota(&c) };
+        let vecchia = Scelta { rush: true, ..Scelta::vuota(&c) };
         let t = vecchia.testo(&c).replace("\"ultimo\": null", "\"ultimo\": 904130700");
         assert!(t.contains("904130700") && Scelta::da(&t, &c).unwrap() == vecchia);
         // un file ritoccato a mano non ci mette un signore della notte
@@ -3112,8 +3190,8 @@ mod prove {
         foto(&s, "boss");
         s.usa(Az::Rush(true));
         s.usa(Az::Serie(0));
-        s.usa(Az::Diff(1));
         s.fuoco = Some(Az::Serie(0));
+        (s.penombra, s.simbolo) = (Penombra { punti: 2350, ultima: Some(250), ..Default::default() }, true);
         fermo(&mut s);
         foto(&s, "rush");
         s.usa(Az::Serie(LA_TUA));

@@ -29,7 +29,7 @@ Dalla 1.6 finestra e motore stanno **tutti e due nella dll** (`skin-mod/`, di Na
 Quello vero è in questa cartella: 233 boss, 521 armi e 299 effetti con nomi italiani.
 
 - `versione`: ora `2` (Profondità, effetti delle armi, Sovrani Oscuri come boss a parte).
-- `categorie`: `signori`, `sovrani_oscuri`, `notte_1`, `notte_2`, `minori`, `luoghi`. Un boss può stare in più categorie.
+- `categorie`: `signori`, `sovrani_oscuri`, `notte_1`, `notte_2`, `minori`, `luoghi`, e in fondo i giochi da cui arrivano: `ds1`, `ds2`, `ds3`, `bloodborne`, `sekiro` (di Demon's Souls non ce ne sono). Un boss può stare in più categorie; il gioco non è mai la prima.
 - `difficolta`: `normale` e `profondo_1` ... `profondo_5`. Ogni boss ha il suo elenco `difficolta`: mostrare **solo** quelle.
 - `boss[].pronto`: **non si usa più**. Un boss è pronto se ha una riga in `strumenti/boss_arena.txt` (215 al Colosseo, 18 nella loro arena).
 - Boss nuovo nel catalogo: avvisare Natsu975, perché serve anche una riga **in fondo** a `boss_arena.txt`. L'ordine conta: è il numero che viaggia nel gruppo.

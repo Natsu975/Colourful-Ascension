@@ -16,7 +16,7 @@ const FILE: [(&str, &[u8], bool); 8] = [
     ("arena/catalogo.json", include_bytes!("../../arena/catalogo.json"), true),
 ];
 /// Salto al Colosseo comandato dal menu Arena: vale solo per la versione di Daybreak da cui e' stato fatto.
-const SALTO: [(&str, &[u8]); 23] = [
+const SALTO: [(&str, &[u8]); 29] = [
     ("skin/mod/event/common.emevd.dcx", include_bytes!("../dati/salto/common.emevd.dcx")),
     ("skin/mod/event/m13_20_00_00.emevd.dcx", include_bytes!("../dati/salto/m13_20_00_00.emevd.dcx")),
     ("skin/mod/map/mapstudio/m13_20_00_00.msb.dcx", include_bytes!("../dati/salto/m13_20_00_00.msb.dcx")),
@@ -32,6 +32,10 @@ const SALTO: [(&str, &[u8]); 23] = [
     ("arena/colosseo/torre/m13_20_00_00.nvmhktbnd.dcx", include_bytes!("../dati/colosseo/torre/m13_20_00_00.nvmhktbnd.dcx")),
     ("arena/colosseo/torre/h13_20_00_00.hkxbhd", include_bytes!("../dati/colosseo/torre/h13_20_00_00.hkxbhd")),
     ("arena/colosseo/torre/l13_20_00_00.hkxbhd", include_bytes!("../dati/colosseo/torre/l13_20_00_00.hkxbhd")),
+    ("arena/colosseo/torre/m13_20_00_00_0000.btl.dcx", include_bytes!("../dati/colosseo/torre/m13_20_00_00_0000.btl.dcx")),
+    ("arena/colosseo/solo/m13_20_00_00_0000.btl.dcx", include_bytes!("../dati/colosseo/solo/m13_20_00_00_0000.btl.dcx")),
+    ("arena/colosseo/torre/m13_20_0000.gparam.dcx", include_bytes!("../dati/colosseo/torre/m13_20_0000.gparam.dcx")),
+    ("arena/colosseo/solo/m13_20_0000.gparam.dcx", include_bytes!("../dati/colosseo/solo/m13_20_0000.gparam.dcx")),
     ("arena/colosseo/solo/m13_20_00_00.nva.dcx", include_bytes!("../dati/colosseo/solo/m13_20_00_00.nva.dcx")),
     ("arena/colosseo/solo/m13_20_00_00.nvmhktbnd.dcx", include_bytes!("../dati/colosseo/solo/m13_20_00_00.nvmhktbnd.dcx")),
     ("arena/colosseo/solo/h13_20_00_00.hkxbhd", include_bytes!("../dati/colosseo/solo/h13_20_00_00.hkxbhd")),
@@ -41,6 +45,8 @@ const SALTO: [(&str, &[u8]); 23] = [
     ("skin/mod/map/m13/m13_20_00_00/m13_20_00_00.nvmhktbnd.dcx", include_bytes!("../dati/colosseo/solo/m13_20_00_00.nvmhktbnd.dcx")),
     ("skin/mod/map/m13/m13_20_00_00/h13_20_00_00.hkxbhd", include_bytes!("../dati/colosseo/solo/h13_20_00_00.hkxbhd")),
     ("skin/mod/map/m13/m13_20_00_00/l13_20_00_00.hkxbhd", include_bytes!("../dati/colosseo/solo/l13_20_00_00.hkxbhd")),
+    ("skin/mod/map/m13/m13_20_00_00/m13_20_00_00_0000.btl.dcx", include_bytes!("../dati/colosseo/solo/m13_20_00_00_0000.btl.dcx")),
+    ("skin/mod/param/drawparam/m13_20_0000.gparam.dcx", include_bytes!("../dati/colosseo/solo/m13_20_0000.gparam.dcx")),
     // dialoghi sempre caricati, piu' il mercante del Boss Rush
     ("skin/mod/script/talk/m00_00_00_00.talkesdbnd.dcx", include_bytes!("../dati/colosseo/m00_00_00_00.talkesdbnd.dcx")),
     // per ultimo: la mod accende il motore solo se trova questo

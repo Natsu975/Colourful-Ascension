@@ -1,6 +1,6 @@
 [package]
 name = "colourful-ascension"
-version = "1.10.0"
+version = "1.11.0"
 edition = "2021"
 [profile.release]
 strip = true

@@ -1,4 +1,6 @@
-# Daybreak-Qol: regole per i nostri Claude
+# Colourful Ascension: regole per i nostri Claude
+
+Fino al 30-12-2026 il progetto si chiamava Daybreak-Qol. I vecchi indirizzi funzionano ancora; per usare quello nuovo: `git remote set-url origin https://github.com/Natsu975/Colourful-Ascension.git`.
 
 Ci lavorano tre persone alla pari, ognuna col suo Claude: ognuno fa i suoi push, firmati col proprio nome. Rispondi in italiano, breve e con parole semplici.
 

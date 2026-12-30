@@ -5,8 +5,8 @@
 //! in `installatore/Cargo.toml` (es. v1.8.0) e uno zip con dentro l'exe dell'installatore.
 use std::{env, ffi::c_void, fs, path::{Path, PathBuf}, process::Command, time::Duration};
 
-pub const SITO: &str = "https://github.com/Natsu975/Daybreak-Qol";
-const ULTIMA: &str = "https://api.github.com/repos/Natsu975/Daybreak-Qol/releases/latest";
+pub const SITO: &str = "https://github.com/Natsu975/Colourful-Ascension";
+const ULTIMA: &str = "https://api.github.com/repos/Natsu975/Colourful-Ascension/releases/latest";
 pub const QUESTA: &str = env!("CARGO_PKG_VERSION");
 /// Lo riceve la versione appena scaricata: non ricontrolla, o un numero sbagliato su GitHub girerebbe all'infinito.
 pub const FATTO: &str = "--aggiornato";

@@ -227,7 +227,7 @@ fn scegli() -> Option<PathBuf> {
     e_daybreak(&p).then_some(p)
 }
 fn main() {
-    println!("SKIN E RELIQUIE PER NIGHTREIGN DAYBREAK {}\n{}\n", novita::QUESTA, novita::SITO);
+    println!("COLOURFUL ASCENSION {}\nSkin, reliquie, arena e testi in italiano per Nightreign Daybreak\n{}\n", novita::QUESTA, novita::SITO);
     let (fatto, arg): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|a| a == novita::FATTO);
     let arg = arg.into_iter().next();
     if arg.as_deref() == Some("--cerca") {

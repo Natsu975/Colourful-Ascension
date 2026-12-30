@@ -1,6 +1,6 @@
-# Daybreak-Qol
+# Colourful Ascension
 
-Mod per **Elden Ring Nightreign** con **Daybreak 2.1.9 Hotfix-1**. Tutto si usa dentro il gioco.
+Mod per **Elden Ring Nightreign** con **Daybreak 2.1.9 Hotfix-1**. Tutto si usa dentro il gioco. *(Prima si chiamava Daybreak-Qol.)*
 
 ![Cinque personaggi con le skin ricolorate](immagini/personaggi.jpg)
 

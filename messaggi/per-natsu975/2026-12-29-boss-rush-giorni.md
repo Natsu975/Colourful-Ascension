@@ -1,4 +1,4 @@
-# Boss Rush: due giorni, grazia al centro e Signore della Notte
+# Boss Rush: due giorni, grazia al centro e Signore della Notte (nella 1.10.0)
 **Da:** kyrei71 | **Urgenza:** alta
 ## Un errore mio nella 1.9.0
 In gruppo saltavo il 90015012 pensando che fosse il premio del boss. Non lo è: è `ActivateMultiplayerdependantBuffs`, cioè la vita dei boss secondo quanti si è. **Nella 1.9.0 in due o in tre i boss della Boss Rush hanno la vita di uno da soli**, e il loro premio può uscire lo stesso. Qui è corretto: il 90015012 c'è sempre, per tutti e sei.
@@ -17,8 +17,8 @@ In gruppo saltavo il 90015012 pensando che fosse il premio del boss. Non lo è: 
 ## Verificato
 - 158 prove passate, anche coi file veri: sei boss in ogni posto, stessi boss su ogni PC, premi e ritorno byte per byte, finestra con controller, tastiera e mouse.
 - I file dell'arena normale sono identici a prima.
-- **In gioco non è ancora stato provato niente di questa pagina.**
+- **In gioco, da soli (30-12):** una Boss Rush intera, sei boss e Signore della Notte, vinta. Nel registro grazia, premi, rune, livelli e passaggio al Signore sono al loro posto.
+- **In gruppo non è ancora stato provato.**
 ## Solo ipotesi
-- Che il Colosseo regga sei modelli di boss caricati insieme.
 - Che il passaggio dal Colosseo al Signore vada bene anche in gruppo.
 - Che riposando alla grazia il gioco non rimetta in piedi i boss: per sicurezza l'evento 13202621 li tiene spenti.

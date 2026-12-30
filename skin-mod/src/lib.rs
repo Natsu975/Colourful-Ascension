@@ -22,6 +22,7 @@ mod icone;
 mod incontro;
 mod indietro;
 mod lista;
+mod mercante;
 mod misure;
 mod motore;
 mod mouse;

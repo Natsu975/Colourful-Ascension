@@ -29,6 +29,8 @@ const AMPOLLE: u8 = 7;
 /// Chi mette tutto nei livelli arriva al 5, all'8, all'11, al 13 e, caduto il secondo boss del giorno 2, al 15; dal Signore
 /// gli restano 40 mila rune. Il mercante vende le armi a 12 mila l'una, piu' o meno: chi ne compra quattro al 15 non arriva.
 const RUSH: [(u8, u32); 7] = [(4, 0), (5, 50_000), (6, 155_000), (6, 285_000), (7, 400_000), (7, 525_000), (8, 550_000)];
+/// Lo stesso per i nove boss della torre: al 15 si arriva dopo l'ottavo, e solo senza comprare niente.
+const TORRE: [(u8, u32); 10] = [(4, 0), (5, 40_000), (5, 95_000), (6, 165_000), (6, 230_000), (7, 300_000), (7, 380_000), (7, 450_000), (8, 515_000), (8, 550_000)];
 const LIVELLO_RUSH: u32 = 2;
 const MANI_NUDE: u32 = 110000;
 const OGGETTO: u32 = 0x4000_0000;
@@ -76,9 +78,10 @@ fn mano(posto: usize) -> i32 {
     if posto < 3 { 2 * posto as i32 + 1 } else { 2 * (posto as i32 - 3) }
 }
 impl Consegna {
-    /// Boss Rush, dopo `caduti` boss: livello solo all'inizio, poi ampolle e rune; le armi sono quelle del personaggio e quelle raccolte.
-    pub fn rush(caduti: usize, sei_reliquie: bool) -> Consegna {
-        let (ampolle, rune) = RUSH[caduti.min(RUSH.len() - 1)];
+    /// Boss Rush, dopo `caduti` boss su `quanti`: livello solo all'inizio, poi ampolle e rune; le armi sono quelle del personaggio e quelle raccolte.
+    pub fn rush(quanti: usize, caduti: usize, sei_reliquie: bool) -> Consegna {
+        let tutte: &[(u8, u32)] = if quanti == crate::boss::NELLA_TORRE { &TORRE } else { &RUSH };
+        let (ampolle, rune) = tutte[caduti.min(tutte.len() - 1)];
         // dopo l'inizio il livello lo sceglie chi gioca, alla grazia
         Consegna { livello: if caduti == 0 { LIVELLO_RUSH } else { 0 }, ampolle, rune: Some(rune), sei_reliquie, reliquie: caduti == 0, ..Default::default() }
     }
@@ -443,13 +446,16 @@ mod prove {
     }
     #[test]
     fn boss_rush() {
-        let v: Vec<_> = (0..5).map(|k| Consegna::rush(k, true)).collect();
+        let v: Vec<_> = (0..5).map(|k| Consegna::rush(6, k, true)).collect();
         assert!(v.windows(2).all(|x| x[0].rune <= x[1].rune && x[0].ampolle <= x[1].ampolle) && v.iter().all(|c| c.armi.is_none()));
         assert_eq!(v.iter().map(|c| c.livello).collect::<Vec<_>>(), [2, 0, 0, 0, 0]);
         // quanto costa ogni livello, dal 3 al 15: a che livello si arriva spendendo tutto, e cosa resta
         const COSTI: [u32; 13] = [7922, 12348, 16978, 21818, 26869, 32137, 37624, 43335, 49271, 55439, 61840, 68479, 75358];
         let arriva = |rune: u32| COSTI.iter().fold((2, rune, true), |(l, r, ancora), c| if ancora && r >= *c { (l + 1, r - c, true) } else { (l, r, false) });
         assert_eq!(RUSH.map(|x| arriva(x.1).0), [2, 5, 8, 11, 13, 15, 15]);
+        assert_eq!(TORRE.map(|x| arriva(x.1).0), [2, 5, 7, 9, 10, 11, 13, 14, 15, 15]);
+        assert!(TORRE.windows(2).all(|x| x[0].1 < x[1].1 && x[0].0 <= x[1].0) && arriva(TORRE[9].1 - 4 * 12_000).0 < 15);
+        assert_eq!((Consegna::rush(9, 9, false).rune, Consegna::rush(9, 20, false).ampolle), (Some(550_000), 8));
         assert!((30_000..50_000).contains(&arriva(RUSH[6].1).1), "alla fine resta qualcosa: {}", arriva(RUSH[6].1).1);
         assert!(arriva(RUSH[6].1 - 4 * 12_000).0 < 15, "quattro armi dal mercante costano un livello");
         // le reliquie si ricontano una volta sola, e la scelta resta

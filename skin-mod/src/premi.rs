@@ -16,6 +16,15 @@ const POTENZIAMENTI: i32 = 6300100;
 const RARITA: [i32; 3] = [3000201, 2000003, 2000004];
 /// Dopo ogni boss: quante su mille per rarita', e il gruppo dei potenziamenti.
 const GIRI: [([u16; 3], i32); 6] = [([850, 150, 0], 4200100), ([600, 400, 0], 4200100), ([250, 750, 0], 4200200), ([0, 1000, 0], 4200200), ([0, 800, 200], 4200200), ([0, 500, 500], 4200300)];
+/// Lo stesso nella torre, tre boss per piano: l'ultimo lascia armi da viola a oro.
+const GIRI_TORRE: [([u16; 3], i32); 9] = [
+    ([850, 150, 0], 4200100), ([700, 300, 0], 4200100), ([500, 500, 0], 4200100),
+    ([300, 700, 0], 4200200), ([150, 850, 0], 4200200), ([0, 900, 100], 4200200),
+    ([0, 800, 200], 4200200), ([0, 650, 350], 4200300), ([0, 500, 500], 4200300),
+];
+fn giri(quanti: usize) -> &'static [([u16; 3], i32)] {
+    if quanti == crate::boss::NELLA_TORRE { &GIRI_TORRE } else { &GIRI }
+}
 /// Una riga di lotto fin dove ci serve: otto numeri, otto tipi, otto pesi, quante ne da' ognuno e la fortuna.
 const LUNGA: usize = 148;
 const PESI: usize = 64;
@@ -93,7 +102,8 @@ impl Toccate {
     }
     /// Mette nelle due palle quello che esce dopo il boss numero `giro`, contando da zero.
     fn prepara(&mut self, giro: usize) -> Result<(), String> {
-        let (pesi, buoni) = GIRI[giro.min(GIRI.len() - 1)];
+        let g = giri(self.schede.len());
+        let (pesi, buoni) = g[giro.min(g.len() - 1)];
         let armi: Vec<_> = RARITA.into_iter().zip(pesi).collect();
         for (righe, voci) in [(&self.armi, &armi[..]), (&self.potenziamenti, &[(buoni, 1000)])] {
             for a in righe {
@@ -138,7 +148,9 @@ pub fn metti(rush: Option<(&[i32], usize)>) {
     if let Some(t) = t.as_mut().filter(|t| !t.rinunciato && t.giro != Some(giro)) {
         let r = t.prepara(giro);
         t.rinunciato = r.is_err();
-        scrivi(&format!("[premi] dopo il boss {}: armi {:?} su mille fra rare, epiche e leggendarie, potenziamenti {}: {r:?}", giro + 1, GIRI[giro.min(5)].0, GIRI[giro.min(5)].1));
+        let g = giri(schede.len());
+        let g = g[giro.min(g.len() - 1)];
+        scrivi(&format!("[premi] dopo il boss {}: armi {:?} su mille fra rare, epiche e leggendarie, potenziamenti {}: {r:?}", giro + 1, g.0, g.1));
     }
 }
 
@@ -202,8 +214,11 @@ mod prove {
     #[test]
     fn sempre_meglio() {
         let vale = |g: &([u16; 3], i32)| g.0[1] as u32 + 3 * g.0[2] as u32;
-        assert!(GIRI.windows(2).all(|x| vale(&x[0]) <= vale(&x[1]) && x[0].1 <= x[1].1));
-        assert!(GIRI.iter().all(|g| g.0.iter().sum::<u16>() == 1000));
+        for g in [giri(6), giri(9)] {
+            assert!(g.windows(2).all(|x| vale(&x[0]) <= vale(&x[1]) && x[0].1 <= x[1].1));
+            assert!(g.iter().all(|g| g.0.iter().sum::<u16>() == 1000));
+        }
+        assert!(giri(6).len() == 6 && giri(9).len() == 9 && giri(9)[8].0 == [0, 500, 500]);
         let py = include_str!("../../strumenti/crea_boss_rush.py");
         assert!(py.contains("ARMI, POTENZIAMENTI = 10000400, 10000410"));
     }

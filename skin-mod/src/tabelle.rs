@@ -91,6 +91,12 @@ pub fn posto_riga(quale: usize, cerca: i32) -> Option<usize> {
     let t = blocco(a + 0x40, 3 * n);
     t.chunks(3).find(|r| r[0] as u32 as i32 == cerca).map(|r| a + r[1])
 }
+/// Indirizzi in memoria di tante righe insieme.
+pub fn posti(quale: usize, quali: impl Fn(i32) -> bool) -> HashMap<i32, usize> {
+    let Some(a) = Some(posto(quale)).filter(|p| *p != 0).map(leggi) else { return HashMap::new() };
+    let n = leggi(a + 8) >> 16 & 0xffff;
+    blocco(a + 0x40, 3 * n).chunks(3).map(|r| (r[0] as u32 as i32, a + r[1])).filter(|r| quali(r.0)).collect()
+}
 /// Indirizzo della prima riga della tabella con quel tipo, cercata per nome fra tutte: il suo posto non serve saperlo.
 pub fn per_tipo(tipo: &str) -> Option<usize> {
     (0x88..0x5000).step_by(0x48).find_map(|q| di_tipo(q, tipo)).map(|a| a + leggi(a + 0x48))

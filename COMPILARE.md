@@ -39,7 +39,7 @@ cargo test
 cargo build --release
 ```
 
-Il risultato è `target/release/colourful-ascension.exe`.
+Il risultato è `target/release/colourful-ascension.exe`. `build.rs` comprime da solo le due dll (LZMS di Windows, si riaprono durante l'installazione): così lo zip della release resta sotto i 10 MB.
 
 ## Pubblicare una release
 

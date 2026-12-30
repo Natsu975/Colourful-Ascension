@@ -1,12 +1,13 @@
 //! Installatore da doppio clic: trova Daybreak, copia la mod e la aggiunge al profilo .me3 gia' usato per giocare.
+mod apri;
 mod novita;
 use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
 
 const CASA: &str = "Italiano e reliquie";
-/// (dove, dati, si sostituisce se c'e' gia')
+/// (dove, dati, si sostituisce se c'e' gia'). Le .dll sono compresse da build.rs.
 const FILE: [(&str, &[u8], bool); 8] = [
-    ("pannello_reliquie.dll", include_bytes!("../dati/pannello_reliquie.dll"), true),
-    ("skin/dll/skin_personalizzate.dll", include_bytes!("../dati/skin_personalizzate.dll"), true),
+    ("pannello_reliquie.dll", include_bytes!(concat!(env!("OUT_DIR"), "/pannello_reliquie.lzms")), true),
+    ("skin/dll/skin_personalizzate.dll", include_bytes!(concat!(env!("OUT_DIR"), "/skin_personalizzate.lzms")), true),
     ("skin/dll/skin_nuove.txt", include_bytes!("../dati/skin_nuove.txt"), false),
     ("skin/mod/menu/01_071_SkinEditor.gfx", include_bytes!("../dati/01_071_SkinEditor.gfx"), true),
     ("skin/mod/parts/METTI QUI LE SKIN.txt", include_bytes!("../dati/METTI QUI LE SKIN.txt"), false),
@@ -199,11 +200,16 @@ fn installa(d: &Path) -> Result<Vec<String>, String> {
         return Err("non trovo il profilo .me3 di Daybreak in questa cartella".into());
     }
     let male = |p: &Path, e: io::Error| format!("non riesco a scrivere {}: {e}", p.display());
-    // prima le librerie: se il gioco e' aperto ci si ferma qui, senza toccare i profili
+    let mut file = vec![];
     for (dove, dati, sopra) in FILE {
+        let dati = if dove.ends_with(".dll") { apri::apri(dati).ok_or("questo installatore e' rovinato: riscaricalo")? } else { dati.to_vec() };
+        file.push((dove, dati, sopra));
+    }
+    // prima le librerie: se il gioco e' aperto ci si ferma qui, senza toccare i profili
+    for (dove, dati, sopra) in file {
         let p = d.join(CASA).join(dove);
         if sopra || !p.exists() {
-            scrivi(&p, dati).map_err(|e| male(&p, e))?;
+            scrivi(&p, &dati).map_err(|e| male(&p, e))?;
         }
     }
     if !salto(d).map_err(|(p, e)| male(&p, e))? {
@@ -302,5 +308,17 @@ mod prove {
         let t = "xx\"C:\\Giochi\\Città\\Daybreak.me3\"";
         let d: Vec<u8> = [7u8].into_iter().chain(t.encode_utf16().flat_map(|x| x.to_le_bytes())).collect();
         assert!(dal_collegamento(&d).contains(&PathBuf::from("C:\\Giochi\\Città\\Daybreak.me3")));
+    }
+    #[test]
+    fn installazione() {
+        let d = std::env::temp_dir().join(format!("prova-installatore-{}", std::process::id()));
+        fs::create_dir_all(d.join("mod")).unwrap();
+        fs::write(d.join("Daybreak.me3"), "[[natives]]\npath = 'dll/ServerRedirector/cl_server_redirector.dll'\n\n[[packages]]\npath = 'mod'\n").unwrap();
+        assert_eq!(installa(&d).unwrap(), ["Daybreak.me3"]);
+        for (dove, _, _) in FILE {
+            let (p, vero) = (d.join(CASA).join(dove), Path::new("dati").join(Path::new(dove).file_name().unwrap()));
+            assert!(fs::read(&p).unwrap() == fs::read(&vero).unwrap_or_else(|_| fs::read("../arena/catalogo.json").unwrap()), "{dove}");
+        }
+        fs::remove_dir_all(d).unwrap();
     }
 }

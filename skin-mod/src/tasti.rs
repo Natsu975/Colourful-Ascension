@@ -25,7 +25,7 @@ use windows::{
 const R3: u32 = 0x1000;
 const F6: i32 = 0x75;
 /// Tasto della tastiera e tasto del controller nella maschera del pannello.
-const TASTI: [(i32, u32); 14] = [
+const TASTI: [(i32, u32); 19] = [
     (0x26, 1),     // su
     (0x28, 2),     // giu'
     (0x25, 4),     // sinistra
@@ -40,6 +40,12 @@ const TASTI: [(i32, u32); 14] = [
     (0x71, 0x20),  // F2 = RB
     (0x21, 0x40),  // PagSu = LT
     (0x22, 0x80),  // PagGiu' = RT
+    // gli stessi delle altre finestre
+    (0x1b, 0x200), // Esc = B
+    (0x34, 0x400), // 4 = X
+    (0x33, 0x800), // 3 = Y
+    (0x31, 0x40),  // 1 = LT
+    (0x32, 0x80),  // 2 = RT
 ];
 /// Dove il pannello confronta da quanto si tiene R3 (`cmp rax, 399`): con il controller servono tre secondi.
 const SOGLIA: usize = 0x10c04;
@@ -321,6 +327,8 @@ mod prove {
         assert_eq!((s.maschera(false, 1000, f), s.maschera(false, 1000, f6)), (0, 0));
         assert_eq!((s.maschera(true, 1700, f), s.maschera(true, 1700, f6)), (0x100, 0));
         assert_eq!(s.maschera(true, 1900, |t| t == 0x26 || t == 0x51), 0x201);
+        // gli stessi tasti delle altre finestre
+        assert_eq!([0x1b, 0x34, 0x33, 0x31, 0x32].map(|k| s.maschera(true, 1950, |t| t == k)), [0x200, 0x400, 0x800, 0x40, 0x80]);
         CHIEDI.store(true, SeqCst);
         assert_eq!(s.maschera(false, 3000, |_| false), R3);
         assert_eq!(s.maschera(false, 5400, |_| false), R3);

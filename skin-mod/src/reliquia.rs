@@ -942,7 +942,11 @@ impl Schermo for Stato {
         Az::Cerca
     }
     fn inizio(&self) -> Az {
-        if self.quante_righe() > 0 { Az::Riga(0) } else { Az::Posto(0) }
+        // la prima riga che si vede: col mouse l'elenco puo' essere stato fatto scorrere
+        match self.quante_righe() {
+            0 => Az::Posto(0),
+            n => Az::Riga(self.scorri.min(n - 1)),
+        }
     }
 }
 static APERTA: Mutex<Option<Aperta<Stato>>> = Mutex::new(None);
@@ -1123,6 +1127,60 @@ mod prove {
             }
             assert!(tutte.iter().all(|a| viste.contains(a)), "mancano {:?}", tutte.iter().filter(|a| !viste.contains(a)).collect::<Vec<_>>());
         }
+    }
+    /// Lo stesso nelle altre schermate: malus, controllo di tutte e creazione da zero.
+    #[test]
+    fn si_arriva_dappertutto_altrove() {
+        let raggiunge = |s: &mut Stato, dove: &str| {
+            let tutte: Vec<Az> = s.vista().zone.iter().map(|z| z.1).collect();
+            assert!(!tutte.is_empty(), "{dove}");
+            let (mut viste, mut coda, scorri) = (vec![], vec![s.inizio()], s.scorri);
+            while let Some(a) = coda.pop() {
+                if viste.contains(&a) || !tutte.contains(&a) {
+                    continue;
+                }
+                viste.push(a);
+                for v in [fuoco::SU, fuoco::GIU, fuoco::SINISTRA, fuoco::DESTRA] {
+                    (s.fuoco, s.scorri) = (Some(a), scorri);
+                    s.muovi(v);
+                    coda.push(s.fuoco.unwrap());
+                }
+            }
+            s.scorri = scorri;
+            let mancano: Vec<_> = tutte.iter().filter(|a| !viste.contains(a)).collect();
+            assert!(mancano.is_empty(), "{dove}: non si arriva a {mancano:?}");
+        };
+        let mut malus = 0;
+        for fonte in [Fonte::Tastiera, Fonte::Controller] {
+            for (r, b) in buone().into_iter().step_by(40) {
+                let mut s = con(r, b);
+                s.fonte = fonte;
+                raggiunge(&mut s, "reliquia");
+                for p in 0..s.posti().len() {
+                    let mut s = con(r, b);
+                    s.fonte = fonte;
+                    s.usa(Az::Posto(p));
+                    raggiunge(&mut s, "buff");
+                    if let Some(k) = s.scelte().iter().position(|e| s.d.vuole_malus(*e.last().unwrap())) {
+                        s.usa(Az::Riga(k));
+                    }
+                    if s.sch == Sch::Malus {
+                        malus += 1;
+                        raggiunge(&mut s, "malus");
+                    }
+                }
+            }
+            let (r, b) = buone()[0];
+            let mut s = con(r, b);
+            s.fonte = fonte;
+            s.usa(Az::Crea);
+            raggiunge(&mut s, "creazione");
+            let mut s = con(r, b);
+            s.fonte = fonte;
+            s.controllate((0..30).map(|_| Trovata::finta(r, [b[0], b[0], b[0], VUOTO, VUOTO, VUOTO])).collect());
+            raggiunge(&mut s, "controllo");
+        }
+        assert!(malus > 0);
     }
     /// Cambiare colore: stessi effetti, stesso tipo, sempre in regola; e si torna indietro.
     #[test]

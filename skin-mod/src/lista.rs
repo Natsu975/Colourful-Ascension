@@ -1,6 +1,7 @@
 //! Sottosezione del tasto 2: una finestra del gioco (la sua lista di comandi) con la nostra schermata 01_071_SkinEditor.
 //! A sinistra le parti della skin, accanto il selettore di colore.
 use crate::{azione, colore::*, comando, effetti, fuoco, gioco::*, icone, indietro, misure::*, mouse, parti, preset, scena::Pezzo, scrivi, tasti, topo, ui, vesti};
+use crate::finestra::RB;
 use std::{collections::HashMap, ffi::c_void, sync::Mutex, time::Instant};
 
 #[repr(C, align(16))]
@@ -95,6 +96,8 @@ struct Stato {
     /// La tastiera resta nascosta al gioco finche' il tasto indietro non viene lasciato.
     nascosta: bool,
     ps: bool,
+    /// Da che passo si sono aperte le palette col controller: chiudendole si torna li'.
+    ritorno: Option<Passo>,
 }
 /// Posizione del selettore quando la parte e' originale: luminosita' a meta'.
 const SPENTO: (f32, f32, f32) = (0.0, 0.0, 0.5);
@@ -134,6 +137,7 @@ static STATO: Mutex<Stato> = Mutex::new(Stato {
     lettere: fuoco::Tasti::nuovi(),
     nascosta: false,
     ps: false,
+    ritorno: None,
 });
 
 /// Durata del passaggio da una vista all'altra, in secondi.
@@ -309,13 +313,18 @@ impl Stato {
         self.codice = None;
         self.ridisegna = true;
         if self.pad {
-            // col riquadro si arriva subito alle palette, e chiudendole si torna al loro tasto
-            self.passo = Passo::Colori;
+            // col riquadro si arriva subito alle palette, e chiudendole si torna al loro tasto o al passo di prima
+            let prima = std::mem::replace(&mut self.passo, Passo::Colori);
+            let ritorno = std::mem::replace(&mut self.ritorno, Some(prima).filter(|p| self.vista == PALETTE && *p != Passo::Colori));
             self.sotto = None;
             if self.vista == PALETTE {
                 self.zona = Zona::Variante(self.in_uso().unwrap_or(0));
             } else if self.da == PALETTE {
                 self.zona = if self.vista == BASE { Zona::Palette } else { Zona::Selettore };
+                if let Some(p) = ritorno.filter(|_| self.vista == BASE) {
+                    // nelle palette si puo' essere passati a una categoria con una sezione sola: li' la lista non serve
+                    self.vai(if self.voci().len() > 1 { p } else { Passo::Categorie });
+                }
             }
         } else {
             self.sotto = None;
@@ -625,13 +634,14 @@ impl Stato {
         self.voci().iter().position(|i| *i == self.attiva).map(|k| k + t.len()).or(t.iter().position(|x| x.0 == self.attiva)).unwrap_or(0)
     }
     /// Dove puo' andare il riquadro del controller nel passo in cui si e'; nella lista si scorre e basta.
-    /// Con le palette aperte la lista non c'e' e ai tastini si arriva da qui.
+    /// Con le palette aperte la lista non c'e' e ai tastini si arriva da qui. Dalle categorie si sale ai due tasti in alto.
     fn mete(&self) -> Vec<(Option<usize>, Zona, Riquadro)> {
         let mut v = vec![];
         if self.passo == Passo::Categorie || self.vista == PALETTE {
             v.extend(self.tastini().iter().enumerate().map(|(i, x)| (Some(i), Zona::Niente, x.2)));
         }
         if self.passo == Passo::Categorie {
+            v.extend(self.zone().into_iter().filter(|x| matches!(x.0, Zona::Selettore | Zona::Palette)).map(|(z, r, _)| (None, z, r)));
             return v;
         }
         let usati = parti::usati(&self.skin).len();
@@ -741,9 +751,9 @@ impl Stato {
             self.ridisegna = true;
         }
     }
-    /// Un fotogramma di tastiera. Col mouse Q chiude la finestra, come prima; F1 e F2 qui non fanno niente.
+    /// Un fotogramma di tastiera. Col mouse Q chiude la finestra, come prima; F2 apre le palette, F1 qui non fa niente.
     fn da_lettere(&mut self, mut m: fuoco::Mossa, dt: f32) -> fuoco::Mossa {
-        const VALGONO: u32 = fuoco::SU | fuoco::GIU | fuoco::SINISTRA | fuoco::DESTRA | fuoco::A | fuoco::B | fuoco::X | fuoco::Y;
+        const VALGONO: u32 = fuoco::SU | fuoco::GIU | fuoco::SINISTRA | fuoco::DESTRA | fuoco::A | fuoco::B | fuoco::X | fuoco::Y | RB;
         m.tasti &= if self.pad { VALGONO } else { VALGONO & !fuoco::B };
         if !m.niente() {
             self.passa_a(true);
@@ -774,12 +784,16 @@ impl Stato {
             return self.indietro();
         }
         if m.tasti & fuoco::A != 0 {
-            if self.passo == Passo::Colori {
+            if self.passo == Passo::Colori || self.zona != Zona::Niente {
                 self.usa(self.zona);
             } else {
                 self.avanti();
             }
             return;
+        }
+        // da ogni passo, come i menu dell'arena
+        if m.tasti & RB != 0 {
+            return self.apri(PALETTE);
         }
         if self.passo != Passo::Colori {
             return;
@@ -807,7 +821,7 @@ impl Stato {
     /// Si e' mosso il mouse o premuto un tasto: comanda di nuovo il puntatore.
     fn lascia_controller(&mut self) {
         if std::mem::replace(&mut self.pad, false) {
-            (self.sotto, self.zona, self.ridisegna) = (None, Zona::Niente, true);
+            (self.sotto, self.zona, self.ridisegna, self.ritorno) = (None, Zona::Niente, true, None);
             self.scorri = self.scorri.min(self.voci().len().saturating_sub(self.posti()));
             self.avviso.clear();
             scrivi("[menu] comandi: mouse");
@@ -826,6 +840,7 @@ impl Stato {
             _ => ("A", if indietro::pronto() { "B" } else { n.lb }),
         };
         match (self.passo, self.zona) {
+            (Passo::Categorie, Zona::Selettore | Zona::Palette) => format!("{a}: apri"),
             (Passo::Categorie, _) => format!("{a}: apri la categoria"),
             (Passo::Parti, _) => format!("{a}: scegli il colore   {b}: indietro"),
             (_, Zona::Casella(_) | Zona::Preset(_)) => format!("{a}: usa   {x}: salva qui   {b}: indietro"),
@@ -970,6 +985,11 @@ impl Stato {
             q.cornice(cornice, BOTTONE, Some(r));
             q.metti(icona, r[0] + 28.0, r[1] + r[3] / 2.0);
             q.scritta(testo, r[0] + 48.0, r[1] + 8.0, scritta);
+        }
+        if self.pad {
+            // il tasto che le apre da ogni passo
+            let t = q.0.iter_mut().find(|e| e.nome == "TPal").and_then(|e| e.testo.as_mut());
+            t.into_iter().for_each(|t| *t = format!("{t} ({})", self.nomi().rb));
         }
         let ([ax, ay, aw], [bx, by, bw]) = (fra(PARTI, p), fra(TITOLO, p));
         let [ux, uy] = fra(TUSATI, p);
@@ -1607,13 +1627,18 @@ mod prove {
                         s.dentro = if passo == Passo::Categorie { s.parti[x.3].gruppo } else { 'T' };
                         premi(&mut s, v);
                         assert_eq!(s.passo, passo);
-                        assert_eq!(passo == Passo::Colori, s.sotto.is_none(), "{passo:?} {:?}", s.sotto);
+                        // senza voce scelta il riquadro sta su un tasto: ai colori, o sui due in alto dalle categorie
+                        assert_eq!(s.zona != Zona::Niente, s.sotto.is_none(), "{passo:?} {:?}", s.sotto);
+                        assert!(passo != Passo::Colori || s.sotto.is_none());
                         coda.push(qui(&s));
                     }
                 }
                 let voce = |n: usize| viste.iter().any(|x| x.1 == Some(n));
                 match passo {
-                    Passo::Categorie => assert!((0..4).all(voce) && !voce(4)),
+                    Passo::Categorie => {
+                        assert!((0..4).all(voce) && !voce(4));
+                        assert!([Zona::Selettore, Zona::Palette].iter().all(|z| viste.iter().any(|x| x.2 == *z)));
+                    }
                     Passo::Parti => assert!((4..25).all(voce) && !(0..4).any(voce) && !voce(25)),
                     Passo::Colori => {
                         for z in (0..preset::QUANTI).map(Zona::Preset).chain((0..16).map(Zona::Casella)).chain([Zona::Selettore, Zona::Palette, Zona::Originale, Zona::Tutto, Zona::Barra, Zona::Lucida]) {
@@ -1835,7 +1860,7 @@ mod prove {
             for _ in 0..600 {
                 match caso(10) {
                     0..=3 => {
-                        let m = fuoco::Mossa { tasti: 1 << [0, 1, 2, 3, 4, 8, 9, 10, 11][caso(9)], ..Default::default() };
+                        let m = fuoco::Mossa { tasti: 1 << [0, 1, 2, 3, 4, 5, 8, 9, 10, 11][caso(10)], ..Default::default() };
                         if caso(2) == 0 {
                             s.da_lettere(m, 0.02);
                         } else {
@@ -1893,7 +1918,7 @@ mod prove {
                             let k = s.sotto.unwrap() - s.tastini().len();
                             assert!(voci[k] == s.attiva && k >= s.scorri && k < s.scorri + s.posti(), "riga {k} {} {}", s.scorri, s.posti());
                         }
-                        Passo::Categorie => assert!(s.sotto.unwrap() < s.tastini().len()),
+                        Passo::Categorie => assert!(s.sotto.map_or(matches!(s.zona, Zona::Selettore | Zona::Palette), |n| n < s.tastini().len() && s.zona == Zona::Niente)),
                         Passo::Colori => assert!((s.sotto.is_none() || s.vista == PALETTE) && (matches!(s.zona, Zona::Usato(_)) || s.mete().iter().any(|m| (m.0, m.1) == (s.sotto, s.zona))), "{:?}", s.zona),
                     }
                 }
@@ -2017,6 +2042,67 @@ mod prove {
         premi(&mut s, B);
         assert_eq!(s.passo, Passo::Parti);
         parti::sostituisci("prova muro", &Default::default());
+        di_prova(&mut s, "");
+        s.parti.clear();
+    }
+    /// Dalle categorie e dalla lista si arriva alle palette, col controller e con la tastiera, e chiudendole si torna li'.
+    #[test]
+    fn palette_da_ogni_passo() {
+        use fuoco::*;
+        let mut s = STATO.lock().unwrap();
+        for tastiera in [false, true] {
+            for skin in ["prova da ogni passo", ui::SKIN] {
+                di_prova(&mut s, skin);
+                if skin == ui::SKIN {
+                    s.parti = ui::sezioni();
+                    s.apri_parte(0);
+                }
+                let premi = |s: &mut Stato, t: u32| {
+                    let m = Mossa { tasti: t, ..Default::default() };
+                    if tastiera { s.da_lettere(m, 0.02); } else { s.controller(m, 0.02) }
+                    s.anima(1.0);
+                };
+                // coi soli versi: dai tastini si sale ai due tasti in alto e si ridiscende
+                premi(&mut s, DESTRA);
+                premi(&mut s, SINISTRA);
+                assert_eq!((s.passo, s.sotto), (Passo::Categorie, Some(0)));
+                for _ in 0..4 {
+                    premi(&mut s, SU);
+                }
+                assert_eq!((s.passo, s.sotto), (Passo::Categorie, None));
+                assert_eq!(s.zona, Zona::Palette);
+                premi(&mut s, DESTRA);
+                assert_eq!(s.zona, Zona::Selettore);
+                premi(&mut s, SINISTRA);
+                assert_eq!(s.zona, Zona::Palette);
+                premi(&mut s, GIU);
+                assert!(s.sotto.is_some() && s.zona == Zona::Niente);
+                premi(&mut s, SU);
+                premi(&mut s, A);
+                assert!(s.vista == PALETTE && matches!(s.zona, Zona::Variante(_)));
+                premi(&mut s, B);
+                assert_eq!((s.vista, s.passo), (BASE, Passo::Categorie));
+                // col suo tasto, da ogni passo e ritorno
+                for passo in [Passo::Categorie, Passo::Parti, Passo::Colori] {
+                    for chiude in [B, RB] {
+                        s.vai(passo);
+                        premi(&mut s, RB);
+                        assert!(s.vista == PALETTE && s.passo == Passo::Colori && matches!(s.zona, Zona::Variante(_)), "{passo:?}");
+                        premi(&mut s, chiude);
+                        assert_eq!((s.vista, s.passo), (BASE, passo));
+                    }
+                }
+                // il tasto si legge sul pulsante, e col mouse no
+                let scritta = |s: &Stato| s.quadro().0.into_iter().find(|e| e.nome == "TPal").unwrap().testo.unwrap();
+                assert_eq!(scritta(&s), if tastiera { "Palette (F2)" } else { "Palette (RB)" });
+                // la scritta piu' lunga sta nel suo spazio (180 punti, carattere alto 18)
+                (s.vista, s.ps) = (PALETTE, true);
+                assert!(scritta(&s).starts_with("Chiudi palette (") && crate::finestra::largo(&scritta(&s), 18.0) < 176.0);
+                (s.vista, s.ps) = (BASE, false);
+                s.lascia_controller();
+                assert_eq!(scritta(&s), "Palette");
+            }
+        }
         di_prova(&mut s, "");
         s.parti.clear();
     }

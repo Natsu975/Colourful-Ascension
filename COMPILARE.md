@@ -39,6 +39,14 @@ cargo test
 cargo build --release
 ```
 
+Il risultato è `target/release/colourful-ascension.exe`.
+
+## Pubblicare una release
+
+- L'etichetta è la versione scritta in `installatore/Cargo.toml` (es. `v1.11.0`): la legge l'aggiornamento automatico.
+- Rinomina il programma in `Colourful Ascension.exe` e mettilo, da solo, in `Colourful.Ascension.zip`: è l'unico file da allegare.
+- Chi aggiorna da una versione vecchia tiene il nome del file che ha già.
+
 ## Prima di modificare
 
 Scarica sempre l'ultima versione con `git pull`. Gli indirizzi di memoria nel codice valgono per la versione del gioco 1.03.3: dopo un aggiornamento vanno ricontrollati.

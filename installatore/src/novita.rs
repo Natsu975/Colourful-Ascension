@@ -66,6 +66,7 @@ fn ultima() -> Option<Nuova> {
     let r = curl().args(["-s", "--max-time", "20", ULTIMA]).output().ok().filter(|r| r.status.success())?;
     leggi(&String::from_utf8_lossy(&r.stdout))
 }
+/// Il nome resta quello di prima: chi aggiorna da una versione vecchia ha scaricato qui, e la nuova deve ripulire.
 fn appoggio() -> PathBuf {
     env::temp_dir().join("installa-skin-nightreign")
 }
@@ -183,9 +184,9 @@ mod prove {
         let t = format!(r#"{{"tag_name": "v9.1.0", "body": "finto \"tag_name\": \"v0\" e \"assets\": []", "assets": [
             {{"name": "note.txt", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/note.txt"}},
             {{"name": "vecchio.zip", "digest": null, "browser_download_url": "https://github.com/x/vecchio.zip"}},
-            {{"name": "Installa.zip", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/Installa.zip"}}]}}"#);
-        assert_eq!(leggi(&t), Some(Nuova { versione: "v9.1.0".into(), zip: "https://github.com/x/Installa.zip".into(), impronta: sha }));
-        assert_eq!(leggi(&t.replace("https://github.com/x/Installa", "https://altrove.example/Installa")), None);
+            {{"name": "Colourful.Ascension.zip", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/Colourful.Ascension.zip"}}]}}"#);
+        assert_eq!(leggi(&t), Some(Nuova { versione: "v9.1.0".into(), zip: "https://github.com/x/Colourful.Ascension.zip".into(), impronta: sha }));
+        assert_eq!(leggi(&t.replace("https://github.com/x/Colourful", "https://altrove.example/Colourful")), None);
         assert_eq!(leggi(&t.replace("sha256:", "md5:")), None);
         assert!(leggi("{\"message\":\"Not Found\"}").is_none() && leggi("").is_none());
     }
@@ -197,7 +198,7 @@ mod prove {
     fn scambio_e_ritorno() {
         let d = env::temp_dir().join(format!("prova-scambio-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
-        let (io, nuovo) = (d.join("Installa skin.exe"), d.join("nuovo.exe"));
+        let (io, nuovo) = (d.join("Colourful Ascension.exe"), d.join("nuovo.exe"));
         fs::write(&io, "prima").unwrap();
         assert!(!scambia(&io, &nuovo) && fs::read(&io).unwrap() == b"prima" && !vecchio(&io).exists());
         fs::write(&nuovo, "dopo").unwrap();

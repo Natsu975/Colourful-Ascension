@@ -83,11 +83,13 @@ Dal menu di pausa, premi **4**.
 
 Servono il gioco, me3 e Daybreak già installati.
 
-1. Scarica `Installa.skin.Nightreign.zip` dalla pagina **Releases** ed estrai il file.
-2. Chiudi il gioco e fai doppio clic su `Installa skin Nightreign.exe`.
+1. Scarica `Colourful.Ascension.zip` dalla pagina **Releases** ed estrai il file.
+2. Chiudi il gioco e fai doppio clic su `Colourful Ascension.exe`.
 3. Avvia il gioco con lo stesso collegamento di prima.
 
-**Per aggiornare** basta riaprire lo stesso `Installa skin Nightreign.exe` a gioco chiuso *(dalla 1.7.2)*: se qui c'è una versione nuova la scarica, controlla che il file sia integro, prende il suo posto e la installa. Non lascia zip né file vecchi. Senza rete installa la versione che ha dentro.
+Fino alla 1.10.0 i due file si chiamano `Installa.skin.Nightreign.zip` e `Installa skin Nightreign.exe`: è lo stesso programma.
+
+**Per aggiornare** basta riaprire lo stesso programma a gioco chiuso *(dalla 1.7.2)*: se qui c'è una versione nuova la scarica, controlla che il file sia integro, prende il suo posto e la installa. Non lascia zip né file vecchi. Senza rete installa la versione che ha dentro.
 
 L'installatore trova da solo la cartella di Daybreak. Non tocca i salvataggi e tiene una copia del profilo originale (`.me3.originale`). Il file non è firmato, quindi Windows può mostrare un avviso.
 

@@ -263,6 +263,7 @@ static UNA: Mutex<()> = Mutex::new(());
 /// `menu`: la finestra del gioco con l'elenco. Ci mette circa mezzo secondo: non va chiamata dal thread del gioco.
 pub fn cerca(menu: usize, dove: Dove) -> Result<Trovata, String> {
     let _una = UNA.lock().unwrap_or_else(|x| x.into_inner());
+    MENU_APERTO.store(menu, SeqCst);
     let tutte = zone();
     let codice = match dove {
         Dove::Slot(c) => c,
@@ -322,6 +323,50 @@ fn metti(a: usize, id: u32, b: &Buff) -> bool {
     let i = id | 0x8000_0000;
     scrivi(a + 12, &[i, i]) && scrivi(a + 24, &b[..3]) && scrivi(a + 64, &b[3..])
 }
+/// Ultimo menu in cui si e' cercata una reliquia.
+static MENU_APERTO: AtomicUsize = AtomicUsize::new(0);
+/// Una voce dell'elenco che mostra la reliquia di prima diventa quella nuova: tipo, disegno, e i buff e malus se ci sono. Restituisce
+/// le parole da riscrivere. Si cambia solo quello che era uguale a prima.
+fn voce_nuova(v: &[u32], codice: u32, da: (u32, &Buff, u32), a: (u32, &Buff, u32)) -> Vec<(usize, u32)> {
+    if v.get(0x58 / 4) != Some(&codice) || v[0x54 / 4] != da.0 | 0x8000_0000 {
+        return vec![];
+    }
+    let mut n = v.to_vec();
+    n.iter_mut().for_each(|x| match *x {
+        x_ if x_ == da.0 | 0x8000_0000 => *x = a.0 | 0x8000_0000,
+        x_ if x_ == da.2 && da.2 >= 19000 => *x = a.2,
+        _ => {}
+    });
+    for (prima, dopo) in [(&da.1[..3], &a.1[..3]), (&da.1[3..], &a.1[3..])] {
+        // tre posti vuoti si trovano dappertutto: non dicono niente
+        for i in (0..v.len() - 2).filter(|i| v[*i..i + 3] == *prima && !prima.iter().all(|e| crate::reliquie::vuoto(*e))) {
+            n[i..i + 3].copy_from_slice(dopo);
+        }
+    }
+    (0..v.len()).filter(|i| n[*i] != v[*i]).map(|i| (i, n[i])).collect()
+}
+/// Il menu ha copie sue delle reliquie, e finche' non le rifa' mostra quella di prima: due buff e la forma vecchia. Si aggiornano nelle
+/// griglie del menu aperto, riconosciute come quando si cerca il cursore. Quante voci e quante parole.
+fn aggiorna_elenco(menu: usize, t: &Trovata, id: u32, b: &Buff) -> (usize, usize) {
+    let disegno = |id: u32| dati().and_then(|d| d.rel(id)).map_or(0, |r| r.icona as u32);
+    let mut d = vec![0u8; MENU];
+    let l = (0..MENU).step_by(0x1000).take_while(|o| copia(menu + o, &mut d[*o..o + 0x1000]) == 0x1000).count() * 0x1000;
+    let (mut voci, mut parole) = (0, 0);
+    for c in cursori(menu, &d[..l], l).iter().filter(|c| sotto(c).is_some()) {
+        let inizio = leggi(leggi(leggi(c.0 + 0x694) + 0x1f0) + 0x18);
+        for k in 0..c.1 {
+            let a = inizio + k * PASSO;
+            if (leggi(a + 0x54) >> 32) as u32 != t.codice {
+                continue;
+            }
+            let v: Vec<u32> = blocco(a, PASSO / 8).iter().flat_map(|x| [*x as u32, (*x >> 32) as u32]).collect();
+            let nuove = voce_nuova(&v, t.codice, (t.id, &t.b, disegno(t.id)), (id, b, disegno(id)));
+            parole += nuove.iter().filter(|(i, x)| scrivi_memoria(a + 4 * i, &x.to_le_bytes()).is_ok()).count();
+            voci += !nuove.is_empty() as usize;
+        }
+    }
+    (voci, parole)
+}
 /// Scrive solo combinazioni in regola, e solo se la reliquia e' ancora come quando e' stata letta.
 /// `calici`: serve solo per cambiare colore.
 pub fn salva(t: &Trovata, id: u32, b: &Buff, calici: Option<&HashSet<u32>>) -> Result<(), &'static str> {
@@ -344,6 +389,8 @@ pub fn salva(t: &Trovata, id: u32, b: &Buff, calici: Option<&HashSet<u32>>) -> R
         ok &= metti(*a, id, b);
     }
     if ok && tutti(t, id, b) {
+        let (voci, parole) = aggiorna_elenco(MENU_APERTO.load(SeqCst), t, id, b);
+        crate::scrivi(&format!("[reliquie] elenco del menu: {voci} voci aggiornate, {parole} parole"));
         return Ok(());
     }
     for a in &t.originali {
@@ -515,6 +562,14 @@ mod prove {
             p32(a + 8, codice(i));
             metti(a, *id, b);
         }
+        // in ogni voce, piu' avanti, il disegno e i buff, come li potrebbe tenere il menu
+        let disegno = |id: u32| d.rel(id).unwrap().icona as u32;
+        for (i, (id, b)) in rr.iter().enumerate() {
+            p32(elenco + i * PASSO + 0x100, disegno(*id));
+            (0..3).for_each(|k| p32(elenco + i * PASSO + 0x120 + 4 * k, b[k]));
+        }
+        let voce = |i: usize| -> Vec<usize> { blocco(elenco + i * PASSO, PASSO / 8) };
+        let voci: Vec<_> = (0..rr.len()).map(voce).collect();
         let t = cerca(m, Dove::Lista).unwrap();
         assert_eq!((t.codice, t.id, t.b, &t.originali[..]), (codice(quale), rr[quale].0, rr[quale].1, &[veri + quale * 0x100][..]));
         // sugli slot conta il codice dello slot, non il cursore della lista
@@ -530,6 +585,11 @@ mod prove {
         let (id, b) = d.sistema(t.id, &y).unwrap();
         salva(&t, id, &b, None).unwrap();
         assert_eq!(cerca(m, Dove::Lista).unwrap(), t.cambiata(id, b));
+        // anche l'elenco del menu mostra subito quella nuova, e solo quella
+        let e = elenco + quale * PASSO;
+        assert_eq!((leggi(e + 0x54) as u32, leggi(e + 0x100) as u32), (id | 0x8000_0000, disegno(id)));
+        assert_eq!([0, 1, 2].map(|k| leggi(e + 0x120 + 4 * k) as u32), b[..3]);
+        assert!((0..rr.len()).filter(|i| *i != quale).all(|i| voce(i) == voci[i]));
         for (i, (id, b)) in rr.iter().enumerate().filter(|(i, _)| *i != quale) {
             assert_eq!(originale(veri + i * 0x100), Some((codice(i), *id, *b)), "le altre non si toccano");
         }

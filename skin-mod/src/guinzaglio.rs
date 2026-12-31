@@ -17,6 +17,10 @@ const COMINCIA: (usize, u16) = (0x4c, 60);
 /// tondo e vuoto non serve altro, e non si resta fermi se la strada non si trova.
 const DRITTO: usize = 0x61;
 
+/// Le menti di Helen, Frederick e Sebastian, gli spiriti della Rediviva. Vedono a 25 metri, cominciano a 15 e in 3 secondi si
+/// scordano chi li ha colpiti: in un piano largo restavano fermi, e si muovevano solo un attimo dopo ogni colpo.
+pub const SPIRITI: [i32; 9] = [137030000, 137030010, 137030020, 143400000, 143400010, 143400020, 149610000, 149610010, 149610020];
+
 fn intero(r: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([r[o], r[o + 1]])
 }
@@ -61,7 +65,7 @@ impl Sciolti {
                 scrivi(&format!("[guinzaglio] {m}: {e}"));
             }
         }
-        scrivi(&format!("[guinzaglio] sciolti {} boss su {}{}: {}", fatte.len(), menti.len(), if dritti { ", vanno dritti" } else { "" }, fatte.join(", ")));
+        scrivi(&format!("[guinzaglio] sciolti {} su {}, spiriti della Rediviva compresi{}: {}", fatte.len(), menti.len(), if dritti { ", vanno dritti" } else { "" }, fatte.join(", ")));
         s
     }
     fn rimetti(&self) {

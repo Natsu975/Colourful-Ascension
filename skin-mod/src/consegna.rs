@@ -148,6 +148,10 @@ unsafe extern "system" fn giro(a: usize) -> usize {
     if RIALZA.load(SeqCst) && GIRI.fetch_add(1, SeqCst) % 60 == 0 {
         let _ = catch_unwind(|| grazia());
     }
+    static PROVA: AtomicU32 = AtomicU32::new(0);
+    if PROVA.fetch_add(1, SeqCst) % 4 == 0 {
+        let _ = catch_unwind(|| crate::straforte::giro(leggi(leggi(rva(DATI)) + 8), leggi(leggi(rva(MONDO)) + 0x174e8)));
+    }
     r
 }
 static GIRI: AtomicU32 = AtomicU32::new(0);

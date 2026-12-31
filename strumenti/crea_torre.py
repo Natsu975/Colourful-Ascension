@@ -11,6 +11,7 @@ Fa torre/ e, in solo/, la rete di camminata e gli indici del gioco com'erano: la
 quindi quelli di solo/ vanno anche in skin/mod/map/m13/m13_20_00_00 (il gparam in skin/mod/param/drawparam). Vale da soli e in gruppo."""
 import math, os, struct, sys
 import crea_boss_rush as R
+import evocatori
 from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, fine_se, flag, i, se_acceso_salta, se_spento_salta
 from crea_boss_rush import smonta, monta, cambia, comune, passaggio, SEMPRE_SPENTO, BASTA
 MAPPA, EVENTI, NVA, NVM, LUCI = (('m13_20_00_00' + x) for x in ('.msb.dcx', '.emevd.dcx', '.nva.dcx', '.nvmhktbnd.dcx', '_0000.btl.dcx'))
@@ -69,7 +70,7 @@ for k in range(9):
     f = k // 3
     # fuori dall'acqua, dalla parte da cui si esce
     qui = [(R.POTENZIAMENTI, giro(ESCE[f] - 14, 10.0, TERRA + 0.05, f)), (R.ARMI, giro(ESCE[f] + 14, 10.0, TERRA + 0.05, f))]
-    if k == 8:
+    if k % 3 == 2:
         qui.append((R.POTENZIAMENTI, giro(ESCE[f], 11.5, TERRA + 0.05, f)))
     PREMI.append([])
     for scheda, posto in qui:
@@ -112,15 +113,15 @@ ARREDI = {
                 ('AEG355_061', 0.7, 3.0, 0.2)),
 }
 # e una cosa grande in un arco si' e uno no: grandezza (larghezza, altezza, profondita'), quanto sta staccata dal muro, quanto va
-# alzata, quanto va girata. La lava cola dal muro e finisce su uno scoglio; non fa danno e non arriva dove si combatte
+# alzata, quanto va girata. Tutte coi piedi per terra: la lava che colava dal muro era un nastro piatto tagliato dalle cornici
 GRANDI = {
-    'fuoco': (('AEG557_202', (1.0, 0.13, 0.7), -1.2, 14.73, 110), ('AEG552_021', (0.33, 0.5, 0.33), 0.4, -0.1, 90)),
+    'fuoco': (('AEG360_057', (1.2,) * 3, 2.4, 0.1, 180),),
     'sacro': (('AEG007_310', (0.85,) * 3, 2.8, 0.0, 180),),
     'cristallo': (('AEG004_386', (1.1,) * 3, 2.6, 0.6, 180),),
     'morte': (('AEG352_072', (0.95,) * 3, 2.2, 0.4, 180),),
     'natura': (('AEG001_421', (0.7,) * 3, 2.5, 0.3, 180),),
     'guerra': (('AEG352_033', (0.62,) * 3, 2.0, 1.0, 180),),
-    'fulmine': (('AEG355_068', (1.3,) * 3, 2.0, 1.4, 180), ('AEG399_600', (1.5,) * 3, 2.0, 0.6, 180)),
+    'fulmine': (('AEG355_068', (1.3,) * 3, 2.0, 0.2, 180), ('AEG399_600', (1.5,) * 3, 2.0, 0.6, 180)),
 }
 # il laghetto nella conca in mezzo: solo da vedere, ai piedi. Dove c'e' il fuoco e' asciutta; dove c'e' la morte e' torbida
 PELO = -1.06
@@ -134,8 +135,9 @@ ARCHI = (34, 50, 66, 82, 98, 114, 130, 146)
 # chi ha una fiamma sua: si accende da sola col numero 0 al posto di -1 (a 0x1c dei dati dell'oggetto). Le fiamme colorate della
 # torre vera (807650-807659) stanno in SfxBnd_CommonEffects_dlc01, e nel Colosseo non si vedevano
 ACCESI = ('AEG361_532', 'AEG360_057', 'AEG003_071', 'AEG350_325', 'AEG350_350', 'AEG023_862')
-# in cima la porta del Signore della Notte, avvolta dalla sua melma: pezzi veri di quella del giorno 3. Davanti a un portale
-IN_CIMA = [(m, 0.8, (-12.68, 101.9, -59.67, -168.0)) for m in ('AEG576_400', 'AEG576_401')]
+# in cima la porta del Signore della Notte, avvolta dalla sua melma: pezzi veri di quella del giorno 3. Davanti a un portale. Un po' sotto
+# il pavimento: i battenti sono staccati da terra e si vedeva la fessura
+IN_CIMA = [(m, 0.8, (-12.68, 101.4, -59.67, -168.0)) for m in ('AEG576_400', 'AEG576_401')]
 
 
 def arredi():
@@ -147,7 +149,7 @@ def arredi():
             for j, a in enumerate(ENTRA[f] + v * g for v in (1, -1) for g in ARCHI):
                 if j % 2 == 0:
                     grandi = GRANDI[tema]
-                    for m, scala, stacco, su, gira in grandi if tema == 'fuoco' else grandi[j // 2 % len(grandi)::len(grandi)]:
+                    for m, scala, stacco, su, gira in grandi[j // 2 % len(grandi)::len(grandi)]:
                         x, y, z, g = giro(a, 33.4 - stacco, TERRA + su, f)
                         yield m, (x, y, z, g + gira), scala, k
                         k += 1
@@ -383,6 +385,45 @@ def zone(Z):
     Z[k] = bytes(x)
 
 
+# a ogni piano un mercante diverso. Al primo quello di sempre (un oggetto, col personaggio invisibile che parla), al secondo il
+# mercante nomade, al terzo la piccola giara della Rotonda: modello, mente, scheda, animazione da seduti ed effetto, come nelle
+# mappe del gioco (m32_00 e m10_00). Merce e dialoghi restano quelli del piano
+CHI_VENDE = {MERCANTI[1]: ('c3200', 32000000, 32000000, 702, 99000), MERCANTI[2]: ('c4491', 1, 44910000, 30016, 0)}
+
+
+def venditori(b):
+    testa, S = smonta(b)
+    T = sezioni(S)
+    M, P = T['MODEL_PARAM_ST'], T['PARTS_PARAM_ST']
+    nomi, spostati = [nome(x) for x in M], 0
+    for k, x in enumerate(P):
+        x = bytearray(x)
+        c = ig(x, qg(x, 96))
+        if c in CHI_VENDE:
+            modello, mente, scheda, posa, effetto = CHI_VENDE[c]
+            d, q, vecchio = qg(x, 104), nomi.index(modello), ig(x, 20)
+            assert nome(x)[:5] == 'c1000' and struct.unpack_from('<2i', x, d + 8) == (1, 10000000) and struct.unpack_from('<3i', x, d + 56) == (-1, -65281, 0)
+            struct.pack_into('<2i', x, d + 8, mente, scheda)
+            struct.pack_into('<i', x, d + 56, posa)
+            struct.pack_into('<i', x, d + 64, effetto)
+            struct.pack_into('<i', x, 20, q)
+            for j, piu in ((q, 1), (vecchio, -1)):
+                m = bytearray(M[j])
+                struct.pack_into('<i', m, 24, ig(m, 24) + piu)
+                M[j] = bytes(m)
+            x = cambia(x, nome(x), modello + nome(x)[5:])
+        elif c in OGG_MERCANTI[1:]:
+            # l'oggetto resta, per gli eventi che lo accendono, ma sotto terra
+            struct.pack_into('<f', x, 36, -250.0)
+            spostati += 1
+        P[k] = bytes(x)
+    assert spostati == 2 and {nome(x)[:5] for x in P if ig(x, qg(x, 96)) in CHI_VENDE} == {v[0] for v in CHI_VENDE.values()}
+    assert len({nome(x) for x in P}) == len(P)
+    r = monta(testa, S)
+    assert monta(*smonta(r)) == r
+    return r
+
+
 def eventi(d, func, m12):
     """Dagli eventi del Colosseo con un boss solo ai tre piani, e in cima il passaggio dal Signore."""
     E = d.E
@@ -405,7 +446,8 @@ def eventi(d, func, m12):
     se = lambda g, si, n: i(3, 0, (g & 255, si, 0, 0), n)
     # il primo che arriva fa partire tutto il gruppo: gli altri vedono spegnersi la tregua
     arrivati = lambda z: [sta(255, 1, z), se(255, 0, TREGUA), i(0, 0, (0, 1, 255, 0))]
-    bottega = lambda f, si: [*mostra(MERCANTI[f], si), *oggetto(OGG_MERCANTI[f], si), *mostra(TAVOLI[f], si), *oggetto(OGG_TAVOLI[f], si)]
+    # chi e' in carne e ossa non si puo' ferire, come alla Rotonda
+    bottega = lambda f, si: [*mostra(MERCANTI[f], si), *[i(2004, 15, c, 1) for c in (MERCANTI[f],) if si and c in CHI_VENDE], *oggetto(OGG_MERCANTI[f], si), *mostra(TAVOLI[f], si), *oggetto(OGG_TAVOLI[f], si)]
     L = [q for f in range(3) for q in bottega(f, 0)]
     for f in range(3):
         L += [i(2009, 12, OGG_GRAZIE[f], 0, 5.0), comune(f, 90015004, OGG_GRAZIE[f], GRAZIE[f])]
@@ -656,8 +698,12 @@ def crea(gioco, daybreak, orig, prova, uscita):
     m = base(apri(os.path.join(prova, 'map/mapstudio', MAPPA), OO), apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO))
     # solo per copiare le righe dei modelli degli arredi e della porta in cima
     altre = [van(f) for f in MODELLI_DA] + [apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO)]
-    pronta = mappa(m, van('m60_45_36_40.msb.dcx'), altre)
-    fatti = {MAPPA: pronta, EVENTI: eventi(Eventi(apri(os.path.join(prova, 'event', EVENTI), OO)), func, m12e).scrivi()}
+    m12m, del_colosseo = altre[-1], lambda: Eventi(apri(os.path.join(prova, 'event', EVENTI), OO))
+    coi_suoi = lambda d, boss, comincia: evocatori.eventi(d, boss, comincia, daybreak, OO).scrivi()
+    fatti = {MAPPA: venditori(evocatori.mappa(mappa(m, van('m60_45_36_40.msb.dcx'), altre), m12m, [v[0] for v in CHI_VENDE.values()])),
+             EVENTI: coi_suoi(eventi(del_colosseo(), func, m12e), BOSS, (R.INIZIO, *CADUTI[:-1]))}
+    # anche al Colosseo con un boss solo
+    solo = {MAPPA: evocatori.mappa(apri(os.path.join(prova, 'map/mapstudio', MAPPA), OO), m12m), EVENTI: coi_suoi(del_colosseo(), BOSS[:1], (R.INIZIO,))}
     fatti[NVA], fatti[NVM] = reti(van(NVA), van(NVM), van('m60_45_36_40.nvmhktbnd.dcx'))
     della_torre = van('m60_45_36_40_0000.btl.dcx')
     fatti[LUCI] = luci(della_torre, True)
@@ -670,6 +716,8 @@ def crea(gioco, daybreak, orig, prova, uscita):
         open(p, 'wb').write(chiudi(d, OO))
         assert apri(p, OO) == d
         print(f, os.path.getsize(p))
+    for f, d in solo.items():
+        open(os.path.join(uscita, 'solo', f), 'wb').write(chiudi(d, OO))
     for f in COLLISIONI:
         b = open(os.path.join(orig, 'data2_' + f), 'rb').read()
         open(os.path.join(uscita, 'torre', f), 'wb').write(collisioni(b))

@@ -338,6 +338,25 @@ impl Dati {
         let tipi = self.tipi(id, n).iter().filter_map(|t| self.rel(*t));
         tipi.flat_map(|r| &r.gruppi[da..da + 3]).filter_map(|p| self.gruppo(*p)).flat_map(|g| self.del_gruppo(g).iter().filter(|v| **v & 3 == 3 || (!g.profondo && **v & 1 != 0))).map(|v| v / 4).collect()
     }
+    /// I posti dei buff che oggi il gioco non estrae in nessuna reliquia di questo colore e tipo: finche' ce n'e' uno, cambiare gli
+    /// altri non basta a renderla in regola.
+    pub fn da_cambiare(&self, id: u32, b: &Buff) -> Vec<usize> {
+        let si = self.estraibili(id, quanti(b), 0);
+        (0..3).filter(|i| !vuoto(b[*i]) && !si.contains(&b[*i])).collect()
+    }
+    /// Reliquia che regge questi buff almeno come quelle che il gioco ammette anche se oggi non le estrae.
+    fn ammessa(&self, id: u32, b: &Buff) -> Option<u32> {
+        let o = self.ordina(b);
+        std::iter::once(&id).chain(self.tipi(id, quanti(b))).copied().find(|t| self.controlla(*t, &o) == 0)
+    }
+    /// Come `sistema`, ma per una reliquia che ha ancora un buff da cambiare: non deve peggiorare.
+    pub fn sistema_intanto(&self, id: u32, b: &Buff) -> Option<(u32, Buff)> {
+        self.ammessa(id, b).map(|t| (t, self.ordina(b)))
+    }
+    /// Una reliquia di quel colore, grande uguale: serve solo per farla vedere.
+    pub fn d_esempio(&self, colore: i32, profonda: bool, n: usize) -> Option<u32> {
+        self.tipi.get(colore as usize + if profonda { 4 } else { 0 } + 8 * (n.clamp(1, 3) - 1))?.first().copied()
+    }
     fn in_ordine(&self, mut v: Vec<u32>) -> Vec<u32> {
         v.sort_by_key(|e| self.chiave_ordine(*e));
         v
@@ -355,6 +374,12 @@ impl Dati {
             self.sistema(id, &x).is_some()
         }).collect();
         if o.is_empty() {
+            o = tutti.iter().copied().filter(|c| {
+                x[posto + 3] = *c;
+                self.ammessa(id, &x).is_some()
+            }).collect();
+        }
+        if o.is_empty() {
             let scontro = |c: u32, i: usize| match (self.eff(c), self.pieno(b[i + 3])) {
                 (Some(a), Some(z)) => a.gruppo != -1 && a.gruppo == z.gruppo,
                 _ => false,
@@ -370,11 +395,15 @@ impl Dati {
         let n = quanti(&q);
         let malus = self.estraibili(id, n, 3);
         let (mut o, mut riserva, mut nomi) = (vec![], vec![], HashSet::new());
+        // con un altro buff da cambiare nessuna scelta la mette in regola: inutile provarle tutte
+        let bloccata = self.da_cambiare(id, b).iter().any(|i| *i != posto);
         for e in self.estraibili(id, n, 0) {
             let Some(x) = self.eff(e).filter(|_| e != b[posto]) else { continue };
             let mut y = *b;
             (y[posto], y[posto + 3]) = (e, VUOTO);
-            let ok = if !x.malus {
+            let ok = if bloccata {
+                false
+            } else if !x.malus {
                 self.sistema(id, &y).is_some()
             } else {
                 malus.iter().any(|m| {
@@ -392,7 +421,22 @@ impl Dati {
         }
         let legali = !o.is_empty();
         if !legali {
-            // la reliquia di partenza e' gia' fuori regola: si sistema un buff alla volta
+            // la reliquia di partenza e' gia' fuori regola: si sistema un buff alla volta, senza peggiorarla se si puo'
+            let regge = |e: &u32| {
+                let mut y = *b;
+                (y[posto], y[posto + 3]) = (*e, VUOTO);
+                if !self.vuole_malus(*e) {
+                    return self.ammessa(id, &y).is_some();
+                }
+                malus.iter().any(|m| {
+                    y[posto + 3] = *m;
+                    self.ammessa(id, &y).is_some()
+                })
+            };
+            let buone: Vec<u32> = riserva.iter().copied().filter(regge).collect();
+            if !buone.is_empty() {
+                riserva = buone;
+            }
             o = riserva.into_iter().filter(|e| nomi.insert(self.eff(*e).unwrap().nome.as_str())).collect();
         }
         (self.in_ordine(o), legali)

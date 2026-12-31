@@ -16,7 +16,7 @@ La grazia sta al centro e non si toglie mai: la mod la spegne quando TREGUA e' s
 Caduto un boss, per PAUSA secondi, le stanno accanto il mercante (uno scaffale migliore ogni due boss) e il tavolo per
 migliorare le armi, ed escono i premi: uno di soli potenziamenti e uno di sole armi, due e uno dopo l'ultimo boss del
 giorno. Li danno i personaggi invisibili che il gioco usa per i suoi; cosa c'e' dentro lo decide la mod (premi.rs).
-In gruppo niente premi: li fa saltare SENZA_PREMI, che la mod cambia come i nomi.
+Escono anche in gruppo, a ognuno i suoi: li farebbe saltare SENZA_PREMI, che la mod cambia come i nomi.
 Interruttori, per tutto il gruppo: 7587-7592 caduto il primo ... il sesto boss, 7593 tregua.
 Dopo il sesto si passa nell'arena del Signore della spedizione, con lo stesso passaggio del giorno 3: la partita la chiude lui.
 """
@@ -29,7 +29,7 @@ SEGNAPOSTI = ('c2130', 'c2140', 'c2190', 'c2120', 'c3010', 'c3050')
 NOMI = tuple(range(990000001, 990000007))
 CADUTI = tuple(range(7587, 7593))
 TREGUA = 7593
-# segnaposto dell'interruttore che fa saltare i premi: la mod ci mette 7525 in gruppo e 6000, sempre spento, da soli
+# segnaposto dell'interruttore che fa saltare i premi: la mod ci mette 6000, sempre spento
 SENZA_PREMI = 990000010
 INIZIO, FINE = 7511, 7512
 MUSICA = 100500

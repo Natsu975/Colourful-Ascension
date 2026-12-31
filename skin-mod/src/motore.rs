@@ -4,7 +4,7 @@
 use crate::{
     arena_dati::{self, Catalogo, Quale, Scelta},
     boss::{self, Dove},
-    buio, cartella_dll, compagno, consegna,
+    buio, cartella_dll, compagno, consegna, evocatori,
     gioco::*,
     grado, guinzaglio, ignoto, online, penombra, premi, regole, scrivi, spedizioni, tregua,
 };
@@ -235,9 +235,8 @@ pub fn prepara(s: &Scelta, c: &Catalogo) -> Result<(), String> {
 fn prepara_rush(s: &Scelta, c: &Catalogo) -> Result<(), String> {
     // la difficolta' e' il grado della Penombra di chi ospita: nel gruppo viaggia insieme ai boss
     let mia = quale_rush(s, c, penombra::leggi().grado() as usize)?;
-    SORTE.store(1 + boss::a_caso(255) as u8, SeqCst);
     if !cfg!(test) {
-        mia.sfida.serie(spedizioni::da_solo()).ok_or("serie sconosciuta".into()).and_then(|t| boss::prepara_rush(&t, !spedizioni::da_solo())).map_err(|e| {
+        mia.sfida.serie(spedizioni::da_solo()).ok_or("serie sconosciuta".into()).and_then(|t| boss::prepara_rush(&t)).map_err(|e| {
             scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
             "La Boss Rush non è installata: riavvia l'installatore"
         })?;
@@ -256,9 +255,10 @@ fn apre_il_finale(riga: u32, acceso: impl Fn(u32) -> bool) -> bool {
 fn quale_rush(s: &Scelta, c: &Catalogo, profondita: usize) -> Result<Mia, String> {
     let scelti = if s.serie == Quale::Tua { s.tua } else { [None; 3] };
     let grado = grado_di(profondita, c);
-    let tua = boss::nuova_serie(scelti, grado, !cfg!(test) && boss::si_fa_nella_torre(!spedizioni::da_solo())).ok_or("Uno di questi boss non c'è più: scegline un altro")?;
-    let g = leggi(rva(GESTORE));
-    let signore = boss::signore(grado, |r| cfg!(test) || spedizioni::nella_lista(r) && !apre_il_finale(r, |n| acceso(g, n) == Some(true))).ok_or("Nessun Signore della Notte è ancora sbloccato")?;
+    let (g, soli) = (leggi(rva(GESTORE)), spedizioni::da_solo());
+    let aperti = |r| cfg!(test) || spedizioni::nella_lista(r) && !apre_il_finale(r, |n| acceso(g, n) == Some(true));
+    let (tua, signore, sorte) = boss::partita(scelti, grado, aperti, !cfg!(test) && boss::si_fa_nella_torre(!soli), soli)?;
+    SORTE.store(sorte, SeqCst);
     Ok(Mia::rush(tua, signore, profondita, c))
 }
 /// Il boss scelto, o uno a caso fra quelli che si possono affrontare.
@@ -460,7 +460,7 @@ fn passo(fatto: &mut Fatto) {
         fatto.sfida = sfida;
         grado::metti(sfida.map_or(0, |s| s.grado));
         if let Some(s) = sfida {
-            if let Some(Err(e)) = s.serie(SOLI.load(SeqCst)).map(|t| boss::prepara_rush(&t, !SOLI.load(SeqCst))) {
+            if let Some(Err(e)) = s.serie(SOLI.load(SeqCst)).map(|t| boss::prepara_rush(&t)) {
                 scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
             }
             let b = boss::col_numero(s.boss);
@@ -490,10 +490,13 @@ fn passo(fatto: &mut Fatto) {
     let signore = || sfida.and_then(|s| boss::col_numero(s.boss)).and_then(|v| if let Dove::SuaArena(r) = v.dove { Some(r) } else { None });
     ignoto::metti(signore().filter(|_| rush && caduti < quanti));
     let da_solo = || sfida.filter(|s| s.colosseo).and_then(|s| boss::col_numero(s.boss)).map(|v| vec![v]);
-    let menti: Option<Vec<i32>> = serie.clone().or_else(da_solo).map(|v| v.iter().filter_map(|v| if let Dove::Colosseo(_, mente, _) = v.dove { Some(mente) } else { None }).collect());
+    let menti: Option<Vec<i32>> = serie.clone().or_else(da_solo).map(|v| {
+        v.iter().filter_map(|v| if let Dove::Colosseo(_, mente, _) = v.dove { Some(mente) } else { None }).chain(evocatori::menti(&v)).chain(guinzaglio::SPIRITI).collect()
+    });
     guinzaglio::metti(menti.as_deref(), quanti == boss::NELLA_TORRE);
     let schede: Option<Vec<i32>> = serie.map(|v| v.iter().filter_map(|v| if let Dove::Colosseo(_, _, scheda) = v.dove { Some(scheda) } else { None }).collect());
     premi::metti(schede.as_deref().map(|s| (s, caduti)));
+    crate::straforte::metti(schede.as_deref().filter(|_| SOLI.load(SeqCst)));
     crate::mercante::metti(quanti == boss::NELLA_TORRE && fatto.consegnato);
     tregua::metti((rush && fatto.consegnato).then(|| c(TREGUA)));
     if let Some(s) = sfida.filter(|_| rush && fatto.consegnato) {

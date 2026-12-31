@@ -4,7 +4,7 @@ Texture2D<float4> orig : register(t0);
 // (a = 0: non c'e', 2 e oltre: finche' non si sceglie segue il pezzo o uno dei primi due dettagli), tutti in OKLab, poi la mappa delle zone 512x512, un byte per punto.
 ByteAddressBuffer zone : register(t1);
 RWByteAddressBuffer uscita : register(u0);
-cbuffer Dati : register(b0) { uint mip, larg, alt, inizio, passo, bc1, pad0, blu; float4 tinta; uint4 salva[4]; uint4 amici[4]; uint4 colori; };
+cbuffer Dati : register(b0) { uint mip, larg, alt, inizio, passo, bc1, pad0, blu; float4 tinta; uint4 salva[5]; uint4 amici[4]; uint4 colori; };
 
 float luce(float3 c) { return lerp(dot(c, float3(0.299, 0.587, 0.114)), max(c.r, max(c.g, c.b)), 0.5); }
 float gradino(float a, float b, float x) { return smoothstep(a, b, x); }
@@ -245,7 +245,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint2 xy = min(id.xy * 4 + uint2(i & 3, i >> 2), uint2(larg, alt) - 1);
         float4 c = orig.Load(int3(xy, mip));
         bool fermo = false; // zone da lasciare com'erano
-        for (uint k = 0; k < 4; k++) fermo = fermo || (all(xy >= salva[k].xy) && all(xy < salva[k].zw));
+        for (uint k = 0; k < 5; k++) fermo = fermo || (all(xy * (1u << mip) >= salva[k].xy) && all(xy * (1u << mip) < salva[k].zw));
         bool amico = false;
         for (uint j = 0; j < 4; j++) amico = amico || (all(xy * (1u << mip) >= amici[j].xy) && all(xy * (1u << mip) < amici[j].zw));
         if (blu == 1) {

@@ -126,11 +126,13 @@ fn di_sezione(c: &BTreeMap<String, Rgb>, s: &str) -> Option<Rgb> {
     c.get(s).or(c.get(TUTTO).filter(|_| !c.contains_key(&ferma(s)))).copied()
 }
 /// Zone in cui il blu ha un significato: x, y iniziali e finali.
-pub fn da_salvare(foglio: &str) -> tinta::Zone {
-    let mut z = tinta::Zone::default();
+pub fn da_salvare(foglio: &str) -> tinta::Ferme {
+    let mut z = tinta::Ferme::default();
     let v: &[[u32; 4]] = match foglio {
         "SB_MenuIcon_0" => &[[1700, 616, 2000, 2004], [3768, 784, 3952, 1344]], // slot colorati delle reliquie, affinita'
-        "SB_FE_0" => &[[0, 3528, 2892, 3724], [1052, 3728, 1872, 3756], [0, 3864, 820, 3892]], // barre
+        "SB_FE_0" => &[[0, 3528, 2892, 3724], [1052, 3728, 1872, 3756], [0, 3864, 820, 3892], // barre
+            [3640, 3336, 3964, 3496], [2296, 3160, 2624, 3322]], // magia, fuoco, fulmine e sacro da assorbire sul nemico (Reclusa)
+        "SB_MenuIcon_1" => &[[752, 984, 1084, 1064]],           // gli stessi, gia' assorbiti
         "SB_In_Game_1" => &[[3676, 656, 4068, 1012]],                                           // oggetto raro
         _ => &[],
     };

@@ -87,7 +87,7 @@ unsafe fn crea_gpu(dev: ID3D12Device) -> Result<Gpu> {
     let par = [
         D3D12_ROOT_PARAMETER {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-            Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: 48 } },
+            Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: COSTANTI as u32 } },
             ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         },
         D3D12_ROOT_PARAMETER {
@@ -280,8 +280,12 @@ unsafe fn ridai(t: &Tolti) -> Result<()> {
     })
 }
 
-/// Fino a quattro rettangoli da non toccare: x, y iniziali e finali.
+/// Fino a quattro rettangoli coi colori dei compagni: x, y iniziali e finali.
 pub type Zone = [[u32; 4]; 4];
+/// Fino a cinque rettangoli da non toccare.
+pub type Ferme = [[u32; 4]; 5];
+/// Quanti numeri si passano allo shader (Dati in colora.hlsl): il limite di DirectX e' 64, compresi i cinque dei tre buffer.
+const COSTANTI: usize = 52;
 pub fn ricolora(r: usize, l: &Lavoro) -> std::result::Result<(), String> {
     match unsafe { lavora(r, l) } {
         Ok(x) if x.contains("non gestit") => Err(x),
@@ -417,7 +421,7 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
             let v = c.unwrap_or_default().map(|x| x as f32 / 255.0);
             ([v[0], v[1], v[2], c.is_some() as u32 as f32], *z)
         }
-        _ => ([0.0; 4], Zone::default()),
+        _ => ([0.0; 4], Ferme::default()),
     };
     if let Lavoro::Originale = lavoro {
         g.esegui(|l| {
@@ -525,7 +529,8 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
             let mut k = vec![m as u32, w, h, f.Offset as u32, f.Footprint.RowPitch, bc1 as u32, n as u32 - 1, modo, tinta[0].to_bits(), tinta[1].to_bits(), tinta[2].to_bits(), tinta[3].to_bits()];
             k.extend(ferme.iter().chain(&dove_amici).flatten());
             k.extend([compagni[0], compagni[1], compagni[2], extra]);
-            l.SetComputeRoot32BitConstants(0, 48, k.as_ptr() as _, 0);
+            assert_eq!(k.len(), COSTANTI);
+            l.SetComputeRoot32BitConstants(0, COSTANTI as u32, k.as_ptr() as _, 0);
             l.Dispatch(w.div_ceil(4).div_ceil(8), h.div_ceil(4).div_ceil(8), 1);
         }
         passa(l, &buf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -725,6 +730,36 @@ mod prove {
             assert!(sostituisci(tex.as_raw() as usize, [m[1], m[0]], &nostra).is_err());
             sostituisci(tex.as_raw() as usize, m, &nostra).unwrap();
             assert!(rileggi(&crea_gpu(dev).unwrap(), &tex) == nostra);
+        }
+    }
+    /// Un foglio tutto blu: diventa rosso, tranne nei rettangoli da salvare, dal primo al quinto.
+    #[test]
+    fn rettangoli_salvati() {
+        unsafe {
+            const M: [u32; 2] = [256, 128];
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
+            let dev = dev.unwrap();
+            let tex = texture(&dev, M, DXGI_FORMAT_BC7_UNORM);
+            let r = tex.as_raw() as usize;
+            let (mut blu, mut p) = (64u128, 7);
+            for x in [40, 40, 90, 90, 220, 220, 255, 255u32] {
+                blu |= ((x >> 1) as u128) << p;
+                p += 7;
+            }
+            let mezzo = blu.to_le_bytes().repeat((M[1] * M[1] / 16) as usize);
+            let _tolti = metti_pezzi(r, M, &[[0, 0], [M[1], 0]], M[1], &[&mezzo, &mezzo]).unwrap();
+            let salvi: Ferme = std::array::from_fn(|k| [k as u32 * 48, 16 * k as u32, k as u32 * 48 + 32, 16 * k as u32 + 24]);
+            lavora(r, &Lavoro::Interfaccia(Some([220, 30, 30]), salvi, [None; 3], Zone::default())).unwrap();
+            let v = rileggi(&crea_gpu(dev).unwrap(), &tex);
+            for (i, b) in v.chunks(16).enumerate() {
+                let (x, y) = (i as u32 % (M[0] / 4) * 4, i as u32 / (M[0] / 4) * 4);
+                let c = leggi_blocco(u128::from_le_bytes(b.try_into().unwrap()))[5];
+                let salvo = salvi.iter().any(|s| (s[0]..s[2]).contains(&x) && (s[1]..s[3]).contains(&y));
+                assert!(if salvo { c[2] > 200 && c[0] < 60 } else { c[0] > c[2] + 60 }, "{x} {y} {salvo}: {c:?}");
+            }
+            drop(tex);
+            libera();
         }
     }
     /// Gli emblemi stanno nel foglio solo finche' servono: il resto non cambia, e dopo torna tutto com'era.

@@ -1,6 +1,6 @@
 //! Mette il boss scelto nel Colosseo: riscrive la mappa e gli eventi m13_20 installati con la mod, che il gioco apre solo
 //! quando ci si arriva. Signori della Notte e Sovrani Oscuri restano invece nella loro arena del giorno 3.
-use crate::{cartella_dll, dcx, scrivi};
+use crate::{cartella_dll, dcx, evocatori, scrivi};
 use std::{path::Path, sync::{Mutex, OnceLock}};
 
 /// Il boss del Colosseo negli eventi, e il numero della sua copia sulla mappa: 9001 lo usano gia' i mostri che c'erano.
@@ -10,11 +10,10 @@ const COPIA: u32 = 9050;
 /// segnaposto che hanno nei suoi eventi.
 const BOSS_RUSH: [u32; 9] = [13200810, 13200811, 13200812, 13200813, 13200814, 13200815, 13200816, 13200817, 13200818];
 const NOMI: [u32; 9] = [990000001, 990000002, 990000003, 990000004, 990000005, 990000006, 990000007, 990000008, 990000009];
-/// Negli eventi, l'interruttore che fa saltare i premi se e' acceso: in gruppo quello dell'arena, che li' lo e' sempre; da
-/// soli uno che nel gioco e' sempre spento.
+/// Negli eventi, l'interruttore che fa saltare i premi se e' acceso: ci va uno che nel gioco e' sempre spento. Escono anche in gruppo:
+/// come quelli del gioco li fa uscire ogni PC per se', quindi ognuno vede i suoi e non si sommano.
 const SENZA_PREMI: u32 = 990000010;
-const IN_GRUPPO: u32 = 7525;
-const DA_SOLI: u32 = 6000;
+const SEMPRE_SPENTO: u32 = 6000;
 /// I boss di una Boss Rush, in ordine.
 pub type Serie = Vec<&'static Voce>;
 /// Quanti sono nella torre: tre per piano.
@@ -117,7 +116,7 @@ pub fn torre(signore: u8, giorno_1: [u8; 3], grado: u8, sorte: u8) -> Option<Ser
     let mut usati = vec![tema_del_piano(&v)];
     for posti in &DELLA_TORRE[1..] {
         let liberi: Vec<usize> = temi_da(posti).filter(|t| !usati.contains(t)).collect();
-        let t = *liberi.get(uno(liberi.len()))?;
+        let t = a_peso(&liberi, posti, &mut uno)?;
         usati.push(t);
         for posto in *posti {
             let buoni: Vec<_> = candidati().iter().filter(|c| c.posto == posto).map(|c| c.voce).filter(|x| !v.iter().any(|p| stesso(p, x))).collect();
@@ -155,6 +154,17 @@ const DELLA_TORRE: [[usize; 3]; 3] = [[0, 0, 1], [2; 3], [3; 3]];
 fn temi_da(posti: &[usize; 3]) -> impl Iterator<Item = usize> + '_ {
     let quanti = |t: usize, posto: usize| candidati().iter().filter(|c| c.posto == posto && tema(c.voce.id) == Some(t)).count();
     (0..temi().0.len()).filter(move |t| posti.iter().all(|p| quanti(*t, *p) >= posti.iter().filter(|q| *q == p).count()))
+}
+/// Un tema a sorte, tanto piu' facile quanti piu' boss ha in quei gruppi: se no quelli dei temi piccoli escono di continuo.
+fn a_peso(temi: &[usize], posti: &[usize; 3], uno: &mut dyn FnMut(usize) -> usize) -> Option<usize> {
+    let quanti = |t: usize| candidati().iter().filter(|c| posti.contains(&c.posto) && tema(c.voce.id) == Some(t)).count();
+    let mut k = uno(temi.iter().map(|t| quanti(*t)).sum());
+    temi.iter().copied().find(|t| {
+        let n = quanti(*t);
+        let suo = k < n;
+        k = k.saturating_sub(n);
+        suo
+    })
 }
 fn stesso(a: &Voce, b: &Voce) -> bool {
     a.id == b.id || matches!((a.dove, b.dove), (Dove::Colosseo(x, ..), Dove::Colosseo(y, ..)) if x == y)
@@ -216,25 +226,64 @@ pub fn nuova_serie(scelti: [Option<u32>; 3], grado: u8, a_tema: bool) -> Option<
     static PRIMA: Mutex<Vec<u32>> = Mutex::new(vec![]);
     let mut prima = PRIMA.lock().unwrap();
     let buoni: Vec<usize> = temi_da(&DELLA_TORRE[0]).collect();
-    let suo = scelti.iter().flatten().find_map(|id| tema(*id)).or_else(|| buoni.get(a_caso(buoni.len())).copied())?;
+    let suo = scelti.iter().flatten().find_map(|id| tema(*id)).or_else(|| a_peso(&buoni, &DELLA_TORRE[0], &mut a_caso))?;
     let v = sorteggia_di(scelti, grado, &prima, a_tema.then_some(suo))?;
     *prima = v.iter().filter_map(|n| Some(col_numero(*n)?.id)).collect();
     Some(v)
 }
 
+/// Boss e Signori delle ultime Boss Rush, dalla piu' vecchia: restano su file, se no a ogni avvio del gioco si ricomincia.
+const VISTI: &str = "gia_visti.txt";
+const RICORDA: usize = 6;
+/// Quante partite si provano a sorteggiare per tenere quella meno vista.
+const PROVE: usize = 30;
+/// Una partita nuova: il giorno 1, il Signore che la chiude e la sorte dei piani sopra. Fra tante sorteggiate vince quella con meno boss
+/// delle ultime volte: cosi' cambia anche in gruppo, dove i piani sopra escono dagli altri due.
+pub fn partita(scelti: [Option<u32>; 3], grado: u8, aperti: impl Fn(u32) -> bool, in_torre: bool, soli: bool) -> Result<([u8; 3], &'static Voce, u8), &'static str> {
+    static PRIMA: Mutex<Option<Vec<Vec<u32>>>> = Mutex::new(None);
+    let mut prima = PRIMA.lock().unwrap();
+    let prima = prima.get_or_insert_with(|| {
+        let f = if cfg!(test) { None } else { crate::arena_dati::leggi_file(VISTI) };
+        f.unwrap_or_default().lines().map(|r| r.split_whitespace().filter_map(|n| n.parse().ok()).collect()).collect()
+    });
+    let mut meglio: Option<(usize, [u8; 3], &'static Voce, u8, Vec<u32>)> = None;
+    for _ in 0..PROVE {
+        let tua = nuova_serie(scelti, grado, in_torre).ok_or("Uno di questi boss non c'è più: scegline un altro")?;
+        let fine = signore(grado, &aperti).ok_or("Nessun Signore della Notte è ancora sbloccato")?;
+        let sorte = 1 + a_caso(255) as u8;
+        let serie = if in_torre { torre(fine.numero, tua, grado, if soli { sorte } else { 0 }) } else { rush(fine.numero, tua, grado) }.ok_or("serie sconosciuta")?;
+        let tutti: Vec<u32> = serie.iter().map(|v| v.id).chain([fine.id]).collect();
+        let visti = prima.iter().enumerate().map(|(k, v)| (k + 1) * tutti.iter().filter(|id| v.contains(id)).count()).sum();
+        if meglio.as_ref().is_none_or(|m| visti < m.0) {
+            meglio = Some((visti, tua, fine, sorte, tutti));
+        }
+    }
+    let (_, tua, fine, sorte, tutti) = meglio.ok_or("serie sconosciuta")?;
+    prima.push(tutti);
+    let troppi = prima.len().saturating_sub(RICORDA);
+    prima.drain(..troppi);
+    if !cfg!(test) {
+        let testo: Vec<String> = prima.iter().map(|v| v.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")).collect();
+        if let Err(e) = crate::arena_dati::salva_in(VISTI, &testo.join("\n")) {
+            scrivi(&format!("[boss] boss gia' visti non salvati: {e}"));
+        }
+    }
+    Ok((tua, fine, sorte))
+}
+
 // ---- i due file ----
-fn u32_(d: &[u8], o: usize) -> Option<u32> {
+pub fn u32_(d: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
 }
-fn u64_(d: &[u8], o: usize) -> Option<usize> {
+pub fn u64_(d: &[u8], o: usize) -> Option<usize> {
     Some(u64::from_le_bytes(d.get(o..o + 8)?.try_into().ok()?) as usize).filter(|x| *x < 0x400_0000)
 }
-fn metti(d: &mut [u8], o: usize, v: u32) -> Option<()> {
+pub fn metti(d: &mut [u8], o: usize, v: u32) -> Option<()> {
     d.get_mut(o..o + 4)?.copy_from_slice(&v.to_le_bytes());
     Some(())
 }
 /// Parola a 16 bit, fino allo zero.
-fn parola(d: &[u8], o: usize) -> Option<String> {
+pub fn parola(d: &[u8], o: usize) -> Option<String> {
     let v: Vec<u16> = d.get(o..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).take(300).collect();
     String::from_utf16(&v).ok()
 }
@@ -248,7 +297,7 @@ fn riscrivi(d: &mut [u8], o: usize, nuova: &str) -> Option<()> {
     Some(())
 }
 /// Dove cominciano le voci di una sezione della mappa.
-fn sezione(m: &[u8], nome: &str) -> Option<Vec<usize>> {
+pub fn sezione(m: &[u8], nome: &str) -> Option<Vec<usize>> {
     let mut o = 0x10;
     while o != 0 {
         let n = u32_(m, o + 4)? as usize;
@@ -262,17 +311,17 @@ fn sezione(m: &[u8], nome: &str) -> Option<Vec<usize>> {
     None
 }
 /// Un modello prende il posto di un altro, nel nome e nel percorso.
-fn cambia_modello(m: &mut [u8], o: usize, nuovo: &str) -> Option<()> {
+pub fn cambia_modello(m: &mut [u8], o: usize, nuovo: &str) -> Option<()> {
     let vecchio = parola(m, o + u64_(m, o)?)?;
     let percorso = o + u64_(m, o + 0x10)?;
     let p = parola(m, percorso)?.replace(&vecchio, nuovo);
     riscrivi(m, percorso, &p)?;
     riscrivi(m, o + u64_(m, o)?, nuovo)
 }
-fn parte_di(m: &[u8], chi: u32) -> Option<usize> {
+pub fn parte_di(m: &[u8], chi: u32) -> Option<usize> {
     sezione(m, "PARTS_PARAM_ST")?.into_iter().find(|o| u32_(m, o + 0xc) == Some(2) && u64_(m, o + 0x60).and_then(|e| u32_(m, o + e)) == Some(chi))
 }
-fn metti_mostro(m: &mut [u8], parte: usize, copia: u32, quale: usize, (modello, mente, scheda): (&str, i32, i32)) -> Option<()> {
+pub fn metti_mostro(m: &mut [u8], parte: usize, copia: u32, quale: usize, (modello, mente, scheda): (&str, i32, i32)) -> Option<()> {
     riscrivi(m, parte + u64_(m, parte)?, &format!("{modello}_{copia}"))?;
     metti(m, parte + 8, copia)?;
     metti(m, parte + 0x14, quale as u32)?;
@@ -337,14 +386,13 @@ fn arreda(m: &mut [u8], temi_piani: &[usize]) -> Option<usize> {
     }
     Some(restano)
 }
-/// Gli eventi del Boss Rush coi nomi dei suoi boss. In gruppo niente premi.
-fn eventi_rush(d: &mut [u8], serie: &[&Voce], gruppo: bool) -> Option<()> {
+/// Gli eventi del Boss Rush coi nomi dei suoi boss, e coi premi.
+fn eventi_rush(d: &mut [u8], serie: &[&Voce]) -> Option<()> {
     let (l_arg, o_arg) = (u64_(d, 16 + 8 * 12)?, u64_(d, 16 + 8 * 13)?);
     if !d.starts_with(b"EVD\0") {
         return None;
     }
-    let premi = (SENZA_PREMI, if gruppo { IN_GRUPPO } else { DA_SOLI });
-    for (n, v) in NOMI.into_iter().zip(serie.iter().map(|v| v.id)).chain([premi]) {
+    for (n, v) in NOMI.into_iter().zip(serie.iter().map(|v| v.id)).chain([(SENZA_PREMI, SEMPRE_SPENTO)]) {
         let posti: Vec<usize> = (o_arg..o_arg + l_arg).step_by(4).filter(|o| u32_(d, *o) == Some(n)).collect();
         if posti.is_empty() {
             return None;
@@ -425,29 +473,30 @@ fn reti(mod_: &Path, da: &Path) -> Result<bool, String> {
 fn in_cartella(mod_: &Path, modelli: &Path, v: &Voce) -> Result<bool, String> {
     let Dove::Colosseo(modello, mente, scheda) = v.dove else { return Ok(false) };
     let da = modelli.join("solo");
-    let a = cambia(&da.join(MAPPA), &mod_.join("map/mapstudio").join(MAPPA), |m| mappa(m, modello, mente, scheda)).map_err(|e| format!("mappa: {e}"))?;
-    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi(d, v.id).map(|_| ())).map_err(|e| format!("eventi: {e}"))?;
+    let a = cambia(&da.join(MAPPA), &mod_.join("map/mapstudio").join(MAPPA), |m| mappa(m, modello, mente, scheda).and_then(|_| evocatori::mappa(m, &[v], &[NOSTRO])).map(|_| ())).map_err(|e| format!("mappa: {e}"))?;
+    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi(d, v.id).and_then(|_| evocatori::eventi(d, &[v], &[NOSTRO]))).map_err(|e| format!("eventi: {e}"))?;
     let c = reti(mod_, &da).map_err(|e| format!("reti: {e}"))?;
     Ok(a || b || c)
 }
 /// Nella torre se i boss sono nove, se no al Colosseo.
-fn rush_in_cartella(mod_: &Path, modelli: &Path, serie: &[&Voce], gruppo: bool) -> Result<bool, String> {
+fn rush_in_cartella(mod_: &Path, modelli: &Path, serie: &[&Voce]) -> Result<bool, String> {
     let torre = serie.len() == NELLA_TORRE;
     if !c_e_rush(modelli) || torre && !c_e_torre(modelli) {
         return Err("mancano i file del Boss Rush".into());
     }
     let da = modelli.join(if torre { "torre" } else { "rush" });
     let piani: Vec<usize> = serie.chunks(3).map(tema_del_piano).collect();
-    let mut cose = 0;
+    let (mut cose, mut gregari) = (0, 0);
     let a = cambia(&da.join(MAPPA), &mod_.join("map/mapstudio").join(MAPPA), |m| {
         mappa_rush(m, serie)?;
         cose = if torre { arreda(m, &piani)? } else { 0 };
+        gregari = if torre { evocatori::mappa(m, serie, &BOSS_RUSH)? } else { 0 };
         Some(())
     }).map_err(|e| format!("mappa: {e}"))?;
-    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, serie, gruppo)).map_err(|e| format!("eventi: {e}"))?;
+    let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, serie).and_then(|_| evocatori::eventi(d, serie, &BOSS_RUSH))).map_err(|e| format!("eventi: {e}"))?;
     let c = reti(mod_, &if torre { da } else { modelli.join("solo") }).map_err(|e| format!("reti: {e}"))?;
     if torre {
-        scrivi(&format!("[boss] Boss Rush nella torre: piani {:?}, {cose} oggetti a tema", piani.iter().map(|t| temi().0[*t]).collect::<Vec<_>>()));
+        scrivi(&format!("[boss] Boss Rush nella torre: piani {:?}, {cose} oggetti a tema, {gregari} gregari", piani.iter().map(|t| temi().0[*t]).collect::<Vec<_>>()));
     }
     Ok(a || b || c)
 }
@@ -462,10 +511,10 @@ fn cartelle() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     Some((cartella_dll()?.parent()?.join("mod"), crate::arena_dati::cartella()?.join("colosseo")))
 }
 /// Prepara il Colosseo per i boss di una Boss Rush. Va fatto prima di arrivarci.
-pub fn prepara_rush(serie: &[&Voce], gruppo: bool) -> Result<(), String> {
+pub fn prepara_rush(serie: &[&Voce]) -> Result<(), String> {
     let (m, da) = cartelle().ok_or("cartella della mod sconosciuta")?;
-    rush_in_cartella(&m, &da, serie, gruppo)?;
-    scrivi(&format!("[boss] Boss Rush pronto: {:?}, premi {}", serie.iter().map(|v| v.id).collect::<Vec<_>>(), if gruppo { "no, si e' in gruppo" } else { "si'" }));
+    rush_in_cartella(&m, &da, serie)?;
+    scrivi(&format!("[boss] Boss Rush pronto: {:?}", serie.iter().map(|v| v.id).collect::<Vec<_>>()));
     Ok(())
 }
 /// Prepara il Colosseo per questo boss. Va fatto prima di arrivarci.
@@ -479,6 +528,27 @@ pub fn prepara(v: &Voce) -> Result<(), String> {
 #[cfg(test)]
 mod prove {
     use super::*;
+    /// Quanti premi escono in ognuna delle pause (eventi dal 13202610), controllando che a saltarli sia solo un interruttore sempre spento.
+    fn premi_nelle_pause(d: &[u8]) -> Vec<usize> {
+        let testa = |k: usize| u64_(d, 16 + 8 * k).unwrap();
+        let mut v = vec![];
+        for e in (0..testa(0)).map(|k| testa(1) + 48 * k) {
+            if !(13202610..13202620).contains(&u32_(d, e).unwrap()) {
+                continue;
+            }
+            // tipo, istruzione e i primi due numeri
+            let righe: Vec<_> = (0..u64_(d, e + 8).unwrap()).map(|k| {
+                let i = testa(3) + u64_(d, e + 16).unwrap() + 32 * k;
+                let n = |k: usize| if u64_(d, i + 8).unwrap() >= 4 * k + 4 { u32_(d, testa(13) + u64_(d, i + 16).unwrap() + 4 * k).unwrap() } else { 0 };
+                (u32_(d, i).unwrap(), u32_(d, i + 4).unwrap(), n(0), n(1))
+            }).collect();
+            let primo = righe.iter().position(|r| (r.0, r.1) == (2004, 37)).unwrap();
+            let quanti = righe[primo..].iter().take_while(|r| (r.0, r.1) == (2004, 37)).count();
+            assert_eq!(righe[primo - 1], (1003, 1, quanti as u32 | 0x100, SEMPRE_SPENTO), "salta se e' acceso 6000");
+            v.push(quanti);
+        }
+        v
+    }
     use crate::arena_dati::prove::catalogo;
     #[test]
     fn tabella_completa() {
@@ -674,6 +744,29 @@ mod prove {
         let t: Vec<_> = (1..=255).map(|s| torre(fine, primo, 0, s).unwrap().iter().map(|v| v.id).collect::<Vec<_>>()).collect();
         assert!(t.iter().all(|v| v[..3] == t[0][..3]) && t.iter().map(|v| &v[3..]).collect::<std::collections::HashSet<_>>().len() > 230);
     }
+    /// Da una partita all'altra i boss cambiano, da soli e in gruppo, e nessuno torna di continuo; nemmeno con due boss scelti a mano.
+    #[test]
+    fn partite_diverse() {
+        for soli in [true, false] {
+            for scelti in [[None; 3], [Some(904311000), Some(903460500), None]] {
+                let mut fatte: Vec<Vec<u32>> = vec![];
+                let mut volte = std::collections::HashMap::<u32, usize>::new();
+                for k in 0..150 {
+                    let grado = (k / 50) as u8;
+                    let (tua, fine, sorte) = partita(scelti, grado, |_| true, true, soli).unwrap();
+                    let v: Vec<u32> = torre(fine.numero, tua, grado, if soli { sorte } else { 0 }).unwrap()[3..].iter().map(|v| v.id).collect();
+                    v.iter().for_each(|id| *volte.entry(*id).or_default() += 1);
+                    fatte.push(v);
+                }
+                let ripetuti: usize = fatte.windows(3).map(|w| w[2].iter().filter(|id| w[0].contains(id) || w[1].contains(id)).count()).sum();
+                let (chi, piu) = volte.iter().max_by_key(|x| x.1).unwrap();
+                // in gruppo, coi boss scelti a mano, cambiano solo il terzo e il Signore: meno giri possibili
+                let (tanti, pochi) = if soli || scelti[0].is_none() { (26, 60) } else { (45, 45) };
+                assert!(ripetuti < 60 && *piu <= tanti && volte.len() >= pochi, "soli {soli}, {scelti:?}: ripetuti {ripetuti}, {chi} {piu} volte su 150, {} diversi", volte.len());
+            }
+        }
+        assert!(partita([Some(907500000), None, None], 0, |_| true, true, true).is_err() && partita([None; 3], 0, |_| false, true, true).is_err());
+    }
     fn primo_qualsiasi() -> [u8; 3] {
         sorteggia([None; 3], 0, &[]).unwrap()
     }
@@ -743,12 +836,13 @@ mod prove {
         // le stesse, allungate, e altre sorteggiate per la torre
         let mut alte: Vec<Serie> = serie.iter().map(|s| s.iter().chain(s.iter().rev().take(3)).copied().collect()).collect();
         alte.extend((0..12).map(|k| torre(238 + k, nuova_serie([None; 3], k % 6, true).unwrap(), k % 6, k).unwrap()));
+        alte.extend(evocatori::prove::serie_piene());
         serie.extend(alte);
         for sei in &serie {
             let in_alto = sei.len() == NELLA_TORRE;
-            rush_in_cartella(&qui, da, sei, false).unwrap();
+            rush_in_cartella(&qui, da, sei).unwrap();
             // rifarla uguale non cambia niente
-            assert!(!rush_in_cartella(&qui, da, sei, false).unwrap());
+            assert!(!rush_in_cartella(&qui, da, sei).unwrap());
             let rete = |c: &dyn Fn(&str) -> std::path::PathBuf| RETI.map(|f| std::fs::read(c(f)).unwrap());
             let in_torre = |m: &[u8]| m.windows(12).any(|w| w == b"A\0E\0G\x003\x006\x001\0");
             assert!(rete(&|f| qui.join(dove_sta(f)).join(f)) == rete(&|f| da.join(if in_alto { "torre" } else { "solo" }).join(f)) && in_torre(&leggi("map/mapstudio", MAPPA)) == in_alto);
@@ -765,8 +859,8 @@ mod prove {
                         let piano = n % 100 / A_PIANO;
                         assert_eq!(y > -100.0, piani[piano] == n / 100);
                         if y > -100.0 {
-                            // la lava comincia in alto
-                            assert!((-3.0..15.0).contains(&(y - 31.0 * piano as f32)), "{n} {y}");
+                            // tutto coi piedi per terra
+                            assert!((-3.0..2.0).contains(&(y - 31.0 * piano as f32)), "{n} {y}");
                             viste[piano] += 1;
                         }
                     } else {
@@ -778,12 +872,8 @@ mod prove {
                 let torce: Vec<_> = sezione(&m, "PARTS_PARAM_ST").unwrap().into_iter().filter(|o| parola(&m, o + u64_(&m, *o).unwrap()).unwrap().starts_with("AEG361_532")).collect();
                 assert!(torce.len() > 50 && torce.iter().all(|o| u32_(&m, o + u64_(&m, o + 0x68).unwrap() + 0x1c).unwrap() & 0xffff == 0));
             }
-            {
-                // da soli e in gruppo cambia solo l'interruttore dei premi, nelle sei pause
-                assert!(rush_in_cartella(&qui, da, sei, true).unwrap());
-                let gruppo = leggi("event", EVENTI);
-                assert!(gruppo.chunks_exact(4).filter(|x| **x == IN_GRUPPO.to_le_bytes()).count() >= 6 && !gruppo.chunks_exact(4).any(|x| x == SENZA_PREMI.to_le_bytes()));
-            }
+            // in ogni pausa i premi si saltano solo con un interruttore sempre spento: due per boss, tre dall'ultimo del piano
+            assert_eq!(premi_nelle_pause(&leggi("event", EVENTI)), (0..sei.len()).map(|k| if k % 3 == 2 { 3 } else { 2 }).collect::<Vec<_>>());
             let (m, e) = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
             let modelli = sezione(&m, "MODEL_PARAM_ST").unwrap();
             let nome = |o: usize| parola(&m, o + u64_(&m, o).unwrap()).unwrap();
@@ -795,11 +885,19 @@ mod prove {
                 assert_eq!((u32_(&m, y + 8), u32_(&m, y + 0xc)), (Some(mente as u32), Some(scheda as u32)));
                 assert!(e.chunks_exact(4).any(|x| x == v.id.to_le_bytes()) && !e.chunks_exact(4).any(|x| x == NOMI[k].to_le_bytes()));
             }
+            if in_alto {
+                evocatori::prove::al_loro_posto(&m, &e, sei, &BOSS_RUSH);
+            }
             let mut tutti: Vec<String> = modelli.iter().map(|o| nome(*o)).collect();
             let quanti = tutti.len();
             tutti.sort();
             tutti.dedup();
             assert_eq!(tutti.len(), quanti, "modello doppio");
+        }
+        // ognuno di chi ha eventi suoi, anche da solo al Colosseo
+        for v in evocatori::prove::tutti() {
+            in_cartella(&qui, da, v).unwrap();
+            evocatori::prove::al_loro_posto(&leggi("map/mapstudio", MAPPA), &leggi("event", EVENTI), &[v], &[NOSTRO]);
         }
         // dopo un Boss Rush l'arena torna com'era
         assert!(in_cartella(&qui, da, cerca(902500300).unwrap()).unwrap());
@@ -807,6 +905,7 @@ mod prove {
         let mut dopo = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
         let mut p = prima.clone();
         mappa(&mut p.0, "c2500", 1, 1).and(mappa(&mut dopo.0, "c2500", 1, 1)).unwrap();
+        evocatori::eventi(&mut p.1, &[], &[]).unwrap();
         assert!(p == dopo);
         std::fs::remove_dir_all(qui).unwrap();
     }

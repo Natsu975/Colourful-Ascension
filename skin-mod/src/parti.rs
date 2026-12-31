@@ -520,7 +520,7 @@ pub enum Lavoro {
     /// Nome della texture e colore di ogni zona.
     Skin(String, Tinte),
     /// Solo le tinte blu, tranne che nelle zone indicate; poi i colori dei due compagni e il proprio, e dove stanno.
-    Interfaccia(Option<Rgb>, tinta::Zone, [Option<Rgb>; 3], tinta::Zone),
+    Interfaccia(Option<Rgb>, tinta::Ferme, [Option<Rgb>; 3], tinta::Zone),
 }
 impl Lavoro {
     fn colori(&self) -> &[Option<Rgb>] {

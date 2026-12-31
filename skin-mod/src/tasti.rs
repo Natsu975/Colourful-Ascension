@@ -216,7 +216,7 @@ pub fn da_steam() -> u32 {
     let ora = unsafe { GetTickCount64() };
     (0..4).map(|i| p + POSTO - i * 0x18).filter(|q| leggi(*q) != 0 && ora.saturating_sub(leggi(q + 0x10) as u64) < 300).fold(0, |m, q| m | leggi(q + 8) as u32)
 }
-fn in_primo_piano() -> bool {
+pub fn in_primo_piano() -> bool {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));

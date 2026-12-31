@@ -131,7 +131,8 @@ impl Stato {
         self.tr = t;
         self.nuova = false;
         self.fase = Fase::Pronta;
-        self.alla_reliquia(self.b[0]);
+        let i = self.colpevole().unwrap_or(0);
+        self.alla_reliquia(self.b[i]);
     }
     fn arrivata(&mut self, r: Result<Trovata, String>) {
         match r {
@@ -166,6 +167,14 @@ impl Stato {
             0 if self.d.sospetta(self.id, &self.b) => motivo(99),
             c => motivo(c),
         }
+    }
+    /// Il posto del buff che la tiene fuori regola: da cambiare per primo.
+    fn colpevole(&self) -> Option<usize> {
+        if self.blocco().is_some() || self.perche() != motivo(99) { None } else { self.d.da_cambiare(self.id, &self.b).first().copied() }
+    }
+    /// Cosa fare per metterla in regola, quando si sa.
+    fn rimedio(&self) -> Option<String> {
+        self.colpevole().map(|i| format!("Cambia prima «{}»: oggi il gioco non lo estrae, e così non si può salvare", self.nome(self.b[i])))
     }
     fn nome(&self, e: u32) -> &str {
         self.d.eff(e).map_or("(sconosciuto)", |e| &e.nome)
@@ -247,9 +256,15 @@ impl Stato {
                     self.dice(format!("Reliquia ingrandita: ora è {}", self.d.rel(id).map_or("?", |r| &r.nome)));
                 }
             }
-            None => self.b = self.d.ordina(&y),
+            None => (self.id, self.b) = self.d.sistema_intanto(self.id, &y).unwrap_or((self.id, self.d.ordina(&y))),
         }
-        self.alla_reliquia(scelto);
+        scrivi(&format!("[reliquie] scelto {} ({scelto}): tipo {} {:?} {}", self.nome(scelto), self.id, self.b, self.perche()));
+        // se ne resta uno da cambiare, il cursore va li'
+        let poi = self.colpevole().map(|i| self.b[i]);
+        self.alla_reliquia(poi.unwrap_or(scelto));
+        if let Some(t) = self.rimedio() {
+            self.dice(t);
+        }
     }
     fn scegli_malus(&mut self, e: u32) {
         self.nuovo = e;
@@ -306,6 +321,10 @@ impl Stato {
         let id = if quanti(&self.b) == 0 { self.d.di_partenza(k, profonda) } else { self.d.trasforma(self.id, &self.b, k, profonda) };
         match id {
             Some(id) => self.id = id,
+            None if self.colpevole().is_some() => {
+                let t = self.rimedio().unwrap_or_default();
+                self.nega(t);
+            }
             None => self.nega(format!("Con questi effetti non esiste una reliquia di colore {}", COLORI[k as usize].to_lowercase())),
         }
     }
@@ -393,7 +412,7 @@ impl Stato {
         match r {
             Ok(()) => {
                 self.tr = self.tr.cambiata(self.id, self.b);
-                self.dice("Salvata! Chiudi e riapri il menu delle reliquie per vederla");
+                self.dice("Salvata! Se nel menu ha ancora l'aspetto di prima, chiudilo e riaprilo");
             }
             Err(x) => self.nega(format!("Non salvata: {x}")),
         }
@@ -523,7 +542,7 @@ impl Stato {
         let perche = self.perche();
         let (c, t, sotto) = match self.blocco() {
             Some(x) => (ROSSO, "Non modificabile", x.to_string()),
-            None if perche == motivo(99) => (ORO, "Da verificare", perche.to_string()),
+            None if perche == motivo(99) => (ORO, "Da verificare", if self.colpevole().is_some() { "cambia l'effetto segnato qui sotto".into() } else { perche.to_string() }),
             None if !perche.is_empty() => (ROSSO, "Non in regola", perche.to_string()),
             None if self.nuova => (VERDE, "In regola", "pronta da creare".into()),
             None if !self.cambiata() => (VERDE, "In regola", "buff, malus e ordine a posto".into()),
@@ -535,7 +554,7 @@ impl Stato {
         z.rombo(x + 25.0, py + 81.0, 20.0, c);
         z.colorata(x + 46.0, py + 77.0, 300.0, 24.0, c, t);
         z.scritta(x + l + 20.0, py + 77.0, pw - 170.0 - l, 19.0, false, &sotto);
-        let posti = self.posti();
+        let (posti, colpevole) = (self.posti(), self.colpevole());
         for i in 0..3 {
             let q = [px, py + 124.0 + 184.0 * i as f32, pw, 174.0];
             z.cornice(P::Casella, q);
@@ -558,9 +577,10 @@ impl Stato {
             let gia = self.nuova || self.tr.b[..3].contains(&e);
             Self::testo(z, q[0] + 114.0, q[1] + 38.0, pw - 140.0, 23.0, if gia { None } else { Some(ORO) }, &x.nome);
             let contro = (0..3).any(|k| k != i && self.d.pieno(self.b[k]).is_some_and(|a| self.d.scontro(x, a)));
-            let c = if contro { ROSSO } else { colore_somma(x) };
+            let segnato = colpevole == Some(i);
+            let c = if contro || segnato { ROSSO } else { colore_somma(x) };
             z.rombo(q[0] + 121.0, q[1] + 91.5, 11.0, c);
-            z.colorata(q[0] + 137.0, q[1] + 89.0, pw - 170.0, 17.0, c, &if contro { "Non si somma con un altro buff di questa reliquia".to_string() } else { format!("Con altre reliquie: {}", somma(x).to_lowercase().replace(':', ",")) });
+            z.colorata(q[0] + 137.0, q[1] + 89.0, pw - 170.0, 17.0, c, &if segnato { "Da cambiare per primo: il gioco oggi non lo estrae".to_string() } else if contro { "Non si somma con un altro buff di questa reliquia".to_string() } else { format!("Con altre reliquie: {}", somma(x).to_lowercase().replace(':', ",")) });
             z.linea(P::Tenue, q[0] + 20.0, q[1] + 111.0, pw - 40.0);
             let y = sotto[1] + 29.0;
             if let Some(m) = self.d.pieno(m) {
@@ -610,11 +630,13 @@ impl Stato {
             }
             let (id, n) = (self.d.di_partenza(k, self.id >= 2000000), quanti(&self.b));
             let id = if n == 0 { id } else { self.d.trasforma(self.id, &self.b, k, self.id >= 2000000) };
-            let ico = if r.colore == k { Some(r.icona) } else { id.and_then(|i| self.d.rel(i)).map(|r| r.icona) };
-            if let Some(i) = ico {
+            let va = r.colore == k || id.is_some();
+            // il disegno si vede sempre; se con questi effetti non si puo', lo dice la scritta e il clic spiega perche'
+            let id = if r.colore == k { Some(self.id) } else { id.or_else(|| self.d.d_esempio(k, self.id >= 2000000, n)) };
+            if let Some(i) = id.and_then(|i| self.d.rel(i)).map(|r| r.icona) {
                 z.icona(q[0] + l / 2.0 - 41.0, q[1] + 8.0, 82.0, &format!("MENU_ItemIcon_{i:05}"));
             }
-            z.centro([q[0], q[1] + 92.0, l, 32.0], 18.0, if ico.is_some() { COLORI[k as usize] } else { "Non esiste" });
+            z.centro([q[0], q[1] + 92.0, l, 32.0], 18.0, if va { COLORI[k as usize] } else { "Non ora" });
             z.zone.push((q, Az::Colore(k)));
         }
         let mut y = py + 256.0;
@@ -711,7 +733,11 @@ impl Stato {
         z.barra_cerca([x, y, w, 34.0], self.scrive, &self.testo, if malus { "un malus" } else { "un buff" }, Az::Cerca);
         y += 42.0;
         if !self.legali && !malus {
-            z.colorata(x, y + 10.0, w, 16.0, ORO, "La reliquia è già fuori regola: sistema un buff alla volta");
+            let t = match self.colpevole() {
+                Some(i) if i != self.posto => format!("Non basterà: cambia prima «{}»", livello(self.nome(self.b[i])).0),
+                _ => "La reliquia è già fuori regola: sistema un buff alla volta".into(),
+            };
+            z.colorata(x, y + 10.0, w, 16.0, ORO, &t);
             y += 26.0;
         }
         let voci: Vec<_> = v.iter().map(|r| {
@@ -919,7 +945,8 @@ impl Schermo for Stato {
             self.lascia();
         } else if !self.fuori() {
             self.avvisato = true;
-            self.dice(format!("Non si può salvare: {}. Ancora indietro per uscire senza salvare", self.perche()));
+            let t = self.colpevole().map_or(self.perche().into(), |i| format!("manca da cambiare «{}»", self.nome(self.b[i])));
+            self.dice(format!("Non si può salvare: {t}. Ancora indietro per uscire senza salvare"));
         }
     }
     fn fuori(&self) -> bool {
@@ -1338,6 +1365,53 @@ mod prove {
             (s.scorri, s.fuoco) = (i, Some(Az::Livello(i, 0)));
             s.premi(t);
             assert!(s.fuoco == Some(Az::Riga(if t == RT { n } else { i + n })) && si_vede(&s), "{:?}", s.fuoco);
+        }
+    }
+    /// Una reliquia col terzo buff che oggi non si estrae: si apre su quello, lo segna, i colori si vedono tutti, e cambiandolo torna in
+    /// regola. Cambiare prima gli altri non la peggiora e non e' un vicolo cieco.
+    #[test]
+    fn un_buff_che_non_si_estrae() {
+        let (id, b, d) = (2000102, [6611202, 6621000, 7044500, 6850800, VUOTO, VUOTO], dati_veri());
+        let icone = |s: &Stato| s.vista().quadro.0.iter().filter(|e| format!("{e:?}").contains("MENU_ItemIcon_")).count();
+        let mut s = con(id, b);
+        assert!(s.perche() == motivo(99) && s.colpevole() == Some(2) && s.fuoco == Some(Az::Posto(3)), "{:?}", s.fuoco);
+        controlla(&s);
+        assert_eq!(icone(&s), 5, "la reliquia e i quattro colori");
+        s.usa(Az::Colore(0));
+        assert!(s.id == id && s.avviso.contains(&d.eff(7044500).unwrap().nome));
+        // il colpevole: basta una scelta
+        for i in [0, 40, 100] {
+            let mut s = con(id, b);
+            s.usa(Az::Posto(3));
+            assert!(s.sch == Sch::Buff && s.legali);
+            controlla(&s);
+            s.usa(Az::Riga(i));
+            if s.sch == Sch::Malus {
+                controlla(&s);
+                s.usa(Az::Riga(0));
+            }
+            assert!(s.sch == Sch::Reliquia && s.perche().is_empty() && s.cambiata() && s.fuori(), "{i}: {}", s.perche());
+            controlla(&s);
+        }
+        // gli altri: tutte le scelte la lasciano com'era messa, e dicono cosa manca
+        for n in [0, 2] {
+            let mut s = con(id, b);
+            s.usa(Az::Posto(n));
+            assert!(s.sch == Sch::Buff && !s.legali);
+            controlla(&s);
+            for i in (0..s.scelte().len()).step_by(9) {
+                let mut s = con(id, b);
+                s.usa(Az::Posto(n));
+                s.usa(Az::Riga(i));
+                if s.sch == Sch::Malus {
+                    s.usa(Az::Riga(0));
+                }
+                assert!(s.perche() == motivo(99) && s.b[s.colpevole().unwrap()] == 7044500 && s.avviso.contains("Cambia prima"), "{n} {i} {}", s.perche());
+                controlla(&s);
+                let k = s.fuoco.unwrap();
+                s.usa(k);
+                assert!(s.sch == Sch::Buff && s.legali, "{n} {i}: il cursore e' gia' su quello da cambiare");
+            }
         }
     }
     /// Il risultato del controllo aspetta che si sia finito di scegliere.

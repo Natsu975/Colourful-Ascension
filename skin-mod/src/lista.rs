@@ -1310,6 +1310,13 @@ pub unsafe fn apri_con(d: usize, skin: String, v: Vec<parti::Parte>) {
 }
 /// Apre la nostra schermata sopra la finestra `d` del gioco; `fotogramma` la fa vivere.
 pub unsafe fn apri_finestra(d: usize, fotogramma: &'static Tabella) {
+    let mut lavoro = prepara_finestra(d + 0x50, fotogramma);
+    if lavoro != 0 {
+        f::<unsafe extern "system" fn(usize, *mut usize) -> usize>(0x80d270)(d + 0x10, &mut lavoro);
+    }
+}
+/// Il lavoro che crea la schermata e la fa vivere, da mettere in coda; `pila`: dove il gioco tiene le finestre aperte.
+pub unsafe fn prepara_finestra(pila: usize, fotogramma: &'static Tabella) -> usize {
     *MESSI.lock().unwrap() = None;
     let mut spec = Box::new(Memoria::<0x1400>([0; 0x1400]));
     let s = &mut *spec as *mut _ as usize;
@@ -1320,7 +1327,7 @@ pub unsafe fn apri_finestra(d: usize, fotogramma: &'static Tabella) {
     // la parte la scegliamo noi con clic, rotella e frecce
     *((s + 0x18) as *mut f32) = 1.0e9;
     *((s + 0x1c) as *mut u8) = 0;
-    *((s + 0x11a8) as *mut usize) = d + 0x50;
+    *((s + 0x11a8) as *mut usize) = pila;
     *((s + 0x11e8) as *mut usize) = 0;
     let fot = (s + 0xab0) as *mut Funzione;
     fot.write(Funzione::nuova(fotogramma));
@@ -1342,9 +1349,7 @@ pub unsafe fn apri_finestra(d: usize, fotogramma: &'static Tabella) {
     f::<unsafe extern "system" fn(usize, *mut usize) -> usize>(0x7f0a30)(s, &mut lavoro);
     f::<unsafe extern "system" fn(usize)>(0x78c390)(s);
     scrivi(&format!("[menu] finestra Modifica, lavoro {lavoro:#x}"));
-    if lavoro != 0 {
-        f::<unsafe extern "system" fn(usize, *mut usize) -> usize>(0x80d270)(d + 0x10, &mut lavoro);
-    }
+    lavoro
 }
 azione!(PARTE, parte, (i: *mut c_void, esce: *mut usize, _d: usize) -> *mut usize, {
     // la voce e' gia' scelta appena ci si passa coi tasti: la conferma non deve fare altro

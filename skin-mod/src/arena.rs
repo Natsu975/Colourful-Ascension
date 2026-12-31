@@ -19,7 +19,7 @@ const QUALE_BOSS: [&str; 3] = ["Il tuo primo boss", "Il tuo secondo boss", "Il t
 const STRETTO: f32 = 60.0;
 const COME_RUSH: [(&str, &str); 6] = [
     ("Tre piani, poi il Signore della Notte", "Tre boss per piano, sempre più forti"),
-    ("Parti dal livello 2", "Con le armi del tuo personaggio e 4 ampolle"),
+    ("Parti dal livello 2", "Con le armi del tuo personaggio e 3 ampolle"),
     ("Grazia e mercante nelle pause", "Dopo ogni boss, una quindicina di secondi per prendere i premi"),
     ("Rune dopo ogni boss", "Per salire di livello o per il mercante: per tutti e due non bastano"),
     ("Da soli, due premi per boss", "Un potenziamento e un'arma; tre premi a fine piano"),

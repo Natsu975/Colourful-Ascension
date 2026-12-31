@@ -542,7 +542,6 @@ fn passo(fatto: &mut Fatto) {
     crate::mercante::metti(serie.as_ref().filter(|v| v.len() == boss::NELLA_TORRE && fatto.consegnato).map(|v| boss::seme(v)));
     let schede: Option<Vec<i32>> = serie.map(|v| v.iter().filter_map(|v| if let Dove::Colosseo(_, _, scheda) = v.dove { Some(scheda) } else { None }).collect());
     premi::metti(schede.as_deref().map(|s| (s, caduti)));
-    crate::straforte::metti(schede.as_deref().filter(|_| SOLI.load(SeqCst)));
     tregua::metti((rush && fatto.consegnato).then(|| c(TREGUA)));
     if let Some(s) = sfida.filter(|_| rush && fatto.consegnato) {
         penombra::segui(s.grado, caduti);
@@ -581,10 +580,14 @@ pub fn avvia() -> Result<(), String> {
     grado::installa().map_err(|e| format!("difficolta': {e}"))?;
     regole::installa().map_err(|e| format!("regole: {e}"))?;
     tregua::installa().map_err(|e| format!("grazia: {e}"))?;
+    if let Err(e) = crate::trucchi::installa() {
+        scrivi(&format!("[F9] mod menu non disponibile: {e}"));
+    }
     std::thread::spawn(|| {
         let mut fatto = Fatto::default();
         loop {
             passo(&mut fatto);
+            crate::trucchi::metti(!SOLI.load(SeqCst));
             online::guarda();
             crate::spedizioni::guarda();
             std::thread::sleep(Duration::from_millis(250));

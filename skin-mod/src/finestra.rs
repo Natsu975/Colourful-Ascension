@@ -411,6 +411,11 @@ pub trait Schermo {
     fn parte(&mut self) -> bool {
         false
     }
+    /// Vero una volta sola: la finestra va chiusa e basta. Serve a chi non e' mai `fuori`, perche' il gioco non deve ricevere
+    /// nemmeno il tasto indietro.
+    fn esce(&mut self) -> bool {
+        false
+    }
     fn ogni_secondo(&mut self) -> bool {
         false
     }
@@ -822,7 +827,12 @@ impl<S: Schermo> Aperta<S> {
     }
 }
 /// Fa nascere la finestra sopra a `d`. `fotogramma` deve chiamare `giro_di`.
-pub unsafe fn apri<S: Schermo>(dove: &'static Mutex<Option<Aperta<S>>>, d: usize, mut s: S, fotogramma: &'static Tabella) {
+pub unsafe fn apri<S: Schermo>(dove: &'static Mutex<Option<Aperta<S>>>, d: usize, s: S, fotogramma: &'static Tabella) {
+    pronta(dove, s);
+    crate::lista::apri_finestra(d, fotogramma);
+}
+/// Da chiamare subito prima di far nascere la finestra: chi comanda, e da adesso il gioco non riceve i tasti.
+pub fn pronta<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, mut s: S) {
     if !crate::vesti::TASTIERA.load(std::sync::atomic::Ordering::SeqCst) {
         let inizio = s.inizio();
         let m = s.mani();
@@ -832,7 +842,10 @@ pub unsafe fn apri<S: Schermo>(dove: &'static Mutex<Option<Aperta<S>>>, d: usize
     *dove.lock().unwrap() = Some(Aperta::nuova(s, m));
     // un secondo e mezzo perche' il gioco la crei; poi vale l'ultimo fotogramma
     ULTIMO.store(adesso() + 1500, std::sync::atomic::Ordering::SeqCst);
-    crate::lista::apri_finestra(d, fotogramma);
+}
+/// Come il tasto indietro (0x78dea0): esito 3, annulla.
+unsafe fn annulla(dialogo: usize) {
+    f::<unsafe extern "system" fn(usize)>(leggi(leggi(dialogo) + 0x80).wrapping_sub(rva(0)))(dialogo);
 }
 pub unsafe fn giro_di<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, dialogo: usize) {
     let mut chiave = dove.lock().unwrap();
@@ -855,7 +868,11 @@ pub unsafe fn giro_di<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, dialogo: usiz
         drop(chiave);
         crate::spedizioni::parti_dopo();
         crate::spedizioni::rivela();
-        // come il tasto indietro (0x78dea0): esito 3, annulla
-        f::<unsafe extern "system" fn(usize)>(leggi(leggi(dialogo) + 0x80).wrapping_sub(rva(0)))(dialogo);
+        annulla(dialogo);
+    } else if !a.congedata && a.s.esce() {
+        a.s.chiude();
+        a.congedata = true;
+        drop(chiave);
+        annulla(dialogo);
     }
 }

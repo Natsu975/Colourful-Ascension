@@ -113,15 +113,18 @@ INVASIONI = (7542, 7543, 7546)
 SALITE = ((((51.5, 4.0, -5.5), (9.0, 8.0, 6.0), 0.0), ((51.0, 11.95, 4.5), (50.6, 14.2, 9.0)), (51.5, -6.0)),
           (((-26.0, 33.0, -47.0), (9.0, 8.0, 6.0), -45.0), ((-34.0, 40.35, -39.0), (-37.0, 42.45, -36.0)), (-25.0, -48.0)),
           (((51.5, 66.2, -5.5), (9.0, 8.0, 6.0), 0.0), ((50.0, 74.05, 4.5), (50.0, 76.1, 8.5)), (51.5, -6.0)))
-# ---- le due chiese: subito a sinistra della porta del piano 2, e a destra di quella del piano 3. Toccandole si ha un'ampolla in piu',
+# ---- le due chiese: poco oltre la porta del piano 2, e a destra di quella del piano 3. Toccandole si ha un'ampolla in piu',
 # ognuno la sua e una volta sola. ALTARI: interruttori, solo su questo PC, di chi l'ha gia' presa ----
 ALTARI, TOCCA = (7537, 7538), 9232
 PRIMO_ALTARE, PER_POSTO = 13203400, 100
 # un punto del corridoio davanti alla porta del piano 2: quanto lungo il muro e quanto lontano dal centro
 LATO_CHIESA = lambda lungo, r: (r * math.sin(math.radians(ENTRA[1])) + lungo * math.cos(math.radians(ENTRA[1])), r * math.cos(math.radians(ENTRA[1])) - lungo * math.sin(math.radians(ENTRA[1])))
-# dov'e' il muro alle spalle, e verso dove guarda la chiesa. Al piano 2 e' quello di fronte alla porta, quattordici metri piu' in la': in
-# fondo al corridoio, dov'era prima, bisognava farne ottanta
-IN_FONDO = ((LATO_CHIESA(-14.0, 54.9), 1, LATO_CHIESA(-14.0, 40.0)), ((-27.8, 55.2), 2, (-36.8, 39.6)))
+# dov'e' la fine alle spalle, il piano, verso dove guarda la chiesa e quanto e' larga: tutte e due guardano lungo il corridoio, verso chi
+# arriva dalle scale. Al piano 2 lo chiude poco oltre la porta (in fondo, dov'era prima, bisognava fare ottanta metri), fra i pilastri a
+# -8.6 e a -16.7; il corridoio li' va da 48.9 a 55.4 metri dal centro, e la chiesa e' un po' piu' stretta per starci
+IN_FONDO = ((LATO_CHIESA(-16.2, 52.1), 1, LATO_CHIESA(0.0, 52.1), 0.83), ((-27.8, 55.2), 2, (-36.8, 39.6), 1.0))
+# dov'e' il muro che chiude il corridoio dietro quella del piano 2: in mezzo ai pilastri
+DIETRO = -16.7
 # pezzo, grandezza, quanto di lato, quanto staccato dal muro, quanto alzato; il primo e' quello che si tocca
 CHIESA = (('AEG007_310', 0.6, 0.0, 2.3, 0.0), ('AEG360_057', 0.55, -3.0, 1.6, 0.1), ('AEG360_057', 0.55, 3.0, 1.6, 0.1), ('AEG350_325', 1.6, -1.5, 4.3, 0.0),
           ('AEG350_325', 1.5, 1.4, 4.4, 0.0), ('AEG350_350', 1.0, -2.5, 3.6, 1.0), ('AEG350_350', 1.0, 2.5, 3.6, 1.0), ('AEG350_430', 1.2, -3.1, 5.4, 0.0),
@@ -129,10 +132,11 @@ CHIESA = (('AEG007_310', 0.6, 0.0, 2.3, 0.0), ('AEG360_057', 0.55, -3.0, 1.6, 0.
 
 
 def altari():
-    for k, ((x, z), f, (tx, tz)) in enumerate(IN_FONDO):
+    for k, ((x, z), f, (tx, tz), largo) in enumerate(IN_FONDO):
         d = math.hypot(tx - x, tz - z)
         ax, az = (tx - x) / d, (tz - z) / d
         for n, (m, g, lato, avanti, su) in enumerate(CHIESA):
+            lato *= largo
             qx, qz = x + ax * avanti - az * lato, z + az * avanti + ax * lato
             yield m, guarda(qx, qz, FUORI - AFFONDA + su, f, qx + ax, qz + az), g, PRIMO_ALTARE + PER_POSTO * k + n
 
@@ -306,6 +310,12 @@ def fuori(pezzi):
     for lato, da, a in ((GRATE, -1.0, 95.0), (BUCHI, 28.0, 95.0)):
         for c in (-25.0, 0.0, 25.0):
             nuovi.append((MURO, in_giro((c, da, FINESTRE), lato), (0.0, lato, 0.0), (3.0, (a - da) / 26, 3.0), 0))
+    # dietro la chiesa del piano 2 il corridoio finisce con un muro: le stesse lastre delle finestre, dentro l'arco dei pilastri (largo
+    # 4.9 metri e alto 8.9), e una parete invisibile appena dietro
+    x, y, z, a = guarda(*LATO_CHIESA(DIETRO, 51.85), 1.0, 1, *LATO_CHIESA(0.0, 51.85))
+    nuovi.append(('AEG361_534', (x, y, z), (0.0, a, 0.0), (1.0,) * 3, 0))
+    x, z = LATO_CHIESA(DIETRO - 0.2, 51.85)
+    nuovi.append((MURO, (x, y - 2.0, z), (0.0, a + 180.0, 0.0), (0.78, 0.45, 1.0), 0))
     return nuovi
 
 

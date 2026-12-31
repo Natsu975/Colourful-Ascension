@@ -23,14 +23,16 @@ const MONDO: usize = 0x3c0f0a8;
 const MENU: usize = 0x3c14a70;
 /// Chi tiene gli oggetti vivi, armi comprese.
 const FABBRICA: usize = 0x3c131c8;
-/// Ampolle che si hanno di solito arrivando al giorno 3.
+/// Il massimo di una partita normale (si parte da 3; e' anche il traguardo del trofeo). Nell'arena si hanno subito, nella Boss Rush
+/// ci si arriva alla fine e non si passa mai.
 const AMPOLLE: u8 = 7;
 /// Boss Rush, all'inizio e dopo ogni boss: ampolle e rune avute in tutto fin li', comprese quelle lasciate dai boss.
 /// Chi mette tutto nei livelli arriva al 5, all'8, all'11, al 13 e, caduto il secondo boss del giorno 2, al 15; dal Signore
 /// gli restano 40 mila rune. Il mercante vende le armi a 12 mila l'una, piu' o meno: chi ne compra quattro al 15 non arriva.
-const RUSH: [(u8, u32); 7] = [(4, 0), (5, 50_000), (6, 155_000), (6, 285_000), (7, 400_000), (7, 525_000), (8, 550_000)];
-/// Lo stesso per i nove boss della torre: al 15 si arriva dopo l'ottavo, e solo senza comprare niente.
-const TORRE: [(u8, u32); 10] = [(4, 0), (5, 40_000), (5, 95_000), (6, 165_000), (6, 230_000), (7, 300_000), (7, 380_000), (7, 450_000), (8, 515_000), (8, 550_000)];
+const RUSH: [(u8, u32); 7] = [(3, 0), (4, 50_000), (4, 155_000), (5, 285_000), (5, 400_000), (6, 525_000), (AMPOLLE, 550_000)];
+/// Lo stesso per i nove boss della torre: al 15 si arriva dopo l'ottavo, e solo senza comprare niente. Un'ampolla in piu' a fine piano, e
+/// una da ogni altare: chi li prende tutti e due e' a 7 gia' dal terzo piano, gli altri dopo l'ultimo boss.
+const TORRE: [(u8, u32); 10] = [(3, 0), (3, 40_000), (3, 95_000), (4, 165_000), (4, 230_000), (4, 300_000), (5, 380_000), (5, 450_000), (5, 515_000), (AMPOLLE, 550_000)];
 const LIVELLO_RUSH: u32 = 2;
 const MANI_NUDE: u32 = 110000;
 const OGGETTO: u32 = 0x4000_0000;
@@ -83,7 +85,7 @@ impl Consegna {
         let tutte: &[(u8, u32)] = if quanti == crate::boss::NELLA_TORRE { &TORRE } else { &RUSH };
         let (ampolle, rune) = tutte[caduti.min(tutte.len() - 1)];
         // dopo l'inizio il livello lo sceglie chi gioca, alla grazia
-        Consegna { livello: if caduti == 0 { LIVELLO_RUSH } else { 0 }, ampolle: ampolle + trovate, rune: Some(rune), sei_reliquie, reliquie: caduti == 0, ..Default::default() }
+        Consegna { livello: if caduti == 0 { LIVELLO_RUSH } else { 0 }, ampolle: (ampolle + trovate).min(AMPOLLE), rune: Some(rune), sei_reliquie, reliquie: caduti == 0, ..Default::default() }
     }
     pub fn da(s: &Scelta, c: &Catalogo) -> Consegna {
         Self::con(s, c, &Pronte::da(&tabelle::Gioco))
@@ -148,10 +150,7 @@ unsafe extern "system" fn giro(a: usize) -> usize {
     if RIALZA.load(SeqCst) && GIRI.fetch_add(1, SeqCst) % 60 == 0 {
         let _ = catch_unwind(|| grazia());
     }
-    static PROVA: AtomicU32 = AtomicU32::new(0);
-    if PROVA.fetch_add(1, SeqCst) % 4 == 0 {
-        let _ = catch_unwind(|| crate::straforte::giro(leggi(leggi(rva(DATI)) + 8), leggi(leggi(rva(MONDO)) + 0x174e8)));
-    }
+    let _ = catch_unwind(|| crate::trucchi::giro(leggi(leggi(rva(DATI)) + 8), leggi(leggi(rva(MONDO)) + 0x174e8)));
     r
 }
 static GIRI: AtomicU32 = AtomicU32::new(0);
@@ -459,7 +458,13 @@ mod prove {
         assert_eq!(RUSH.map(|x| arriva(x.1).0), [2, 5, 8, 11, 13, 15, 15]);
         assert_eq!(TORRE.map(|x| arriva(x.1).0), [2, 5, 7, 9, 10, 11, 13, 14, 15, 15]);
         assert!(TORRE.windows(2).all(|x| x[0].1 < x[1].1 && x[0].0 <= x[1].0) && arriva(TORRE[9].1 - 4 * 12_000).0 < 15);
-        assert_eq!((Consegna::rush(9, 9, 0, false).rune, Consegna::rush(9, 20, 0, false).ampolle, Consegna::rush(9, 20, 2, false).ampolle), (Some(550_000), 8, 10));
+        assert_eq!((Consegna::rush(9, 9, 0, false).rune, Consegna::rush(9, 20, 0, false).ampolle, Consegna::rush(9, 20, 2, false).ampolle), (Some(550_000), 7, 7));
+        // come in una partita normale: si parte da 3 e si finisce a 7, con gli altari o senza; mai di piu'
+        for t in [RUSH.as_slice(), &TORRE] {
+            let q = if t.len() == 10 { 9 } else { 6 };
+            let v = |trovate| (0..=q).map(|k| Consegna::rush(q, k, trovate, false).ampolle).collect::<Vec<_>>();
+            assert!(v(0)[0] == 3 && v(0)[q] == 7 && v(0)[q - 1] + 2 >= 7 && v(2).iter().all(|n| *n <= 7), "{:?} {:?}", v(0), v(2));
+        }
         assert!((30_000..50_000).contains(&arriva(RUSH[6].1).1), "alla fine resta qualcosa: {}", arriva(RUSH[6].1).1);
         assert!(arriva(RUSH[6].1 - 4 * 12_000).0 < 15, "quattro armi dal mercante costano un livello");
         // le reliquie si ricontano una volta sola, e la scelta resta

@@ -1,10 +1,10 @@
 //! Penombra: la graduatoria della Boss Rush, coi conti del Profondo della notte (cinque gradi, punti se si batte il Signore,
 //! punti persi se si cade, piu' presto si cade piu' se ne perdono). Resta su questo PC, in `arena/penombra.json`: non tocca il
 //! grado vero ne' i salvataggi. Il grado dice anche quanto e' difficile la Boss Rush: la Profondita' con lo
-//! stesso numero, e in gruppo vale quello di chi ospita. I simboli sono disegnati da noi: si vedono nella finestra dell'arena, e a
-//! fine partita nella schermata dei punti del Profondo, che per la Boss Rush mostra questi.
+//! stesso numero, e in gruppo vale quello di chi ospita. I simboli sono disegnati da noi: si vedono nella finestra dell'arena, nel
+//! riquadro della riga Arena fra le spedizioni, e a fine partita nella schermata dei punti del Profondo, che per la Boss Rush mostra questi.
 use crate::{arena_dati::{self, J}, parti, scrivi, tinta};
-use std::sync::Mutex;
+use std::sync::{atomic::{AtomicBool, Ordering::SeqCst}, Mutex};
 
 /// Da quanti punti comincia ogni grado, dal primo al quinto.
 pub const SOGLIE: [u32; 5] = [0, 1000, 2000, 4000, 6000];
@@ -220,11 +220,26 @@ pub fn metti_emblemi(dopo: u32) {
         return;
     }
     let messi = cerca(FOGLIO).ok_or("foglio non trovato".to_string()).and_then(|r| tinta::metti_pezzi(r, FOGLIO_MISURE, &EMBLEMI_DOVE, LATO, &da_mettere(dopo)));
-    scrivi(&format!("[penombra] emblemi nella schermata dei punti: {:?}", messi.as_ref().err()));
+    scrivi(&format!("[penombra] i nostri emblemi al posto di quelli del gioco: {:?}", messi.as_ref().err()));
     *t = messi.ok();
+}
+/// Fra le spedizioni si e' sulla riga dell'arena: li' l'emblema della Profondita' diventa il nostro.
+static NEL_MENU: AtomicBool = AtomicBool::new(false);
+pub fn nel_menu(si: bool) {
+    static ORDINE: Mutex<()> = Mutex::new(());
+    if NEL_MENU.swap(si, SeqCst) != si {
+        // muovendosi in fretta i cambi si accavallano: chi arriva per ultimo guarda com'e' adesso
+        std::thread::spawn(|| {
+            let _uno = ORDINE.lock().unwrap();
+            if NEL_MENU.load(SeqCst) { metti_emblemi(leggi().punti) } else { rimetti_emblemi() }
+        });
+    }
 }
 /// Alla Tavola Rotonda, e per sicurezza quando si apre la finestra dell'arena.
 pub fn rimetti_emblemi() {
+    if NEL_MENU.load(SeqCst) {
+        return;
+    }
     let Some(t) = TOLTI.lock().unwrap().take() else { return };
     scrivi(&format!("[penombra] rimessi gli emblemi del gioco: {:?}", tinta::rimetti(t).err()));
 }

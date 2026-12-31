@@ -26,7 +26,11 @@ SCARTO = (-CENTRO[0], ALTO - CENTRO[1], -CENTRO[2])
 PIANI = (0.0, 31.09, 62.09)
 # a che distanza dal centro sta la nebbia delle porte d'uscita, e di quella d'ingresso
 ALLA_PORTA = (37.0, 37.3, 37.5)
-TERRA, CONCA = -0.9, -1.19
+TERRA, CONCA = -0.9, -1.28
+# il pavimento vero, misurato sulle forme dei pezzi: -0.94, -0.99 a dieci metri dal centro, e una riga rialzata a undici e mezzo. Le cose
+# affondano di due centimetri, i premi stanno tre centimetri sopra: prima fluttuavano tutti
+SUOLO, AI_PREMI, SULLA_RIGA = -0.94, -0.96, -0.83
+AFFONDA = 0.02
 ig, qg = (lambda x, o: struct.unpack_from('<i', x, o)[0]), (lambda x, o: struct.unpack_from('<q', x, o)[0])
 nome = lambda x: x[qg(x, 0):].decode('utf-16le', 'ignore').split('\0')[0]
 sezioni = lambda S: {n.decode('utf-16le')[:-1]: v for _, n, v in S}
@@ -69,9 +73,9 @@ for f in range(3):
 for k in range(9):
     f = k // 3
     # fuori dall'acqua, dalla parte da cui si esce
-    banchi = [(R.POTENZIAMENTI, giro(ESCE[f] - 14, 10.0, TERRA + 0.05, f)), (R.ARMI, giro(ESCE[f] + 14, 10.0, TERRA + 0.05, f))]
+    banchi = [(R.POTENZIAMENTI, giro(ESCE[f] - 14, 10.0, AI_PREMI, f)), (R.ARMI, giro(ESCE[f] + 14, 10.0, AI_PREMI, f))]
     if k % 3 == 2:
-        banchi.append((R.POTENZIAMENTI, giro(ESCE[f], 11.5, TERRA + 0.05, f)))
+        banchi.append((R.POTENZIAMENTI, giro(ESCE[f], 11.5, SULLA_RIGA, f)))
     PREMI.append([])
     for scheda, posto in banchi:
         chi = 13200900 + len(LASCIA)
@@ -132,7 +136,7 @@ def altari():
         for j, tipo in enumerate((CHIESA, GUGLIA)):
             for n, (m, g, lato, avanti, su) in enumerate(tipo):
                 qx, qz = x + ax * avanti - az * lato, z + az * avanti + ax * lato
-                yield m, guarda(qx, qz, FUORI + su, f, qx + ax, qz + az), g, PRIMO_ALTARE + PER_POSTO * k + PER_TIPO * j + n
+                yield m, guarda(qx, qz, FUORI - AFFONDA + su, f, qx + ax, qz + az), g, PRIMO_ALTARE + PER_POSTO * k + PER_TIPO * j + n
 
 
 # zone (scatole: centro in basso, misure e giro) e punti dove si torna se si cade di sotto o si resta fuori
@@ -158,26 +162,27 @@ ARREDI = {
     'sacro': (('AEG007_310', 0.55, 4.0, 0.0), ('AEG350_430', 1.3, 1.7, 0.0), ('AEG300_005', 1.0, 3.3, 0.0), ('AEG023_862', 1.5, 1.2, 0.0),
               ('AEG007_286', 1.4, 1.1, 0.0), ('AEG007_289', 1.0, 2.9, -0.05)),
     'cristallo': (('AEG355_061', 0.8, 3.4, 0.2), ('AEG355_063', 1.6, 2.9, 0.0), ('AEG355_068', 0.6, 1.5, 0.3), ('AEG004_387', 1.8, 3.2, -0.05),
-                  ('AEG004_386', 0.6, 2.5, 0.2)),
-    'morte': (('AEG350_360', 1.4, 1.5, 0.0), ('AEG350_433', 1.2, 1.6, 0.0), ('AEG001_421', 0.45, 3.5, 0.1), ('AEG350_434', 1.2, 2.3, 0.0),
+                  ('AEG004_386', 0.6, 2.5, 0.0)),
+    'morte': (('AEG350_360', 1.4, 1.5, -0.04), ('AEG350_433', 1.2, 1.6, 0.0), ('AEG001_421', 0.45, 3.5, 0.1), ('AEG350_434', 1.2, 2.3, 0.0),
               ('AEG023_862', 1.3, 1.1, 0.0), ('AEG350_362', 1.6, 1.3, 0.0), ('AEG023_821', 0.9, 2.7, 0.0)),
-    'natura': (('AEG001_420', 0.6, 3.1, 0.1), ('AEG350_423', 1.0, 2.2, 0.0), ('AEG007_289', 1.1, 3.2, -0.05), ('AEG399_600', 0.8, 1.2, 0.3),
+    'natura': (('AEG001_420', 0.6, 3.1, 0.1), ('AEG350_423', 1.0, 2.2, -0.25), ('AEG007_289', 1.1, 3.2, -0.05), ('AEG399_600', 0.8, 1.2, 0.3),
                ('AEG001_421', 0.45, 3.5, 0.1)),
     'guerra': (('AEG004_684', 1.2, 2.4, 0.0), ('AEG004_305', 1.2, 2.2, 0.1), ('AEG350_382', 0.9, 3.0, 0.0), ('AEG350_325', 1.3, 1.5, 0.0),
                ('AEG003_063', 0.8, 3.5, 0.0), ('AEG004_683', 1.2, 1.1, 0.0)),
-    'fulmine': (('AEG350_382', 0.9, 3.0, 0.0), ('AEG350_423', 1.0, 2.2, 0.0), ('AEG355_063', 1.6, 2.9, 0.0), ('AEG004_684', 1.2, 2.4, 0.0),
+    'fulmine': (('AEG350_382', 0.9, 3.0, 0.0), ('AEG350_423', 1.0, 2.2, -0.25), ('AEG355_063', 1.6, 2.9, 0.0), ('AEG004_684', 1.2, 2.4, 0.0),
                 ('AEG355_061', 0.7, 3.0, 0.2)),
 }
 # e una cosa grande in un arco si' e uno no: grandezza (larghezza, altezza, profondita'), quanto sta staccata dal muro, quanto va
-# alzata, quanto va girata. Tutte coi piedi per terra: la lava che colava dal muro era un nastro piatto tagliato dalle cornici
+# alzata, quanto va girata. Radici, pali e basi dei cristalli sono fatti per stare sotto terra: ad alzarli restano per aria. La lava
+# che colava dal muro non c'e' piu': era un nastro piatto tagliato dalle cornici
 GRANDI = {
     'fuoco': (('AEG360_057', (1.2,) * 3, 2.4, 0.1, 180),),
     'sacro': (('AEG007_310', (0.85,) * 3, 2.8, 0.0, 180),),
-    'cristallo': (('AEG004_386', (1.1,) * 3, 2.6, 0.6, 180),),
-    'morte': (('AEG352_072', (0.95,) * 3, 2.2, 0.4, 180),),
-    'natura': (('AEG001_421', (0.7,) * 3, 2.5, 0.3, 180),),
-    'guerra': (('AEG352_033', (0.62,) * 3, 2.0, 1.0, 180),),
-    'fulmine': (('AEG355_068', (1.3,) * 3, 2.0, 0.2, 180), ('AEG399_600', (1.5,) * 3, 2.0, 0.6, 180)),
+    'cristallo': (('AEG004_386', (1.1,) * 3, 2.6, 0.0, 180),),
+    'morte': (('AEG352_072', (0.95,) * 3, 2.2, 0.0, 180),),
+    'natura': (('AEG001_421', (0.7,) * 3, 2.5, 0.08, 180),),
+    'guerra': (('AEG352_033', (0.62,) * 3, 2.0, 0.0, 180),),
+    'fulmine': (('AEG355_068', (1.3,) * 3, 2.0, 0.2, 180), ('AEG399_600', (1.5,) * 3, 2.0, 0.36, 180)),
 }
 # il laghetto nella conca in mezzo: solo da vedere, ai piedi. Dove c'e' il fuoco e' asciutta; dove c'e' la morte e' torbida
 PELO = -1.06
@@ -206,13 +211,13 @@ def arredi():
                 if j % 2 == 0:
                     grandi = GRANDI[tema]
                     for m, scala, stacco, su, gira in grandi[j // 2 % len(grandi)::len(grandi)]:
-                        x, y, z, g = giro(a, 33.4 - stacco, TERRA + su, f)
+                        x, y, z, g = giro(a, 33.4 - stacco, SUOLO - AFFONDA + su, f)
                         yield m, (x, y, z, g + gira), scala, k
                         k += 1
                     continue
                 for di_lato in (-3.4, 3.4) if j % 4 == 1 else (0.0,):
                     m, scala, largo, su = cose[(k - PRIMO_ARREDO) % len(cose)]
-                    x, y, z, g = giro(a + di_lato, 32.8 - largo / 2, TERRA + su * scala, f)
+                    x, y, z, g = giro(a + di_lato, 32.8 - largo / 2, SUOLO - AFFONDA + su * scala, f)
                     yield m, (x, y, z, g + 180), (scala,) * 3, k
                     k += 1
             if tema in LAGO:

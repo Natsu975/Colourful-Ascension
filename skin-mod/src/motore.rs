@@ -576,6 +576,7 @@ pub fn avvia() -> Result<(), String> {
         loop {
             passo(&mut fatto);
             online::guarda();
+            crate::spedizioni::guarda();
             std::thread::sleep(Duration::from_millis(250));
         }
     });

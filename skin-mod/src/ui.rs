@@ -133,7 +133,8 @@ pub fn da_salvare(foglio: &str) -> tinta::Ferme {
         "SB_FE_0" => &[[0, 3528, 2892, 3724], [1052, 3728, 1872, 3756], [0, 3864, 820, 3892], // barre
             [3640, 3336, 3964, 3496], [2296, 3160, 2624, 3322]], // magia, fuoco, fulmine e sacro da assorbire sul nemico (Reclusa)
         "SB_MenuIcon_1" => &[[752, 984, 1084, 1064]],           // gli stessi, gia' assorbiti
-        "SB_In_Game_1" => &[[3676, 656, 4068, 1012]],                                           // oggetto raro
+        // sfondo delle armi secondo la rarita': bianco, blu, viola, oro, rosso. Il viola ha dentro del blu, e cambiava anche lui
+        "SB_In_Game_1" => &[[3684, 296, 4076, 652], [3676, 656, 4068, 1012], [1336, 680, 1728, 1036], [1320, 1040, 1712, 1396], [1288, 1400, 1680, 1756]],
         _ => &[],
     };
     z[..v.len()].copy_from_slice(v);
@@ -584,6 +585,15 @@ mod prove {
             let mut t = prima;
             unsafe { cambia_tinta(&mut t) };
             assert_eq!(t, prima);
+        }
+    }
+    /// Le cinque rarita' delle armi restano del colore del gioco, qualunque sia quello dell'interfaccia.
+    #[test]
+    fn rarita_come_nel_gioco() {
+        let z = da_salvare("SB_In_Game_1");
+        for (i, a) in z.iter().enumerate() {
+            assert_eq!((a[2] - a[0], a[3] - a[1]), (392, 356), "riquadro {i}");
+            assert!(z[..i].iter().all(|b| a != b));
         }
     }
     #[test]

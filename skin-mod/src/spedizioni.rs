@@ -2,10 +2,10 @@
 //! La lista del gioco (MatchingBossSelectDialog) e' fatta di voci da 0x28 byte: il numero della voce a +0x10 (100 e'
 //! Profondo della notte, e solo lui da' lo sfondo animato), la sua riga di NightBossMenuParam a +0x18, poi otto
 //! segni da un byte. La nostra e' una voce 100 con una copia privata della riga: da quella la si riconosce.
-use crate::{boss::a_caso, compagno, gioco::*, incontro::Cerca, scena::Pezzo, scrivi};
+use crate::{boss::a_caso, compagno, gioco::*, incontro::Cerca, penombra, scena::Pezzo, scrivi};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
+    sync::{atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering::SeqCst}, Mutex, OnceLock},
     time::Instant,
 };
 
@@ -19,6 +19,8 @@ const LISTA: usize = 0x2c5e408;
 const RIQUADRO: usize = 0x2010;
 const NOME: &str = "Arena";
 const TITOLO: &str = "Arena";
+/// Sotto la barra dei punti, al posto della spiegazione del Profondo della notte.
+const SPIEGA: &str = "Penombra: i tuoi punti nella Boss Rush. Si sale battendo il Signore della Notte; dal secondo grado in poi, cadere costa punti.";
 const RIGA: usize = 0x44;
 
 /// Copia della riga di Profondo della notte: il suo indirizzo e' il segno della nostra voce.
@@ -84,14 +86,65 @@ unsafe extern "system" fn disegna(voce: usize, oggetto: usize) -> usize {
     }
     r
 }
+/// Punti da mostrare nel riquadro al posto di quelli del Profondo, mentre il gioco lo riempie per la nostra riga.
+static PUNTI: AtomicU32 = AtomicU32::new(DEL_PROFONDO);
+const DEL_PROFONDO: u32 = u32::MAX;
+fn i_nostri() -> Option<u32> {
+    Some(PUNTI.load(SeqCst)).filter(|p| *p != DEL_PROFONDO)
+}
+/// Quelli della Penombra; il file si rilegge al massimo una volta al secondo.
+fn della_penombra() -> u32 {
+    static LETTI: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+    let mut l = LETTI.lock().unwrap();
+    match *l {
+        Some((t, p)) if t.elapsed().as_secs() < 1 => p,
+        _ => l.insert((Instant::now(), penombra::leggi().punti)).1,
+    }
+}
+/// Fa riempire qualcosa al gioco coi punti giusti per questa voce.
+unsafe fn coi_punti<R>(voce: usize, riempi: impl FnOnce() -> R) -> R {
+    let prima = PUNTI.swap(if e_nostra(voce) { della_penombra() } else { DEL_PROFONDO }, SeqCst);
+    let r = riempi();
+    PUNTI.store(prima, SeqCst);
+    r
+}
+/// Il riquadro chiede una alla volta le cose da scrivere: barra, punti, soglia, emblema.
+unsafe extern "system" fn valore(voce: usize, esce: usize, quale: u32) -> usize {
+    coi_punti(voce, || f::<unsafe extern "system" fn(usize, usize, u32) -> usize>(0x8daf40)(voce, esce, quale))
+}
+/// I punti del Profondo: barra, soglia ed emblema il gioco li ricava da questi, e le soglie della Penombra sono le stesse.
+unsafe extern "system" fn punti(rete: usize) -> u32 {
+    i_nostri().unwrap_or_else(|| f::<unsafe extern "system" fn(usize) -> u32>(0xb66db0)(rete))
+}
+unsafe extern "system" fn punti_di_chi_gioca() -> u32 {
+    i_nostri().unwrap_or_else(|| f::<unsafe extern "system" fn() -> u32>(0x7ec680)())
+}
+/// I primati nel Profondo, da cui escono i distintivi in alto a destra: sulla nostra riga non c'entrano.
+unsafe extern "system" fn primati() -> usize {
+    static NESSUNO: [u64; 0x40] = [0; 0x40];
+    if i_nostri().is_some() { NESSUNO.as_ptr() as usize } else { f::<unsafe extern "system" fn() -> usize>(0x1fea80)() }
+}
+/// L'ultima volta che la lista delle spedizioni si e' mossa: quando si ferma, e' stata chiusa.
+static MOSSA: Mutex<Option<Instant>> = Mutex::new(None);
+/// Quattro volte al secondo: chiusa la lista, gli emblemi tornano quelli del gioco.
+pub fn guarda() {
+    if MOSSA.lock().unwrap().is_none_or(|t| t.elapsed().as_millis() > 700) {
+        penombra::nel_menu(false);
+    }
+}
 /// Riquadro a destra coi dettagli della riga su cui si e'.
 unsafe extern "system" fn dettagli(riquadro: usize, voce: usize) -> usize {
     let nostra = e_nostra(voce);
     if !nostra {
         crate::motore::in_lista();
     }
-    let r = f::<unsafe extern "system" fn(usize, usize) -> usize>(0x9ff3c0)(riquadro, voce);
+    *MOSSA.lock().unwrap() = Some(Instant::now());
+    penombra::nel_menu(nostra);
+    let r = coi_punti(voce, || f::<unsafe extern "system" fn(usize, usize) -> usize>(0x9ff3c0)(riquadro, voce));
     if nostra {
+        if let Some(t) = Pezzo::trova(riquadro + 0x78, "ItemList/Item_2_0/Value_1") {
+            t.scrivi(SPIEGA);
+        }
         if let Some(t) = Pezzo::trova(riquadro + 0x78, "ItemList/BossName/Value_1") {
             t.scrivi(TITOLO);
         }
@@ -422,6 +475,7 @@ pub fn decide_il_capo() -> bool {
 /// Ogni fotogramma della schermata: se l'arena non c'e' piu', comunque sia stata chiusa, la lista torna.
 unsafe extern "system" fn aggiorna(d: usize, dt: f32, x: usize) -> usize {
     APERTA.store(d, SeqCst);
+    *MOSSA.lock().unwrap() = Some(Instant::now());
     if NASCOSTA.load(SeqCst) == d && !crate::finestra::viva() {
         rivela();
     }
@@ -468,6 +522,15 @@ pub fn installa() -> Result<(), String> {
     controlla(0xb67f5e, &[0x41, 0x80, 0x7d, 0x48, 0x01])?;
     // l'elenco in comune: `lea rax, [rcx+0x148]`
     controlla(0xb44cc0, &[0x48, 0x8d, 0x81, 0x48, 0x01, 0x00, 0x00, 0xc3])?;
+    // i punti del riquadro: prima chi li da', poi chi dice di quale riga sono
+    for sito in [0x8db350, 0x8db3f2, 0x8db416, 0x8db449] {
+        devia_chiamata(sito, 0xb66db0, punti as *const () as usize)?;
+    }
+    devia_chiamata(0x9ff796, 0x7ec680, punti_di_chi_gioca as *const () as usize)?;
+    for sito in [0x8db464, 0x9ff89a] {
+        devia_chiamata(sito, 0x1fea80, primati as *const () as usize)?;
+    }
+    devia_chiamata(0x9ffc2c, 0x8daf40, valore as *const () as usize)?;
     // prima chi disegna e risponde, per ultima la voce: se manca un pezzo il bottone non compare
     scrivi_memoria(posto, &(disegna as *const () as usize).to_le_bytes())?;
     scrivi_memoria(giro, &(aggiorna as *const () as usize).to_le_bytes())?;

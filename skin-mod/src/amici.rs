@@ -15,6 +15,9 @@ use windows::{
 
 const CHIAVE: &CStr = c"skin_personalizzate_2";
 const CHIAVE_ARENA: &CStr = c"skin_personalizzate_arena";
+/// La versione dell'arena di chi c'e' nella stanza: in squadra la password non si usa, e senza questo due versioni diverse giocherebbero
+/// insieme vedendo boss, mercanti e stanze diverse.
+const CHIAVE_VERSIONE: &CStr = c"skin_personalizzate_versione";
 /// Steam accetta fino a 8191 caratteri; una skin ne usa poche centinaia.
 const MASSIMO: usize = 4000;
 
@@ -168,8 +171,8 @@ unsafe fn collega() -> Option<Steam> {
 
 /// Per chiedere a Steam anche fuori dal filo dei colori.
 static COLLEGATO: OnceLock<Steam> = OnceLock::new();
-/// Cosa hanno scelto nell'arena gli altri nelle stanze dove si e', chiesto a Steam adesso.
-pub fn scelte_dei_compagni() -> Vec<String> {
+/// Cosa dicono gli altri nelle stanze dove si e', chiesto a Steam adesso: per ognuno le `chiavi`, vuote se non le ha scritte.
+fn dagli_altri<const N: usize>(chiavi: [&CStr; N]) -> Vec<[String; N]> {
     let Some(st) = COLLEGATO.get() else { return vec![] };
     let stanze = STANZE.lock().unwrap().clone();
     let mut v = vec![];
@@ -177,15 +180,32 @@ pub fn scelte_dei_compagni() -> Vec<String> {
         let n = unsafe { (st.membri)(st.stanze, s) };
         let membri: Vec<u64> = (0..n.clamp(0, 16)).map(|i| unsafe { (st.membro)(st.stanze, s, i) }).collect();
         if membri.contains(&st.io) {
-            for m in membri.into_iter().filter(|m| *m != st.io) {
-                let p = unsafe { (st.prendi)(st.stanze, s, m, CHIAVE_ARENA.as_ptr()) };
-                if !p.is_null() {
-                    v.extend(unsafe { CStr::from_ptr(p) }.to_str().ok().filter(|t| !t.is_empty() && t.len() < 8).map(String::from));
-                }
-            }
+            v.extend(membri.into_iter().filter(|m| *m != st.io).map(|m| {
+                chiavi.map(|k| {
+                    let p = unsafe { (st.prendi)(st.stanze, s, m, k.as_ptr()) };
+                    if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("").to_string() }
+                })
+            }));
         }
     }
     v
+}
+/// Cosa hanno scelto nell'arena gli altri.
+pub fn scelte_dei_compagni() -> Vec<String> {
+    dagli_altri([CHIAVE_ARENA]).into_iter().map(|[t]| t).filter(|t| !t.is_empty() && t.len() < 8).collect()
+}
+/// Fra gli altri nella stanza c'e' chi ha un'altra versione dell'arena?
+pub fn versioni_diverse() -> bool {
+    let altri = dagli_altri([CHIAVE_VERSIONE, CHIAVE]);
+    let dette: Vec<&str> = altri.iter().map(|[v, _]| if v.is_empty() { "non detta" } else { v }).collect();
+    if !altri.is_empty() {
+        scrivi(&format!("[amici] versione dell'arena {}, dei compagni {dette:?}", crate::spedizioni::VERSIONE));
+    }
+    altri.iter().any(|[v, colori]| diversa(v, !colori.is_empty()))
+}
+/// Chi ha detto i colori ma non la versione ha una mod di prima. Chi non ha detto niente non si sa: puo' essere appena entrato.
+fn diversa(versione: &str, colori: bool) -> bool {
+    if versione.is_empty() { colori } else { versione != crate::spedizioni::VERSIONE.to_string() }
 }
 /// Pubblica i propri colori nelle stanze aperte e raccoglie quelli degli altri.
 fn scambia(st: &Steam, mio: &Aspetto) -> Vec<Aspetto> {
@@ -210,6 +230,13 @@ fn scambia(st: &Steam, mio: &Aspetto) -> Vec<Aspetto> {
             detto.remove(&s);
             scrivi("[amici] stanza lasciata");
             continue;
+        }
+        if !detto.contains_key(&s) {
+            // prima dei colori: chi vede quelli e non questa ci prende per una versione vecchia
+            if let Ok(t) = CString::new(crate::spedizioni::VERSIONE.to_string()) {
+                unsafe { (st.metti)(st.stanze, s, CHIAVE_VERSIONE.as_ptr(), t.as_ptr()) };
+            }
+            detto.insert(s, String::new());
         }
         if detto.get(&s).map_or("", |t| t) != arena {
             if let Ok(t) = CString::new(arena.as_str()) {
@@ -318,6 +345,11 @@ mod prove {
         // una skin con tutte le parti e i dettagli colorati arriva intera
         let piena = Aspetto { skin: nomi("BD_1_a"), colori: (0..120).map(|i| (format!("BD_{i}_a"), [1; 3])).collect() };
         assert_eq!(da_testo(&in_testo(&piena)), Some(piena));
+    }
+    #[test]
+    fn versione_dei_compagni() {
+        let mia = crate::spedizioni::VERSIONE.to_string();
+        assert_eq!([diversa(&mia, true), diversa(&mia, false), diversa("11", true), diversa("", true), diversa("", false)], [false, false, true, true, false]);
     }
     #[test]
     fn precedenze() {

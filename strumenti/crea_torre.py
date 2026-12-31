@@ -12,7 +12,7 @@ quindi quelli di solo/ vanno anche in skin/mod/map/m13/m13_20_00_00 (il gparam i
 import math, os, struct, sys
 import crea_boss_rush as R
 import evocatori
-from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, fine_se, flag, i, se_acceso_salta, se_spento_salta
+from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, fine_se, flag, i, qui, se_acceso_salta, se_spento_salta
 from crea_boss_rush import smonta, monta, cambia, comune, passaggio, SEMPRE_SPENTO, BASTA
 MAPPA, EVENTI, NVA, NVM, LUCI = (('m13_20_00_00' + x) for x in ('.msb.dcx', '.emevd.dcx', '.nva.dcx', '.nvmhktbnd.dcx', '_0000.btl.dcx'))
 OCCHI = 'm13_20_0000.gparam.dcx'
@@ -44,9 +44,9 @@ TAVOLI, OGG_TAVOLI = (13200980, 13200981, 13200982), (13201980, 13201981, 132019
 # da che parte si esce da ogni piano (gradi), e da dove si arriva: la torre ha due porte per piano, una di fronte all'altra.
 # I boss compaiono di fronte a chi entra
 ESCE, ENTRA = (120, -168, 120), (-60, 12, -60)
-# secondi fra un boss e l'altro dello stesso piano (con cadute e comparse in tutto sono circa 16: serve per raccogliere), e appena
-# arrivati a un piano nuovo
-PAUSA, ARRIVO = 12.0, 4.0
+# secondi fra un boss e l'altro dello stesso piano (con cadute e comparse in tutto sono circa 30: serve per raccogliere, scambiarsi
+# le armi e salire di livello), e da quando il primo arriva a un piano nuovo
+PAUSA, ARRIVO = 26.0, 8.0
 # quando compare un boss: la luce a terra, poi lui che prende forma col suo suono, come i boss notturni del gioco. Il rintocco e'
 # quello che il gioco usa quando, caduto un boss, ne arriva un altro
 LUCE, FORMA, RINTOCCO = 690050, 690048, 999997310
@@ -69,25 +69,81 @@ for f in range(3):
 for k in range(9):
     f = k // 3
     # fuori dall'acqua, dalla parte da cui si esce
-    qui = [(R.POTENZIAMENTI, giro(ESCE[f] - 14, 10.0, TERRA + 0.05, f)), (R.ARMI, giro(ESCE[f] + 14, 10.0, TERRA + 0.05, f))]
+    banchi = [(R.POTENZIAMENTI, giro(ESCE[f] - 14, 10.0, TERRA + 0.05, f)), (R.ARMI, giro(ESCE[f] + 14, 10.0, TERRA + 0.05, f))]
     if k % 3 == 2:
-        qui.append((R.POTENZIAMENTI, giro(ESCE[f], 11.5, TERRA + 0.05, f)))
+        banchi.append((R.POTENZIAMENTI, giro(ESCE[f], 11.5, TERRA + 0.05, f)))
     PREMI.append([])
-    for scheda, posto in qui:
+    for scheda, posto in banchi:
         chi = 13200900 + len(LASCIA)
         PREMI[k].append(chi)
         LASCIA[chi], DOVE[chi] = scheda, posto
-# porta: pezzo della torre vera, da che parte, piano, e l'interruttore che toglie la nebbia. Quella d'ingresso fa il
-# contrario: si chiude quando comincia il combattimento
+# porta: pezzo della torre vera, da che parte, piano, e l'interruttore che toglie la nebbia. Quelle d'ingresso (None) vanno a senso
+# unico: ognuno sul suo PC se la vede chiudere alle spalle appena e' dentro, e da dentro non si apre piu'
 PORTE = {13201990: ('AEG399_001', 120, 0, CADUTI[2]), 13201991: ('AEG399_001', -60, 0, None),
-         13201992: ('AEG399_001', 12, 1, TREGUA), 13201993: ('AEG399_001', -168, 1, CADUTI[5]),
-         13201994: ('AEG399_001', -60, 2, TREGUA), 13201995: ('AEG399_001', 120, 2, CADUTI[8])}
+         13201992: ('AEG399_001', 12, 1, None), 13201993: ('AEG399_001', -168, 1, CADUTI[5]),
+         13201994: ('AEG399_001', -60, 2, None), 13201995: ('AEG399_001', 120, 2, CADUTI[8])}
+INGRESSI = tuple(p for p, v in PORTE.items() if v[3] is None)
+# a che distanza dal centro sta la nebbia delle porte d'ingresso: di sopra il muro li' e' piu' in fuori
+ALL_INGRESSO = (36.9, 40.3, 42.0)
+
+
+def fra_le_porte(f, davanti):
+    """Scatola del piano, dalla porta d'uscita fino a `davanti` metri dal centro verso quella d'ingresso."""
+    dietro = ALLA_PORTA[f]
+    x, _, z, a = giro(ENTRA[f], (davanti - dietro) / 2, 0.0, f)
+    return (x, PIANI[f] - 3.0, z), (80.0, 26.0, davanti + dietro), a
+
+
+def soglia(f):
+    """Subito fuori dalla nebbia d'ingresso."""
+    x, y, z, a = giro(ENTRA[f], ALL_INGRESSO[f] + 1.4, TERRA - 1.0, f)
+    return (x, y, z), (9.0, 8.0, 2.4), a
+
+
+# ---- gli invasori sulle scale: due posti per salita. Se ci sono, quanti e chi lo decide la mod (skin-mod/src/invasori.rs), che al
+# posto dei segnaposto mette un interruttore acceso o uno sempre spento ----
+INVASORI, SEGNI = tuple(range(13200840, 13200846)), tuple(range(990000011, 990000017))
+# invasione cominciata, per tutto il gruppo, una per salita
+INVASIONI = (7542, 7543, 7546)
+# dove si accorgono di chi sale (scatola), e dove compaiono: x, altezza del gradino, z, verso dove guardano
+SALITE = ((((51.5, 4.0, -5.5), (9.0, 8.0, 6.0), 0.0), ((51.0, 11.95, 4.5), (50.6, 14.2, 9.0)), (51.5, -6.0)),
+          (((-26.0, 33.0, -47.0), (9.0, 8.0, 6.0), -45.0), ((-34.0, 40.35, -39.0), (-37.0, 42.45, -36.0)), (-25.0, -48.0)),
+          (((51.5, 66.2, -5.5), (9.0, 8.0, 6.0), 0.0), ((50.0, 74.05, 4.5), (50.0, 76.1, 8.5)), (51.5, -6.0)))
+# ---- gli altari: in fondo ai due corridoi ciechi, a sinistra della porta del piano 2 e a destra di quella del piano 3. Toccandoli si
+# ha un'ampolla in piu', ognuno la sua e una volta sola. La mod ne lascia uno per posto, una chiesa o una guglia, e manda l'altro sotto
+# terra; ALTARI: interruttori, solo su questo PC, di chi l'ha gia' presa ----
+ALTARI, TOCCA = (7537, 7538), 9232
+PRIMO_ALTARE, PER_POSTO, PER_TIPO = 13203400, 100, 50
+# dov'e' il muro in fondo, e verso dove guarda l'altare
+IN_FONDO = (((-62.0, -3.6), 1, (-53.0, 12.0)), ((-27.8, 55.2), 2, (-36.8, 39.6)))
+# pezzo, grandezza, quanto di lato, quanto staccato dal muro, quanto alzato; il primo e' quello che si tocca
+CHIESA = (('AEG007_310', 0.6, 0.0, 2.3, 0.0), ('AEG360_057', 0.55, -3.0, 1.6, 0.1), ('AEG360_057', 0.55, 3.0, 1.6, 0.1), ('AEG350_325', 1.6, -1.5, 4.3, 0.0),
+          ('AEG350_325', 1.5, 1.4, 4.4, 0.0), ('AEG350_350', 1.0, -2.5, 3.6, 1.0), ('AEG350_350', 1.0, 2.5, 3.6, 1.0), ('AEG350_430', 1.2, -3.1, 5.4, 0.0),
+          ('AEG350_430', 1.2, 3.1, 5.4, 0.0))
+GUGLIA = (('AEG355_068', 0.9, 0.0, 2.2, 0.6), ('AEG355_061', 0.75, -2.3, 1.7, 0.4), ('AEG355_061', 0.65, 2.3, 1.8, 0.4), ('AEG355_063', 1.6, -1.3, 3.6, 0.1),
+          ('AEG355_063', 1.4, 1.5, 3.5, 0.1), ('AEG355_068', 0.45, -3.2, 3.4, 0.3), ('AEG355_068', 0.4, 3.2, 3.5, 0.3), ('AEG350_350', 1.0, -2.6, 5.0, 1.0),
+          ('AEG350_350', 1.0, 2.6, 5.0, 1.0))
+
+
+def altari():
+    for k, ((x, z), f, (tx, tz)) in enumerate(IN_FONDO):
+        d = math.hypot(tx - x, tz - z)
+        ax, az = (tx - x) / d, (tz - z) / d
+        for j, tipo in enumerate((CHIESA, GUGLIA)):
+            for n, (m, g, lato, avanti, su) in enumerate(tipo):
+                qx, qz = x + ax * avanti - az * lato, z + az * avanti + ax * lato
+                yield m, guarda(qx, qz, FUORI + su, f, qx + ax, qz + az), g, PRIMO_ALTARE + PER_POSTO * k + PER_TIPO * j + n
+
+
 # zone (scatole: centro in basso, misure e giro) e punti dove si torna se si cade di sotto o si resta fuori
 ZONE = {13202120: ((0.0, 29.0, 0.0), (42.0, 8.0, 42.0), 0.0), 13202121: ((0.0, 60.0, 0.0), (42.0, 8.0, 42.0), 0.0),
         13202122: ((-12.0, 99.0, -56.4), (9.0, 8.0, 7.0), 12.0), 13202123: ((0.0, -80.0, 0.0), (500.0, 70.0, 500.0), 0.0),
-        # dentro ogni piano, da una porta all'altra
-        **{13202124 + f: ((0.0, PIANI[f] - 3.0, 0.0), (80.0, 26.0, 2 * ALLA_PORTA[f]), float(ENTRA[f])) for f in range(3)}}
-PIANO_2, PIANO_3, CIMA, SOTTO, *DENTRO = ZONE
+        # dentro ogni piano, da una porta all'altra; tre metri piu' in qua dell'ingresso, da dove la porta si chiude alle spalle; appena
+        # fuori dalla nebbia; e le scale
+        **{13202124 + f: fra_le_porte(f, ALL_INGRESSO[f]) for f in range(3)}, **{13202127 + f: fra_le_porte(f, ALL_INGRESSO[f] - 3.0) for f in range(3)},
+        **{13202133 + f: soglia(f) for f in range(3)}, **{13202136 + f: SALITE[f][0] for f in range(3)}}
+PIANO_2, PIANO_3, CIMA, SOTTO, *_ = ZONE
+DENTRO, OLTRE, SOGLIE, SCALE = (tuple(da + f for f in range(3)) for da in (13202124, 13202127, 13202133, 13202136))
 PUNTI = {13202130 + f: giro(ENTRA[f], 28.0, TERRA + 0.1, f) for f in range(3)}
 # l'area che fa cominciare il primo combattimento, e i punti del Colosseo da cui si arriva: ora sul terrazzo davanti alla torre
 INIZIA, ARRIVI = 13202110, (13202100, 13202200, 13202201, 13202202, 13202300, 13202301, 13202302)
@@ -283,7 +339,7 @@ def mappa(b, vera, altre):
     pezzi = [p for p in pezzi if p[0][:10] not in SCALINATA]
     conto = {}
     for m, pos, rot, scala, c in altri + [(m, p[:3], (0.0, p[3], 0.0), g if isinstance(g, tuple) else (g,) * 3, c)
-                                          for m, p, g, c in [(m, p, g, 0) for m, g, p in IN_CIMA] + list(arredi())]:
+                                          for m, p, g, c in [(m, p, g, 0) for m, g, p in IN_CIMA] + list(arredi()) + list(altari())]:
         conto[m] = conto.get(m, -1) + 1
         pezzi.append((f'{m}_{8000 + conto[m]}', pos, rot, scala, c))
     assert max(conto.values()) < 1000
@@ -391,6 +447,54 @@ def zone(Z):
 CHI_VENDE = {MERCANTI[1]: ('c3200', 32000000, 32000000, 702, 99000), MERCANTI[2]: ('c4491', 1, 44910000, 30016, 0)}
 
 
+def invasori(b):
+    """I posti degli invasori, subito dopo gli altri mostri: chi indica una parte per numero scala. Copiati dal duellante del Colosseo, che e'
+    fatto come loro (un personaggio da vestire); chi sono davvero lo scrive la mod."""
+    testa, S = smonta(b)
+    T = sezioni(S)
+    M, P = T['MODEL_PARAM_ST'], T['PARTS_PARAM_ST']
+    chi = lambda x: ig(x, qg(x, 96))
+    primo = next(k for k, x in enumerate(P) if ig(x, 12) == 2)
+    ultimo = primo + sum(ig(x, 12) == 2 for x in P)
+    assert all(ig(x, 12) == 2 for x in P[primo:ultimo])
+    for j, x in enumerate(P):
+        x = bytearray(x)
+        t = qg(x, 104)
+        for o in {2: (28,), 13: (68, 76)}.get(ig(x, 12), ()):
+            if ig(x, t + o) >= ultimo:
+                struct.pack_into('<i', x, t + o, ig(x, t + o) + len(INVASORI))
+        P[j] = bytes(x)
+    da = next(x for x in P if chi(x) == 13200802)
+    assert nome(da) == 'c0000_9000' and nome(M[ig(da, 20)]) == 'c0000'
+    fila = max(ig(x, 16) for x in P if ig(x, 12) == 2) + 1
+    nuovi = []
+    for k, c in enumerate(INVASORI):
+        (_, posti, (tx, tz)), y0 = SALITE[k // 2], 0.05
+        x0, y, z0 = posti[k % 2]
+        x = metti_la(cambia(da, nome(da), 'c0000_%d' % (9100 + k)), (x0, y + y0, z0, math.degrees(math.atan2(x0 - tx, z0 - tz))))
+        struct.pack_into('<i', x, 8, 9100 + k)
+        struct.pack_into('<i', x, 16, fila + k)
+        e, d = qg(x, 96), qg(x, 104)
+        struct.pack_into('<i', x, e, c)
+        assert ig(x, e + 28) == 13205800 and struct.unpack_from('<5i', x, d + 8) == (25000, 521050700, 0, 0, 30401)
+        struct.pack_into('<i', x, e + 28, 0)
+        struct.pack_into('<2i', x, d + 8, 600030000, 600030010)
+        struct.pack_into('<i', x, d + 24, 30000)
+        nuovi.append(bytes(x))
+    P[ultimo:ultimo] = nuovi
+    q = ig(da, 20)
+    m = bytearray(M[q])
+    struct.pack_into('<i', m, 24, ig(m, 24) + len(INVASORI))
+    M[q] = bytes(m)
+    for x in P:
+        if ig(x, 12) == 2:
+            assert nome(P[ig(x, qg(x, 104) + 28)])[:1] == 'h', nome(x)
+    assert len({nome(x) for x in P}) == len(P) and sum(chi(x) in INVASORI for x in P) == len(INVASORI)
+    r = monta(testa, S)
+    assert monta(*smonta(r)) == r
+    return r
+
+
 def venditori(b):
     testa, S = smonta(b)
     T = sezioni(S)
@@ -428,7 +532,8 @@ def eventi(d, func, m12):
     """Dagli eventi del Colosseo con un boss solo ai tre piani, e in cima il passaggio dal Signore."""
     E = d.E
     zero, comparsa, spenti, buio = 0, 13202595, 13202596, 13202599
-    nostri = {*DOVE, *BOSS[1:], *CADUTI, TREGUA, *OGG_GRAZIE, *OGG_MERCANTI, *OGG_TAVOLI, *PORTE, *ZONE, *PUNTI}
+    nostri = {*DOVE, *BOSS[1:], *CADUTI, TREGUA, *OGG_GRAZIE, *OGG_MERCANTI, *OGG_TAVOLI, *PORTE, *ZONE, *PUNTI, *INVASORI, *SEGNI, *INVASIONI, *ALTARI,
+              *(a[3] for a in altari())}
     gia = {ig(v, o) for r, L, P in E.values() for _, _, v, _ in L for o in range(0, len(v) - 3, 4)}
     assert not gia & nostri, gia & nostri
     vecchio = struct.unpack('<5i', next(v for b, x, v, _ in E[zero][1] if (b, x) == (2000, 6) and ig(v, 4) == 90075901))[4]
@@ -442,7 +547,7 @@ def eventi(d, func, m12):
     oggetto = lambda a, si: [i(2005, 10, a, si, float(si))]
     spegni = lambda n: i(2003, 69, 0, n, 0)
     # nella zona (1) o fuori (0), in un gruppo di condizioni: 0 aspetta, 1 vuole tutto, 255 basta una
-    sta = lambda g, si, z: i(3, 2, (g & 255, si, 0, 0), 10000, z, 1)
+    sta = lambda g, si, z, chi=10000: i(3, 2, (g & 255, si, 0, 0), chi, z, 1)
     se = lambda g, si, n: i(3, 0, (g & 255, si, 0, 0), n)
     # il primo che arriva fa partire tutto il gruppo: gli altri vedono spegnersi la tregua
     arrivati = lambda z: [sta(255, 1, z), se(255, 0, TREGUA), i(0, 0, (0, 1, 255, 0))]
@@ -464,12 +569,16 @@ def eventi(d, func, m12):
     for c in BOSS[1:]:
         E[buio][1] += [i(2004, 5, c, 0), i(2004, 1, c, 0)]
         E[spenti][1] += [(2004, x, struct.pack('<2i', c, v), -1) for x, v in ((35, 1), (34, 1), (30, 0))]
-    nuovi = [13202620, 13202621, 13202622, 13202623, 13202625, 13202626, 13202627]
+    nuovi = [13202620, 13202621, 13202622, *range(13202625, 13202628), *range(13202630, 13202650)]
     assert not set(nuovi) & set(E)
     E[13202620] = [0, [SOLO_QUI, fine_se(R.INIZIO, 1), i(1001, 0, 2.0), i(2007, 19, R.GIORNI[0])], []]
     resta = []
     for k, c in enumerate(BOSS[1:], 1):
         resta += [se_spento_salta(CADUTI[k - 1], 2), se_acceso_salta(TREGUA, 1), se_spento_salta(CADUTI[k], 2), i(2004, 5, c, 0), i(2004, 1, c, 0)]
+    sparisce = lambda c: [i(2004, 5, c, 0), i(2004, 1, c, 0)]
+    compare = lambda c: [i(2004, 5, c, 1), i(2004, 1, c, 1), i(2003, 18, c, 63020, 0, 1.0)]
+    for f, n in enumerate(INVASIONI):
+        resta += [se_acceso_salta(n, 4), *sparisce(INVASORI[2 * f]), *sparisce(INVASORI[2 * f + 1])]
     E[13202621] = [1, resta, []]
     # chi cade dalle scale torna al piano dove si trovava, e l'evento ricomincia
     PUNTI_QUI = tuple(PUNTI)
@@ -478,16 +587,34 @@ def eventi(d, func, m12):
                        se_spento_salta(CADUTI[5], 2), riporta(PUNTI_QUI[2]), i(1000, 4, (1, 0, 0, 0)),
                        se_spento_salta(CADUTI[2], 2), riporta(PUNTI_QUI[1]), i(1000, 4, (1, 0, 0, 0)),
                        riporta(PUNTI_QUI[0]), i(1000, 4, (1, 0, 0, 0))], []]
-    # la porta d'ingresso e' aperta finche' non si comincia, poi ha la nebbia come le altre
-    ingresso = next(p for p, v in PORTE.items() if v[3] is None)
-    si_vede, spento = lambda si: i(2005, 3, ingresso, (si, 0, 0, 0)), i(2006, 5, ingresso, (1, 0, 0, 0))
-    E[13202623] = [1, [SOLO_QUI, si_vede(0), spento, flag(R.INIZIO, 1), si_vede(1), spento, i(2006, 4, ingresso, 101, 4)], []]
-    # chi e' fuori dal piano mentre c'e' un boss in campo ci viene riportato
-    for f in range(3):
-        E[13202625 + f] = [1, [SOLO_QUI, se(1, 1, CADUTI[3 * f - 1] if f else R.INIZIO), se(1, 0, CADUTI[3 * f + 2]), se(1, 0, TREGUA), sta(1, 0, DENTRO[f]),
-                               i(0, 0, (0, 1, 1, 0)),
-                               # appena cade l'ultimo di un piano la tregua ci mette un attimo ad accendersi: non vale
-                               i(1001, 0, 1.5), se_acceso_salta(TREGUA, 1), riporta(PUNTI_QUI[f]), i(1001, 0, 2.0), i(1000, 4, (1, 0, 0, 0))], []]
+    # un combattimento in corso in questo piano: cominciato, non finito, e niente tregua. In un gruppo di condizioni
+    si_combatte = lambda g, f: [se(g, 1, CADUTI[3 * f - 1] if f else R.INIZIO), se(g, 0, CADUTI[3 * f + 2]), se(g, 0, TREGUA)]
+    da_capo = i(1000, 4, (1, 0, 0, 0))
+    for f, porta in enumerate(INGRESSI):
+        # le porte d'ingresso, ognuno la sua: aperta finche' si e' fuori; dentro da tre metri si chiude alle spalle, e resta chiusa. Con un
+        # boss in campo e' chiusa anche per chi e' fuori, se no il boss gli andrebbe incontro: ma chi e' fuori ci passa lo stesso
+        si_vede, spento = lambda si: i(2005, 3, porta, (si, 0, 0, 0)), i(2006, 5, porta, (1, 0, 0, 0))
+        basta = [se(254, 0, CADUTI[3 * f - 1] if f else R.INIZIO), se(254, 1, CADUTI[3 * f + 2]), se(254, 1, TREGUA)]
+        E[13202630 + f] = [1, [SOLO_QUI, si_vede(0), spento, *si_combatte(1, f), i(0, 0, (255, 1, 1, 0)), sta(255, 1, OLTRE[f]), i(0, 0, (0, 1, 255, 0)),
+                               si_vede(1), spento, i(2006, 4, porta, 101, 4), *basta, i(0, 0, (2, 1, 254, 0)), sta(2, 0, DENTRO[f]), i(0, 0, (0, 1, 2, 0)), da_capo], []]
+        E[13202633 + f] = [1, [SOLO_QUI, *si_combatte(1, f), sta(1, 1, SOGLIE[f]), i(0, 0, (0, 1, 1, 0)), riporta(PUNTI_QUI[f]), i(1001, 0, 2.0), da_capo], []]
+        # chi resta fuori un minuto intero mentre c'e' un boss in campo ci viene portato
+        fuori_piano = lambda g: [*si_combatte(g, f), sta(g, 0, DENTRO[f])]
+        E[13202625 + f] = [1, [SOLO_QUI, *fuori_piano(1), i(0, 0, (0, 1, 1, 0)), i(1001, 0, 60.0), *fuori_piano(2), i(1000, 1, (1, 1, 2, 0)), da_capo,
+                               riporta(PUNTI_QUI[f]), i(1001, 0, 2.0), da_capo], []]
+        # gli invasori: spenti finche' non si sale, e solo se la mod ha deciso che ci sono
+        uno, due = INVASORI[2 * f:2 * f + 2]
+        E[13202636 + f] = [0, [*sparisce(uno), *sparisce(due), flag(SEGNI[2 * f], 1), sta(255, 1, SCALE[f], 20000), se(255, 1, INVASIONI[f]), i(0, 0, (0, 1, 255, 0)),
+                               accendi(INVASIONI[f]), *compare(uno), se_spento_salta(SEGNI[2 * f + 1], 4), i(1001, 0, 1.5), *compare(due)], []]
+        # caduti: contano per le reliquie di chi batte gli invasori, come nel gioco, e alla fine la sua scritta
+        for j, x in enumerate((uno, due)):
+            E[13202639 + 2 * f + j] = [0, [flag(INVASIONI[f], 1), i(4, 0, 0, x, 1, 1.0), i(2003, 31, 8155, 3, 4)], []]
+        E[13202645 + f] = [0, [SOLO_QUI, flag(INVASIONI[f], 1), i(4, 0, 0, uno, 1, 1.0), se_spento_salta(SEGNI[2 * f + 1], 1), i(4, 0, 0, due, 1, 1.0),
+                               i(1001, 0, 1.0), i(2007, 19, 1100)], []]
+    # gli altari: come le chiese del gioco (90005919), un'ampolla in piu' e le altre di nuovo piene. Solo a chi lo tocca
+    for k, n in enumerate(ALTARI):
+        E[13202648 + k] = [0, [SOLO_QUI, *[i(3, 24, 255, TOCCA, PRIMO_ALTARE + PER_POSTO * k + PER_TIPO * j) for j in range(2)], i(0, 0, (0, 1, 255, 0)),
+                               i(2006, 3, 2, 10000, 905, 305033), i(2004, 86), i(2004, 87), qui(n, 1)], []]
     for k in range(9):
         caduto, arriva, f = 13202600 + k, 13202610 + k, k // 3
         assert not {caduto, arriva} & set(E)
@@ -507,7 +634,7 @@ def eventi(d, func, m12):
             continue
         if k % 3 == 2:
             # si sale quando si vuole: il piano dopo comincia quando ci si arriva
-            pausa += [*arrivati((PIANO_2, PIANO_3)[f]), *bottega(f, 0), se_spento_salta(TREGUA, 1), i(1001, 0, ARRIVO), spegni(TREGUA)]
+            pausa += [*arrivati((PIANO_2, PIANO_3)[f]), se_spento_salta(TREGUA, 1), i(1001, 0, ARRIVO), spegni(TREGUA)]
         else:
             pausa += [i(1001, 0, PAUSA), spegni(TREGUA)]
         c, n = BOSS[k + 1], NOMI[k + 1]
@@ -700,7 +827,7 @@ def crea(gioco, daybreak, orig, prova, uscita):
     altre = [van(f) for f in MODELLI_DA] + [apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO)]
     m12m, del_colosseo = altre[-1], lambda: Eventi(apri(os.path.join(prova, 'event', EVENTI), OO))
     coi_suoi = lambda d, boss, comincia: evocatori.eventi(d, boss, comincia, daybreak, OO).scrivi()
-    fatti = {MAPPA: venditori(evocatori.mappa(mappa(m, van('m60_45_36_40.msb.dcx'), altre), m12m, [v[0] for v in CHI_VENDE.values()])),
+    fatti = {MAPPA: invasori(venditori(evocatori.mappa(mappa(m, van('m60_45_36_40.msb.dcx'), altre), m12m, [v[0] for v in CHI_VENDE.values()]))),
              EVENTI: coi_suoi(eventi(del_colosseo(), func, m12e), BOSS, (R.INIZIO, *CADUTI[:-1]))}
     # anche al Colosseo con un boss solo
     solo = {MAPPA: evocatori.mappa(apri(os.path.join(prova, 'map/mapstudio', MAPPA), OO), m12m), EVENTI: coi_suoi(del_colosseo(), BOSS[:1], (R.INIZIO,))}

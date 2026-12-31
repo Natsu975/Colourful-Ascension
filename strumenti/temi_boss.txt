@@ -1,5 +1,5 @@
-# Torre: il tema di ogni boss della Boss Rush. I tre boss di un piano si scelgono, se si puo', dello stesso tema, e il piano si
-# arreda con le cose di quel tema (gli oggetti sono in crea_torre.py, nello stesso ordine di temi).
+# Torre: il tema di ogni boss della Boss Rush. I boss di un piano sono di ogni genere; il piano si arreda con le cose del tema
+# che fra i suoi tre c'e' di piu' (gli oggetti sono in crea_torre.py, nello stesso ordine di temi).
 # tema numero # nome
 fuoco 903900000 # Monaco del fuoco
 fuoco 903700302 # Carovana di profumieri
@@ -27,6 +27,15 @@ fuoco 904959000 # Signore della Fiamma della frenesia
 fuoco 903050504 # Re d'Avorio bruciato
 fuoco 907930610 # Principe demone
 fuoco 907930615 # Principe demone
+fuoco 903550541 # Sanguigno nobiliare
+fuoco 903550600 # Sanguigni nobiliari
+fuoco 904311007 # Uomo-serpente
+fuoco 904910320 # Drago di magma
+fuoco 907020000 # Demone dell'odio
+fuoco 903800700 # Capitano dei cavalieri del fuoco
+fuoco 903800701 # Saggio dei cavalieri del fuoco
+fuoco 903800702 # Anziano dei cavalieri del fuoco
+fuoco 907820000 # Demone fonditore
 sacro 903460500 # Progenie leonina
 sacro 904470000 # Vergine rapitrice (falcetto oscillante)
 sacro 904470003 # Vergini rapitrici
@@ -53,6 +62,12 @@ sacro 903050900 # Lord dell'antico ordine
 sacro 902190000 # Lord dell'Ordine aureo
 sacro 903251600 # Sentinella dell'albero
 sacro 902130002 # Presagio implacabile
+sacro 904311005 # Cavalieri del Sacro Albero
+sacro 904353000 # Cavalieri esercito reale
+sacro 902500312 # Cavaliere del Crogiolo (spada)
+sacro 902500313 # Cavaliere del Crogiolo (lancia)
+sacro 902500300 # Cavaliere del Crogiolo
+sacro 902500314 # Cavaliere del Crogiolo (martello)
 cristallo 903471000 # Albinauri
 cristallo 903704522 # Maghi guerrieri
 cristallo 904421600 # Aragosta dei ghiacci
@@ -76,6 +91,10 @@ cristallo 904965000 # Madre di Dita
 cristallo 904957000 # Cavaliera della Luna gemella
 cristallo 907920000 # Danzatrice della valle boreale
 cristallo 904680603 # Belva meteoritica adulta
+cristallo 904311002 # Cavalieri del Cuculo
+cristallo 904352600 # Cavalieri del Cuculo
+cristallo 904270602 # Il Senzascaglie
+cristallo 904620320 # Progenie del vuoto
 morte 905070010 # Cavaliere della morte
 morte 903550542 # Messaggeri di Mohgwyn
 morte 904561000 # Corvi giganti sanguinari
@@ -115,6 +134,13 @@ morte 903050501 # Martire insanguinato
 morte 904979100 # Presenza della luna
 morte 907720600 # Errante abissale
 morte 904510603 # Necrodrago
+morte 904311006 # Cavalieri del mausoleo
+morte 904355000 # Cavaliere del mausoleo
+morte 904140200 # Lumaca evoca-spiriti
+morte 903970314 # Bestie umane scheletriche di Azula
+morte 903150608 # Cavaliere notturno (falcione)
+morte 903150609 # Cavaliere notturno (flagello)
+morte 904970000 # Cavaliere schiavo
 natura 903900002 # Sciamano ancestrale
 natura 904560000 # Corvi giganti
 natura 903181300 # Lupo rosso del re consorte
@@ -133,6 +159,10 @@ natura 907700000 # Drago famelico
 natura 903800800 # Santa del bocciolo
 natura 904911320 # Drago gigante
 natura 903050502 # Belva oscura
+natura 904311008 # Capi semiumani
+natura 903700301 # Profumiere depravato
+natura 904969000 # Valchiria invitta
+natura 904969010 # Dea della marcescenza
 guerra 904311000 # Capitano vassallo
 guerra 904311001 # Cavalieri vassalli
 guerra 904311003 # Cavalieri esercito reale
@@ -152,6 +182,10 @@ guerra 904964000 # Cavaliere di cinghiali
 guerra 903050500 # Comandante forestiero
 guerra 904956000 # Generale Flagello celeste
 guerra 903050505 # Samurai del Forte Ferreo
+guerra 903180000 # Arcieri albinauri
+guerra 904311004 # Cavalieri Mantorosso
+guerra 904354000 # Cavalieri Mantorosso
+guerra 903010000 # Cavalieri esuli
 fulmine 905250610 # Uccello guerriero divino
 fulmine 905250600 # Guerriero della belva divina
 fulmine 903250600 # Sentinella draconica dell'albero
@@ -162,3 +196,4 @@ fulmine 904510601 # Drago antico
 fulmine 904973000 # Armatura dell'Ammazzadraghi
 fulmine 904770002 # Gargoyle tonante
 fulmine 907900000 # Re senza nome
+fulmine 903970313 # Bestie umane di Farum Azula

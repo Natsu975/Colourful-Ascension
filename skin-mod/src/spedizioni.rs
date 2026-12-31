@@ -39,6 +39,7 @@ fn voce_da(ultima: [u8; VOCE], riga: usize) -> [u8; VOCE] {
 }
 /// Il gioco ha appena messo in ordine la sua lista: la nostra voce va in fondo.
 unsafe extern "system" fn in_ordine(elenco: usize) -> usize {
+    crate::motore::in_lista();
     let r = f::<unsafe extern "system" fn(usize) -> usize>(0x8dd320)(elenco);
     let _ = catch_unwind(AssertUnwindSafe(|| aggiungi(elenco)));
     r
@@ -86,6 +87,9 @@ unsafe extern "system" fn disegna(voce: usize, oggetto: usize) -> usize {
 /// Riquadro a destra coi dettagli della riga su cui si e'.
 unsafe extern "system" fn dettagli(riquadro: usize, voce: usize) -> usize {
     let nostra = e_nostra(voce);
+    if !nostra {
+        crate::motore::in_lista();
+    }
     let r = f::<unsafe extern "system" fn(usize, usize) -> usize>(0x9ff3c0)(riquadro, voce);
     if nostra {
         if let Some(t) = Pezzo::trova(riquadro + 0x78, "ItemList/BossName/Value_1") {
@@ -252,8 +256,9 @@ unsafe fn parti(d: usize) {
     f::<unsafe extern "system" fn(usize)>(premi)(d);
     NOSTRO.store(DEL_GIOCO, SeqCst);
 }
-/// Da alzare quando cambiano gli eventi o gli interruttori dell'arena: versioni diverse non si devono incontrare.
-const VERSIONE: u8 = 11;
+/// Da alzare quando cambiano gli eventi, gli interruttori o i boss dell'arena: versioni diverse non si devono incontrare. Cercando
+/// ci pensa la password, in squadra `amici::versioni_diverse`.
+pub const VERSIONE: u8 = 12;
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
 /// Chi fa il Boss Rush non incontra chi fa l'arena. Maiuscole e spazi ai lati non contano: due amici che la scrivono un po' diversa si trovano lo stesso.
 fn password_arena(p: &[u16], rush: bool) -> [u16; 9] {

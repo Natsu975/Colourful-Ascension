@@ -1,6 +1,23 @@
 # Boss fra cui si sorteggia la Boss Rush: posto, numero del catalogo.
 # Lo scrive crea_gruppi_rush.py, con le regole dentro. L'ordine non conta: nel gruppo viaggiano i numeri di boss_arena.txt.
 # posto: primo, secondo, terzo; notte_2 = giorno 2, e terzo posto dalla Profondita' 3 in su.
+primo 904311008 # Capi semiumani
+primo 903180000 # Arcieri albinauri
+primo 904311002 # Cavalieri del Cuculo
+primo 904311004 # Cavalieri Mantorosso
+primo 904311005 # Cavalieri del Sacro Albero
+primo 904311006 # Cavalieri del mausoleo
+primo 904352600 # Cavalieri del Cuculo
+primo 904353000 # Cavalieri esercito reale
+primo 904354000 # Cavalieri Mantorosso
+primo 904355000 # Cavaliere del mausoleo
+primo 903550541 # Sanguigno nobiliare
+primo 903550600 # Sanguigni nobiliari
+primo 903700301 # Profumiere depravato
+primo 904140200 # Lumaca evoca-spiriti
+primo 903970314 # Bestie umane scheletriche di Azula
+primo 904311007 # Uomo-serpente
+primo 903970313 # Bestie umane di Farum Azula
 primo 903460500 # Progenie leonina
 primo 903471000 # Albinauri
 primo 905070010 # Cavaliere della morte
@@ -87,6 +104,16 @@ secondo 904811000 # Avatar putrescente
 secondo 904660320 # Golem guardiano
 secondo 904650601 # Soldato draconide
 secondo 904969020 # Scorpionessa della marcescenza
+secondo 904270602 # Il Senzascaglie
+secondo 904910320 # Drago di magma
+secondo 904620320 # Progenie del vuoto
+secondo 907020000 # Demone dell'odio
+terzo 903150608 # Cavaliere notturno (falcione)
+terzo 903150609 # Cavaliere notturno (flagello)
+terzo 903800700 # Capitano dei cavalieri del fuoco
+terzo 903800701 # Saggio dei cavalieri del fuoco
+terzo 903800702 # Anziano dei cavalieri del fuoco
+terzo 903010000 # Cavalieri esuli
 terzo 903150600 # Cavaliere notturno
 terzo 903150610 # Duo di cavalieri notturni (appiedati)
 terzo 903800711 # Cavaliere nero (granmartello)
@@ -124,6 +151,14 @@ terzo 904750000 # Monarca innestato
 terzo 903050900 # Lord dell'antico ordine
 terzo 904640000 # Spirito arboreo ulcerato
 terzo 907700000 # Drago famelico
+terzo 907820000 # Demone fonditore
+notte_2 902500312 # Cavaliere del Crogiolo (spada)
+notte_2 902500313 # Cavaliere del Crogiolo (lancia)
+notte_2 904969000 # Valchiria invitta
+notte_2 904969010 # Dea della marcescenza
+notte_2 904970000 # Cavaliere schiavo
+notte_2 902500300 # Cavaliere del Crogiolo
+notte_2 902500314 # Cavaliere del Crogiolo (martello)
 notte_2 902190000 # Lord dell'Ordine aureo
 notte_2 904770002 # Gargoyle tonante
 notte_2 904770003 # Gargoyle infuocato

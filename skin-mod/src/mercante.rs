@@ -1,7 +1,8 @@
 //! Boss Rush nella torre: cosa vendono i tre mercanti, uno per piano. Gli oggetti da consumare non finiscono mai, ognuno ha
 //! quattro talismani a caso, e il terzo ha solo armi delle migliori, una per tipo (negli scaffali del gioco e' uguale al
-//! secondo). Le righe si cambiano solo in memoria, e finita la partita tornano com'erano.
-use crate::{boss::a_caso, gioco::*, scrivi, tabelle};
+//! secondo). Cosa esce a caso lo decide il seme della partita, uguale per tutto il gruppo: ognuno cambia le sue righe, ma tutti
+//! allo stesso modo. Le righe si cambiano solo in memoria, e finita la partita tornano com'erano.
+use crate::{boss::dado, gioco::*, scrivi, tabelle};
 use std::sync::Mutex;
 
 /// Una riga di ShopLineupParam: 1 cosa, 2 prezzo, 4 interruttore di quante ne restano, 5 quando si vede (il gioco accende uno
@@ -91,7 +92,7 @@ fn da_byte(b: &[u8]) -> Riga {
 fn a_byte(r: &Riga) -> Vec<u8> {
     r.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
-fn cambia() -> Result<Cambiate, String> {
+fn cambia(seme: u64) -> Result<Cambiate, String> {
     let posti = tabelle::posti(tabelle::NEGOZIO, |n| SCAFFALI.iter().any(|s| (*s..s + LUNGO).contains(&n)));
     let vere = tabelle::righe(tabelle::NEGOZIO, &posti.keys().copied().collect(), LUNGA);
     let mut righe: Vec<(i32, Riga)> = vere.iter().map(|(n, b)| (*n, da_byte(b))).collect();
@@ -103,7 +104,7 @@ fn cambia() -> Result<Cambiate, String> {
     }
     let pronte = tabelle::righe(tabelle::ARMI_PRONTE, &righe.iter().filter(|r| tipo(&r.1) == ARMA).map(|r| r.1[1]).collect(), 8);
     let classe = |n: i32| pronte.get(&n).map(|b| i32::from_le_bytes(b[4..8].try_into().unwrap()) / 1_000_000);
-    let nuove = merce(&righe, classe, a_caso);
+    let nuove = merce(&righe, classe, dado(seme));
     let mut c = Cambiate::default();
     for (n, r) in &nuove {
         let a = posti[n];
@@ -122,19 +123,18 @@ impl Cambiate {
         self.prima.iter().for_each(|(a, v)| drop(scrivi_memoria(*a, v)));
     }
 }
-/// Quattro volte al secondo: si e' in una Boss Rush nella torre?
-pub fn metti(torre: bool) {
+/// Quattro volte al secondo: il seme della Boss Rush nella torre in cui si e', o niente.
+pub fn metti(seme: Option<u64>) {
     let mut c = CAMBIATE.lock().unwrap();
-    if torre == c.is_some() {
+    if seme.is_some() == c.is_some() {
         return;
     }
     if let Some(c) = c.take() {
         c.rimetti();
         scrivi("[mercante] di nuovo come vuole il gioco");
-        return;
     }
     // se non riesce restano gli scaffali del gioco, e non si riprova
-    *c = Some(cambia().unwrap_or_else(|e| {
+    *c = seme.map(|s| cambia(s).unwrap_or_else(|e| {
         scrivi(&format!("[mercante] {e}"));
         Cambiate::default()
     }));
@@ -167,7 +167,10 @@ mod prove {
         let v = scaffali();
         for prova in 0..50 {
             // tredici armi buone su quattordici sono di tipo diverso
-            let n = merce(&v, |a| Some(a % 1000 + if a >= 1000 && a != 1009 { 50 } else { 0 }), a_caso);
+            let classe = |a| Some(a % 1000 + if a >= 1000 && a != 1009 { 50 } else { 0 });
+            let n = merce(&v, classe, dado(prova));
+            // su ogni PC del gruppo la stessa merce; in un'altra partita un'altra
+            assert!(merce(&v, classe, dado(prova)) == n && merce(&v, classe, dado(prova + 50)) != n);
             let tutte: std::collections::BTreeMap<i32, Riga> = v.iter().copied().chain(n.iter().copied()).collect();
             assert_eq!(tutte.len(), v.len());
             let mut dati = HashSet::new();

@@ -24,6 +24,7 @@ mod icone;
 mod ignoto;
 mod incontro;
 mod indietro;
+mod invasori;
 mod lista;
 mod mercante;
 mod misure;

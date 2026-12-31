@@ -1,6 +1,7 @@
 //! Nella Boss Rush il Signore della Notte che la chiude e' una sorpresa: sulla mappa il gioco scriverebbe il suo nome fin
 //! dall'inizio. Finche' non sono caduti tutti gli altri la sua riga dice "???", con la nebbia viola di Profondo della notte al
-//! posto di simbolo, ritratto e disegno, e senza debolezza. Si cambia solo in memoria, e poi torna com'era.
+//! posto di simbolo, ritratto e disegno, e senza debolezza. Comincia gia' alla partenza, prima che il gioco dica contro chi si va:
+//! in gruppo finche' non si sa chi ospita si nascondono i Signori di tutti. Si cambia solo in memoria, e poi torna com'era.
 use crate::{gioco::*, scrivi, tabelle};
 use std::sync::Mutex;
 
@@ -30,27 +31,32 @@ fn nascosta(r: &[u8]) -> Option<Vec<u8>> {
     n[DEBOLEZZA..DEBOLEZZA + 4].fill(0);
     Some(n)
 }
-/// La riga nascosta adesso, dove sta e com'era.
-static ORA: Mutex<Option<(u32, usize, Vec<u8>)>> = Mutex::new(None);
-/// Quattro volte al secondo: la riga del Signore da tenere nascosta, o niente.
-pub fn metti(riga: Option<u32>) {
+/// Le righe nascoste adesso: quale, dove sta e com'era.
+static ORA: Mutex<Vec<(u32, usize, Vec<u8>)>> = Mutex::new(vec![]);
+/// Quattro volte al secondo: le righe dei Signori da tenere nascoste. Le altre si vedono.
+pub fn metti(righe: &[u32]) {
     let mut ora = ORA.lock().unwrap();
-    if ora.as_ref().map(|o| o.0) == riga {
-        return;
+    ora.retain(|(r, a, prima)| {
+        let resta = righe.contains(r);
+        if !resta && *a != 0 {
+            scrivi(&format!("[ignoto] il Signore {r} si vede di nuovo: {:?}", scrivi_memoria(*a, prima).err()));
+        }
+        resta
+    });
+    for r in righe {
+        if ora.iter().any(|o| o.0 == *r) {
+            continue;
+        }
+        let a = tabelle::riga_del_tipo(TIPO, *r as i32).unwrap_or(0);
+        let prima: Vec<u8> = blocco(a, LUNGA.div_ceil(8)).iter().flat_map(|x| x.to_le_bytes()).take(LUNGA).collect();
+        let fatto = match nascosta(&prima) {
+            Some(n) => scrivi_memoria(a, &n).map_err(|e| e.to_string()),
+            None => Err("riga diversa dal previsto".into()),
+        };
+        scrivi(&format!("[ignoto] Signore {r} nascosto: {:?}", fatto.as_ref().err()));
+        // se non e' andata non si riprova a ogni giro
+        ora.push((*r, if fatto.is_ok() { a } else { 0 }, prima));
     }
-    if let Some((r, a, prima)) = ora.take().filter(|o| o.1 != 0) {
-        scrivi(&format!("[ignoto] il Signore {r} si vede di nuovo: {:?}", scrivi_memoria(a, &prima).err()));
-    }
-    let Some(r) = riga else { return };
-    let a = tabelle::riga_del_tipo(TIPO, r as i32).unwrap_or(0);
-    let prima: Vec<u8> = blocco(a, LUNGA.div_ceil(8)).iter().flat_map(|x| x.to_le_bytes()).take(LUNGA).collect();
-    let fatto = match nascosta(&prima) {
-        Some(n) => scrivi_memoria(a, &n).map_err(|e| e.to_string()),
-        None => Err("riga diversa dal previsto".into()),
-    };
-    scrivi(&format!("[ignoto] Signore {r} nascosto: {:?}", fatto.as_ref().err()));
-    // se non e' andata non si riprova a ogni giro
-    *ora = Some((r, if fatto.is_ok() { a } else { 0 }, prima));
 }
 
 #[cfg(test)]

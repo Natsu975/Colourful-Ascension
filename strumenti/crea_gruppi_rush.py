@@ -6,13 +6,13 @@ uso: python crea_gruppi_rush.py NPCPARAM
 Regole: vanno al Colosseo, e la loro vita il gioco la adatta a 1, 2 o 3 giocatori (NpcParam 0x58). Primo e secondo posto sono
 boss della mappa che non escono anche di notte, dai piu' deboli ai piu' forti; il terzo e' un boss della notte 1. Dalla
 Profondita' 3 al terzo posto escono anche quelli della notte 2. Il giorno 2 ne prende uno dal gruppo del terzo e due da
-quello della notte 2 (skin-mod/src/boss.rs).
+quello della notte 2; i gruppi di ogni piano della torre sono in skin-mod/src/boss.rs (DELLA_TORRE).
 """
 import json, os, struct, sys
 
 VITA, ADATTA = 0x24, 0x58
 # vita di base: sotto si cade in un colpo solo, sopra per quel posto e' troppo
-PRIMO, SECONDO, TERZO, NOTTE_2 = (650, 1300), (1300, 2600), (1000, 3200), (1200, 3200)
+PRIMO, SECONDO, TERZO, NOTTE_2 = (530, 1300), (1300, 2800), (840, 3800), (840, 3200)
 TESTA = """# Boss fra cui si sorteggia la Boss Rush: posto, numero del catalogo.
 # Lo scrive crea_gruppi_rush.py, con le regole dentro. L'ordine non conta: nel gruppo viaggiano i numeri di boss_arena.txt.
 # posto: primo, secondo, terzo; notte_2 = giorno 2, e terzo posto dalla Profondita' 3 in su.
@@ -20,7 +20,8 @@ TESTA = """# Boss fra cui si sorteggia la Boss Rush: posto, numero del catalogo.
 
 
 def tabella(p):
-    d = open(p, 'rb').read()
+    with open(p, 'rb') as f:
+        d = f.read()
     n = struct.unpack_from('<H', d, 10)[0]
     v = [struct.unpack_from('<qqq', d, 0x40 + 24 * k) for k in range(n)]
     lungo = min(abs(x[1] - v[0][1]) for x in v[1:] if x[1] != v[0][1])

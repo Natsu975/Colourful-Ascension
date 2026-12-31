@@ -37,6 +37,10 @@ const DAVANTI: u32 = 7528;
 const CADUTI: [u32; 9] = [7587, 7588, 7589, 7590, 7591, 7592, 7594, 7595, 7597];
 /// Boss Rush: nessun boss in campo, la grazia si puo' usare.
 const TREGUA: u32 = 7593;
+/// Nella torre: chi gioca su questo PC ha preso l'ampolla di quell'altare. Ognuno la sua, gli altri non lo sanno.
+const ALTARI: [u32; 2] = [7537, 7538];
+/// Nella torre: a quella salita l'invasione e' cominciata.
+const INVASIONI: [u32; 3] = [7542, 7543, 7546];
 const SPEDIZIONE: u32 = 7500;
 const SALTO: u32 = 7523;
 const DAL_BOSS: u32 = 7510;
@@ -192,6 +196,8 @@ static SOLI: AtomicBool = AtomicBool::new(false);
 /// Da soli: cosa cambia i boss dei piani sopra il primo da una partenza all'altra.
 static SORTE: AtomicU8 = AtomicU8::new(0);
 static PRONTO: AtomicBool = AtomicBool::new(false);
+/// Si sta partendo per una spedizione: da qui il Signore che chiude la Boss Rush non si deve piu' leggere da nessuna parte.
+static IN_PARTENZA: AtomicBool = AtomicBool::new(false);
 static SCELTA: Mutex<Option<Mia>> = Mutex::new(None);
 /// Il salto c'e': senza, dal bottone dell'arena partirebbe una spedizione normale.
 pub fn pronto() -> bool {
@@ -199,6 +205,9 @@ pub fn pronto() -> bool {
 }
 /// Premuto Avvia: sceglie il boss se e' casuale e lo mette al suo posto. L'errore si mostra e non si parte.
 pub fn prepara(s: &Scelta, c: &Catalogo) -> Result<(), String> {
+    if spedizioni::in_squadra() && crate::amici::versioni_diverse() {
+        return Err("In squadra c'è chi ha un'altra versione della mod: aggiornate tutti all'ultima, se no vedete boss diversi".into());
+    }
     if s.rush {
         return prepara_rush(s, c);
     }
@@ -293,12 +302,13 @@ pub fn bersagli(aperte: &[u32], cercando: bool) -> Vec<u32> {
     let m = *SCELTA.lock().unwrap();
     quali(aperte, cercando || m.is_some_and(|m| m.segue), m.and_then(|m| m.riga))
 }
-/// Cosa si e' scelto, da dire ai compagni: "c" il Colosseo, "r10" la spedizione 10, "s" lo sceglie un altro, "" niente arena.
+/// Cosa si e' scelto, da dire ai compagni: "c" il Colosseo, "r10" la spedizione 10, "b10" una Boss Rush che finisce li', "s" lo sceglie
+/// un altro, "" niente arena.
 pub fn scelta_da_dire() -> String {
     SCELTA.lock().unwrap().filter(|_| PARTITA.load(SeqCst)).map_or(String::new(), |m| dice(&m))
 }
 fn dice(m: &Mia) -> String {
-    if m.segue { "s".into() } else { m.riga.map_or("c".into(), |r| format!("r{r}")) }
+    if m.segue { "s".into() } else { m.riga.map_or("c".into(), |r| format!("{}{r}", if m.sfida.colosseo { 'b' } else { 'r' })) }
 }
 /// La spedizione in cui portare il gruppo, per chi ospita; `None` se va bene una qualsiasi.
 pub fn voluta() -> Option<u32> {
@@ -312,7 +322,7 @@ pub fn voluta() -> Option<u32> {
 }
 /// Comanda chi ospita. Se lascia scegliere, il primo compagno che ha scelto; se nessuno l'ha fatto, il suo boss a caso.
 fn fra(m: &Mia, altri: &[String]) -> Option<u32> {
-    let scelte = altri.iter().filter_map(|t| if t == "c" { Some(None) } else { t.strip_prefix('r')?.parse().ok().map(Some) });
+    let scelte = altri.iter().filter_map(|t| if t == "c" { Some(None) } else { t.strip_prefix(['r', 'b'])?.parse().ok().map(Some) });
     scelte.take(m.segue as usize).next().unwrap_or(m.riga)
 }
 fn quali(aperte: &[u32], tutte: bool, riga: Option<u32>) -> Vec<u32> {
@@ -333,8 +343,21 @@ pub fn verso_l_arena() -> bool {
 pub fn dall_arena() -> bool {
     ULTIMA.load(SeqCst)
 }
+/// Si guarda la lista delle spedizioni: non si sta (piu') partendo, e i nomi si devono leggere tutti.
+pub fn in_lista() {
+    if IN_PARTENZA.swap(false, SeqCst) {
+        ignoto::metti(&[]);
+    }
+}
+/// Le righe dei Signori che chiuderebbero la Boss Rush che sta partendo: del mio e di quelli scelti dai compagni, perche' chi ospita
+/// non si sa ancora.
+fn signori_in_partenza(mia: Option<Mia>, compagni: &[String]) -> Vec<u32> {
+    let mio = mia.filter(|m| m.sfida.colosseo && !m.segue).and_then(|m| m.riga);
+    mio.into_iter().chain(compagni.iter().filter_map(|t| t.strip_prefix('b')?.parse().ok())).collect()
+}
 /// La spedizione che sta per partire e' quella dell'arena, o una normale.
 pub fn parte(arena: bool, soli: bool) {
+    IN_PARTENZA.store(true, SeqCst);
     SOLI.store(soli, SeqCst);
     ULTIMA.store(arena, SeqCst);
     buio::metti(!arena);
@@ -371,7 +394,7 @@ fn del_compagno(soli: bool, spedizione: bool, arena: bool) -> Gruppo {
 }
 /// Da qui in poi e' come essere partiti dall'arena, ma boss e difficolta' sono del compagno.
 fn segui() {
-    scrivi("[motore] un compagno porta la squadra nell'arena");
+    scrivi(&format!("[motore] un compagno porta la squadra nell'arena{}", if crate::amici::versioni_diverse() { ", ma ha un'altra versione: si vedranno cose diverse" } else { "" }));
     *SCELTA.lock().unwrap() = None;
     if let Some(c) = la_mia() {
         regole::reliquie(c.sei_reliquie);
@@ -382,7 +405,7 @@ fn segui() {
 /// Una spedizione normale non deve trovare niente di acceso da un'arena di prima: a fine giorno 3 porterebbe al Colosseo.
 /// Gli interruttori che usa anche il gioco non si toccano.
 fn spegni_gruppo(g: usize) {
-    for n in [ARENA, COLOSSEO].into_iter().chain(BOSS).chain(GRADO).chain(CADUTI).chain([TREGUA]).chain(TUA) {
+    for n in [ARENA, COLOSSEO].into_iter().chain(BOSS).chain(GRADO).chain(CADUTI).chain([TREGUA]).chain(TUA).chain(ALTARI).chain(INVASIONI) {
         if acceso(g, n) == Some(true) && metti(g, n, false) {
             scrivi(&format!("[motore] spento {n}, rimasto da un'arena"));
         }
@@ -422,6 +445,7 @@ fn passo(fatto: &mut Fatto) {
     // vale per una spedizione sola: tornati indietro si riparte da una normale
     if fatto.visto.is_some_and(|p| p.spedizione) && !c(SPEDIZIONE) {
         PARTITA.store(false, SeqCst);
+        IN_PARTENZA.store(false, SeqCst);
         *SCELTA.lock().unwrap() = None;
         consegna::lascia_stare();
         compagno::finisci();
@@ -460,10 +484,12 @@ fn passo(fatto: &mut Fatto) {
         fatto.sfida = sfida;
         grado::metti(sfida.map_or(0, |s| s.grado));
         if let Some(s) = sfida {
-            if let Some(Err(e)) = s.serie(SOLI.load(SeqCst)).map(|t| boss::prepara_rush(&t)) {
-                scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
-            }
             let b = boss::col_numero(s.boss);
+            if let Some(t) = s.serie(SOLI.load(SeqCst)) {
+                if let Err(e) = boss::prepara_rush(&t) {
+                    scrivi(&format!("[motore] Boss Rush non preparato: {e}"));
+                }
+            }
             scrivi(&format!("[motore] sfida del gruppo: {s:?}, boss {:?}", b.map(|b| b.id)));
             if let Some(Err(e)) = b.filter(|b| s.colosseo && matches!(b.dove, Dove::Colosseo(..))).map(boss::prepara) {
                 scrivi(&format!("[motore] boss non preparato: {e}"));
@@ -475,10 +501,14 @@ fn passo(fatto: &mut Fatto) {
     let rush = quanti > 0;
     if dentro && !fatto.consegnato && c(DAVANTI) {
         fatto.consegnato = true;
+        if let Some(t) = &serie {
+            // anche quelli decisi da un compagno contano fra i gia' visti
+            boss::ricorda(t.iter().map(|v| v.id).chain(sfida.and_then(|s| boss::col_numero(s.boss)).map(|b| b.id)).collect());
+        }
         match la_mia() {
             Some(c) => {
                 fatto.respawn = c.respawn;
-                consegna::chiedi(if rush { consegna::Consegna::rush(quanti, 0, c.sei_reliquie) } else { c })
+                consegna::chiedi(if rush { consegna::Consegna::rush(quanti, 0, 0, c.sei_reliquie) } else { c })
             }
             None => scrivi("[motore] catalogo dell'arena non leggibile: niente armi"),
         }
@@ -488,16 +518,21 @@ fn passo(fatto: &mut Fatto) {
     // chi non e' un boss vero nella sua mappa torna indietro dopo pochi metri: qui no
     // il Signore della fine resta una sorpresa
     let signore = || sfida.and_then(|s| boss::col_numero(s.boss)).and_then(|v| if let Dove::SuaArena(r) = v.dove { Some(r) } else { None });
-    ignoto::metti(signore().filter(|_| rush && caduti < quanti));
+    let nascosti = match sfida {
+        Some(_) => signore().filter(|_| rush && caduti < quanti).into_iter().collect(),
+        None if IN_PARTENZA.load(SeqCst) || v.spedizione => signori_in_partenza(SCELTA.lock().unwrap().filter(|_| partita), &if SOLI.load(SeqCst) { vec![] } else { crate::amici::scelte_dei_compagni() }),
+        None => vec![],
+    };
+    ignoto::metti(&nascosti);
     let da_solo = || sfida.filter(|s| s.colosseo).and_then(|s| boss::col_numero(s.boss)).map(|v| vec![v]);
     let menti: Option<Vec<i32>> = serie.clone().or_else(da_solo).map(|v| {
         v.iter().filter_map(|v| if let Dove::Colosseo(_, mente, _) = v.dove { Some(mente) } else { None }).chain(evocatori::menti(&v)).chain(guinzaglio::SPIRITI).collect()
     });
     guinzaglio::metti(menti.as_deref(), quanti == boss::NELLA_TORRE);
+    crate::mercante::metti(serie.as_ref().filter(|v| v.len() == boss::NELLA_TORRE && fatto.consegnato).map(|v| boss::seme(v)));
     let schede: Option<Vec<i32>> = serie.map(|v| v.iter().filter_map(|v| if let Dove::Colosseo(_, _, scheda) = v.dove { Some(scheda) } else { None }).collect());
     premi::metti(schede.as_deref().map(|s| (s, caduti)));
     crate::straforte::metti(schede.as_deref().filter(|_| SOLI.load(SeqCst)));
-    crate::mercante::metti(quanti == boss::NELLA_TORRE && fatto.consegnato);
     tregua::metti((rush && fatto.consegnato).then(|| c(TREGUA)));
     if let Some(s) = sfida.filter(|_| rush && fatto.consegnato) {
         penombra::segui(s.grado, caduti);
@@ -505,7 +540,8 @@ fn passo(fatto: &mut Fatto) {
     if dentro && rush && fatto.consegnato && caduti > fatto.caduti {
         fatto.caduti = caduti;
         scrivi(&format!("[motore] Boss Rush: boss caduti {caduti}"));
-        consegna::chiedi(consegna::Consegna::rush(quanti, caduti, false));
+        let trovate = ALTARI.iter().filter(|n| c(**n)).count() as u8;
+        consegna::chiedi(consegna::Consegna::rush(quanti, caduti, trovate, false));
     }
     consegna::rialza(dentro && fatto.respawn);
     if fatto.visto != Some(v) {
@@ -551,6 +587,16 @@ pub fn avvia() -> Result<(), String> {
 #[cfg(test)]
 mod prove {
     use super::*;
+    /// Alla partenza si nascondono i Signori di tutte le Boss Rush del gruppo, e nessun altro.
+    #[test]
+    fn signori_nascosti() {
+        let mia = |colosseo, segue, riga| Some(Mia { sfida: Sfida { colosseo, ..Default::default() }, segue, riga });
+        let detti = ["c", "r3", "b12", "s", "bx"].map(String::from);
+        assert_eq!(signori_in_partenza(mia(true, false, Some(7)), &detti), [7, 12]);
+        assert_eq!(signori_in_partenza(mia(false, false, Some(7)), &[]), [0u32; 0]);
+        assert_eq!((signori_in_partenza(mia(true, false, None), &detti), signori_in_partenza(None, &[dice(&mia(true, false, Some(4)).unwrap())])), (vec![12], vec![4]));
+        assert_eq!(fra(&mia(false, true, Some(1)).unwrap(), &["b9".into()]), Some(9));
+    }
     /// Gestore finto: testa e due blocchi, uno nella zona comune e uno per conto suo.
     #[test]
     fn interruttori() {
@@ -581,7 +627,7 @@ mod prove {
         assert_eq!(posto(0, 7500), None);
         // quelli scritti dal gioco stanno in altri byte
         let miei: Vec<u32> = da_accendere(None).into_iter().map(|x| x.0).chain([MENU]).collect();
-        let suoi: Vec<u32> = [ARENA, COLOSSEO, DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS, TREGUA].into_iter().chain(CADUTI).chain(BOSS).chain(GRADO).chain(TUA).collect();
+        let suoi: Vec<u32> = [ARENA, COLOSSEO, DAVANTI, SPEDIZIONE, SALTO, DAL_BOSS, TREGUA].into_iter().chain(ALTARI).chain(INVASIONI).chain(CADUTI).chain(BOSS).chain(GRADO).chain(TUA).collect();
         assert!(miei.iter().all(|a| suoi.iter().all(|b| a / 8 != b / 8)) && miei.len() == 38);
 
         // MENU per ultimo, un giro dopo gli altri; se il gioco azzera tutto si ricomincia da capo
@@ -658,6 +704,7 @@ mod prove {
         let py = include_str!("../../strumenti/crea_boss_rush.py");
         assert!(py.contains(&format!("CADUTI = tuple(range({}, {}))\nTREGUA = {TREGUA}\n", CADUTI[0], CADUTI[5] + 1)) && CADUTI[..6].windows(2).all(|x| x[1] == x[0] + 1));
         let py = include_str!("../../strumenti/crea_torre.py");
+        assert!(py.contains(&format!("INVASIONI = ({}, {}, {})\n", INVASIONI[0], INVASIONI[1], INVASIONI[2])) && py.contains(&format!("ALTARI, TOCCA = ({}, {}), ", ALTARI[0], ALTARI[1])));
         assert!(py.contains(&format!("CADUTI = (*range({}, {}), {}, {}, {})\nTREGUA = {TREGUA}\n", CADUTI[0], CADUTI[5] + 1, CADUTI[6], CADUTI[7], CADUTI[8])));
         assert!(CADUTI.into_iter().chain([TREGUA]).all(|n| !GRADO.contains(&n) && !BOSS.contains(&n)) && !CADUTI.contains(&TREGUA));
     }

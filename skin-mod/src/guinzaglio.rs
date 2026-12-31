@@ -58,7 +58,8 @@ impl Sciolti {
         for m in menti {
             let Some(a) = tabelle::riga_del_tipo(MENTI, *m).filter(|a| s.prima.iter().all(|p| p.0 != *a)) else { continue };
             let r: Vec<u8> = blocco(a, LUNGA.div_ceil(8)).iter().flat_map(|x| x.to_le_bytes()).take(LUNGA).collect();
-            let Some(n) = sciolta(&r, dritti) else { continue };
+            // gli invasori stanno sulle scale, dove c'e' da girare: la strada la cercano sulla rete, che li' c'e'
+            let Some(n) = sciolta(&r, dritti && !crate::invasori::menti().any(|i| i == *m)) else { continue };
             fatte.push(format!("{m} ({} m)", intero(&r, 0x3c)));
             s.prima.push((a, r));
             if let Err(e) = scrivi_memoria(a, &n) {

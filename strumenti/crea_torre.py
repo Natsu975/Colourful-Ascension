@@ -113,30 +113,28 @@ INVASIONI = (7542, 7543, 7546)
 SALITE = ((((51.5, 4.0, -5.5), (9.0, 8.0, 6.0), 0.0), ((51.0, 11.95, 4.5), (50.6, 14.2, 9.0)), (51.5, -6.0)),
           (((-26.0, 33.0, -47.0), (9.0, 8.0, 6.0), -45.0), ((-34.0, 40.35, -39.0), (-37.0, 42.45, -36.0)), (-25.0, -48.0)),
           (((51.5, 66.2, -5.5), (9.0, 8.0, 6.0), 0.0), ((50.0, 74.05, 4.5), (50.0, 76.1, 8.5)), (51.5, -6.0)))
-# ---- gli altari: in fondo ai due corridoi ciechi, a sinistra della porta del piano 2 e a destra di quella del piano 3. Toccandoli si
-# ha un'ampolla in piu', ognuno la sua e una volta sola. La mod ne lascia uno per posto, una chiesa o una guglia, e manda l'altro sotto
-# terra; ALTARI: interruttori, solo su questo PC, di chi l'ha gia' presa ----
+# ---- le due chiese: subito a sinistra della porta del piano 2, e a destra di quella del piano 3. Toccandole si ha un'ampolla in piu',
+# ognuno la sua e una volta sola. ALTARI: interruttori, solo su questo PC, di chi l'ha gia' presa ----
 ALTARI, TOCCA = (7537, 7538), 9232
-PRIMO_ALTARE, PER_POSTO, PER_TIPO = 13203400, 100, 50
-# dov'e' il muro in fondo, e verso dove guarda l'altare
-IN_FONDO = (((-62.0, -3.6), 1, (-53.0, 12.0)), ((-27.8, 55.2), 2, (-36.8, 39.6)))
+PRIMO_ALTARE, PER_POSTO = 13203400, 100
+# un punto del corridoio davanti alla porta del piano 2: quanto lungo il muro e quanto lontano dal centro
+LATO_CHIESA = lambda lungo, r: (r * math.sin(math.radians(ENTRA[1])) + lungo * math.cos(math.radians(ENTRA[1])), r * math.cos(math.radians(ENTRA[1])) - lungo * math.sin(math.radians(ENTRA[1])))
+# dov'e' il muro alle spalle, e verso dove guarda la chiesa. Al piano 2 e' quello di fronte alla porta, quattordici metri piu' in la': in
+# fondo al corridoio, dov'era prima, bisognava farne ottanta
+IN_FONDO = ((LATO_CHIESA(-14.0, 54.9), 1, LATO_CHIESA(-14.0, 40.0)), ((-27.8, 55.2), 2, (-36.8, 39.6)))
 # pezzo, grandezza, quanto di lato, quanto staccato dal muro, quanto alzato; il primo e' quello che si tocca
 CHIESA = (('AEG007_310', 0.6, 0.0, 2.3, 0.0), ('AEG360_057', 0.55, -3.0, 1.6, 0.1), ('AEG360_057', 0.55, 3.0, 1.6, 0.1), ('AEG350_325', 1.6, -1.5, 4.3, 0.0),
           ('AEG350_325', 1.5, 1.4, 4.4, 0.0), ('AEG350_350', 1.0, -2.5, 3.6, 1.0), ('AEG350_350', 1.0, 2.5, 3.6, 1.0), ('AEG350_430', 1.2, -3.1, 5.4, 0.0),
           ('AEG350_430', 1.2, 3.1, 5.4, 0.0))
-GUGLIA = (('AEG355_068', 0.9, 0.0, 2.2, 0.6), ('AEG355_061', 0.75, -2.3, 1.7, 0.4), ('AEG355_061', 0.65, 2.3, 1.8, 0.4), ('AEG355_063', 1.6, -1.3, 3.6, 0.1),
-          ('AEG355_063', 1.4, 1.5, 3.5, 0.1), ('AEG355_068', 0.45, -3.2, 3.4, 0.3), ('AEG355_068', 0.4, 3.2, 3.5, 0.3), ('AEG350_350', 1.0, -2.6, 5.0, 1.0),
-          ('AEG350_350', 1.0, 2.6, 5.0, 1.0))
 
 
 def altari():
     for k, ((x, z), f, (tx, tz)) in enumerate(IN_FONDO):
         d = math.hypot(tx - x, tz - z)
         ax, az = (tx - x) / d, (tz - z) / d
-        for j, tipo in enumerate((CHIESA, GUGLIA)):
-            for n, (m, g, lato, avanti, su) in enumerate(tipo):
-                qx, qz = x + ax * avanti - az * lato, z + az * avanti + ax * lato
-                yield m, guarda(qx, qz, FUORI - AFFONDA + su, f, qx + ax, qz + az), g, PRIMO_ALTARE + PER_POSTO * k + PER_TIPO * j + n
+        for n, (m, g, lato, avanti, su) in enumerate(CHIESA):
+            qx, qz = x + ax * avanti - az * lato, z + az * avanti + ax * lato
+            yield m, guarda(qx, qz, FUORI - AFFONDA + su, f, qx + ax, qz + az), g, PRIMO_ALTARE + PER_POSTO * k + n
 
 
 # zone (scatole: centro in basso, misure e giro) e punti dove si torna se si cade di sotto o si resta fuori
@@ -154,77 +152,126 @@ INIZIA, ARRIVI = 13202110, (13202100, 13202200, 13202201, 13202202, 13202300, 13
 TERRAZZO = (-48.776, 28.168)
 
 
-# ---- le cose a tema, contro il muro: la mod tiene quelle del tema del piano e manda le altre sotto terra ----
-# pezzo, grandezza, quanto e' largo, quanto va alzato. Stesso ordine di temi di strumenti/temi_boss.txt
-ARREDI = {
-    'fuoco': (('AEG350_325', 1.6, 1.8, 0.0), ('AEG023_821', 1.0, 3.0, 0.0), ('AEG003_071', 1.3, 2.4, 0.2), ('AEG350_416', 0.7, 2.6, 0.0),
-              ('AEG360_057', 0.8, 2.0, 0.0), ('AEG350_350', 1.0, 0.6, 1.0)),
-    'sacro': (('AEG007_310', 0.55, 4.0, 0.0), ('AEG350_430', 1.3, 1.7, 0.0), ('AEG300_005', 1.0, 3.3, 0.0), ('AEG023_862', 1.5, 1.2, 0.0),
-              ('AEG007_286', 1.4, 1.1, 0.0), ('AEG007_289', 1.0, 2.9, -0.05)),
-    'cristallo': (('AEG355_061', 0.8, 3.4, 0.2), ('AEG355_063', 1.6, 2.9, 0.0), ('AEG355_068', 0.6, 1.5, 0.3), ('AEG004_387', 1.8, 3.2, -0.05),
-                  ('AEG004_386', 0.6, 2.5, 0.0)),
-    'morte': (('AEG350_360', 1.4, 1.5, -0.04), ('AEG350_433', 1.2, 1.6, 0.0), ('AEG001_421', 0.45, 3.5, 0.1), ('AEG350_434', 1.2, 2.3, 0.0),
-              ('AEG023_862', 1.3, 1.1, 0.0), ('AEG350_362', 1.6, 1.3, 0.0), ('AEG023_821', 0.9, 2.7, 0.0)),
-    'natura': (('AEG001_420', 0.6, 3.1, 0.1), ('AEG350_423', 1.0, 2.2, -0.25), ('AEG007_289', 1.1, 3.2, -0.05), ('AEG399_600', 0.8, 1.2, 0.3),
-               ('AEG001_421', 0.45, 3.5, 0.1)),
-    'guerra': (('AEG004_684', 1.2, 2.4, 0.0), ('AEG004_305', 1.2, 2.2, 0.1), ('AEG350_382', 0.9, 3.0, 0.0), ('AEG350_325', 1.3, 1.5, 0.0),
-               ('AEG003_063', 0.8, 3.5, 0.0), ('AEG004_683', 1.2, 1.1, 0.0)),
-    'fulmine': (('AEG350_382', 0.9, 3.0, 0.0), ('AEG350_423', 1.0, 2.2, -0.25), ('AEG355_063', 1.6, 2.9, 0.0), ('AEG004_684', 1.2, 2.4, 0.0),
-                ('AEG355_061', 0.7, 3.0, 0.2)),
+# ---- le cose a tema. La mod tiene quelle dei tre temi della partita, le porta al piano giusto e manda le altre sotto terra: qui
+# stanno tutte al primo piano. Niente ingombra dove si combatte: le cose alte stanno nelle nicchie del muro (in fondo a 35.9 metri dal
+# centro, larghe sette) e contro i pilastri (33.1); in mezzo alla sala solo cose basse, di quelle che nel gioco non hanno muro ----
+# ogni scena riempie una nicchia: pezzo, grandezza, quanto a destra, quanto lontano dal centro, quanto alzato, quanto girato. Chi ha un
+# davanti guarda il centro. Stesso ordine di temi di strumenti/temi_boss.txt
+COLONNA, BRACIERE, CANDELE, DOPPIERE, TORCIA = 'AEG360_057', 'AEG350_325', 'AEG023_862', 'AEG350_430', 'AEG350_350'
+MACERIE, OSSA, SASSI, STENDARDO = 'AEG350_388', 'AEG350_400', 'AEG350_310', 'AEG350_440'
+SCENE = {
+    # la fornace: colonne accese, giare enormi, alberi bruciati
+    'fuoco': (((COLONNA, 1.3, 0.0, 33.8, 0.1, 0), (BRACIERE, 1.8, -2.9, 32.4, 0.0, 0), (BRACIERE, 1.5, 2.8, 32.3, 0.0, 40), (MACERIE, 0.8, 1.2, 31.4, 0.0, 70)),
+              (('AEG350_416', 1.25, -1.2, 33.4, 0.0, 0), ('AEG350_419', 0.75, 2.4, 32.6, 0.0, 200), ('AEG003_071', 1.3, 0.9, 31.4, 0.2, 0)),
+              (('AEG001_420', 0.95, 0.4, 33.8, 0.1, 30), (BRACIERE, 1.8, -2.2, 32.2, 0.0, 0), ('AEG350_416', 0.7, 2.6, 32.6, 0.0, 90)),
+              ((COLONNA, 1.0, -2.0, 33.8, 0.1, 0), (COLONNA, 1.0, 2.0, 33.8, 0.1, 0), ('AEG003_071', 1.6, 0.0, 32.0, 0.2, 0))),
+    # la cappella: alberi d'oro, altari, stendardi, candele
+    'sacro': ((('AEG007_310', 0.95, 0.0, 32.9, 0.0, 0), (DOPPIERE, 1.4, -3.6, 31.8, 0.0, 0), (DOPPIERE, 1.4, 3.6, 31.8, 0.0, 0)),
+              (('AEG300_005', 1.2, 0.0, 33.0, 0.0, 0), (STENDARDO, 1.5, 0.0, 35.4, 10.4, 0), (CANDELE, 1.7, -2.8, 32.4, 0.0, 0), (CANDELE, 1.7, 2.8, 32.4, 0.0, 0)),
+              ((COLONNA, 1.15, 0.0, 33.8, 0.1, 0), ('AEG007_286', 1.7, -2.4, 32.6, 0.0, 0), ('AEG007_286', 1.7, 2.4, 32.6, 0.0, 0), ('AEG007_289', 1.0, 0.0, 31.6, -0.05, 0)),
+              (('AEG007_310', 0.6, 0.0, 34.0, 0.0, 0), ('AEG007_289', 1.2, -2.9, 32.6, -0.05, 0), ('AEG007_289', 1.2, 2.9, 32.6, -0.05, 180), (CANDELE, 1.5, 0.0, 31.6, 0.0, 0))),
+    # la miniera: cristalli alti fino all'arco, che crescono anche dal pavimento
+    'cristallo': ((('AEG004_386', 1.3, 0.0, 33.9, 0.0, 0), ('AEG355_063', 1.6, -2.8, 32.5, 0.0, 0), ('AEG350_321', 1.6, 2.0, 31.4, 0.0, 0)),
+                  (('AEG355_061', 1.1, -1.4, 33.9, 0.2, 0), ('AEG355_068', 0.95, 1.8, 34.2, 0.2, 50), ('AEG350_321', 1.8, 0.2, 31.4, 0.0, 120)),
+                  (('AEG355_068', 1.25, 0.6, 34.0, 0.2, 0), ('AEG004_387', 1.9, -2.2, 32.6, -0.05, 0), ('AEG355_063', 1.3, 2.8, 32.4, 0.0, 200)),
+                  (('AEG004_386', 0.9, -1.9, 33.8, 0.0, 60), ('AEG004_386', 0.75, 1.9, 33.8, 0.0, 200), ('AEG004_387', 1.6, 0.1, 32.0, -0.05, 90))),
+    # il cimitero: lapidi in fila, steli scritte, alberi morti, giare d'ossa
+    'morte': ((('AEG352_072', 1.0, 0.0, 32.9, 0.0, 0), ('AEG350_436', 1.4, 0.0, 35.2, 0.0, 0), (CANDELE, 1.4, -3.3, 31.6, 0.0, 0)),
+              (('AEG350_436', 1.5, 0.0, 34.9, 0.0, 0), ('AEG350_435', 1.4, -2.7, 34.2, 0.0, 0), ('AEG350_437', 1.4, 2.6, 34.2, 0.0, 0), ('AEG350_371', 1.0, 1.4, 32.6, 0.0, 0), (OSSA, 1.6, -0.7, 31.6, 0.0, 0)),
+              (('AEG001_421', 0.62, 1.0, 33.9, 0.1, 40), ('AEG350_360', 1.5, -2.8, 33.2, -0.04, 8), ('AEG350_434', 1.2, -0.7, 32.6, 0.0, -5), ('AEG350_362', 1.6, 2.6, 32.2, 0.0, -12)),
+              (('AEG350_438', 1.2, 0.0, 34.2, 0.0, 0), ('AEG350_433', 1.3, -3.2, 32.6, 0.0, 6), ('AEG350_433', 1.3, 3.2, 32.6, 0.0, -6), (OSSA, 1.6, 0.6, 31.8, 0.0, 80), (CANDELE, 1.4, -1.5, 32.2, 0.0, 0))),
+    # il bosco che si riprende la sala: alberi, radici fino in alto, funghi
+    'natura': ((('AEG001_421', 0.8, 0.0, 33.1, 0.1, 0), ('AEG350_306', 2.2, -2.2, 32.4, 0.0, 0), ('AEG350_308', 2.0, 2.2, 32.0, 0.0, 0)),
+               (('AEG350_424', 0.62, 0.3, 34.0, 0.0, 0), ('AEG007_289', 1.2, -2.9, 32.6, -0.05, 0), ('AEG350_330', 1.5, 2.2, 32.0, 0.0, 0)),
+               (('AEG001_420', 1.15, -1.0, 33.8, 0.1, 80), ('AEG399_600', 1.3, 2.4, 34.4, 0.3, 0), ('AEG350_306', 2.0, 1.2, 32.0, 0.0, 90)),
+               (('AEG001_421', 0.6, -1.8, 33.8, 0.1, 150), ('AEG001_420', 0.85, 2.0, 33.8, 0.1, 230), ('AEG350_330', 1.6, 0.0, 32.2, 0.0, 60))),
+    # l'accampamento: stendardi, rastrelliere, palizzate, tende
+    'guerra': ((('AEG350_340', 1.05, -1.9, 34.0, 0.0, 0), ('AEG350_343', 0.85, 1.3, 34.6, 0.0, 0), ('AEG004_684', 1.3, 1.2, 32.4, 0.0, 0), ('AEG004_683', 1.3, -3.0, 32.2, 0.0, 0)),
+               (('AEG350_347', 1.05, 0.0, 33.8, 0.0, 0), ('AEG350_382', 0.9, -2.4, 31.9, 0.0, 15), ('AEG004_305', 1.4, 2.4, 32.3, 0.1, 0)),
+               (('AEG352_033', 0.75, 0.0, 33.4, 0.0, 0), ('AEG004_683', 1.3, -1.0, 33.2, 0.0, 0), (BRACIERE, 1.5, 2.2, 31.5, 0.0, 0)),
+               (('AEG350_340', 1.05, 1.9, 34.0, 0.0, 0), ('AEG003_063', 1.0, -1.6, 33.0, 0.0, 20), ('AEG004_684', 1.2, 2.2, 32.2, 0.0, -10), ('AEG004_305', 1.3, -3.2, 32.0, 0.1, 0))),
+    # dopo la tempesta: guglie di pietra e aghi alti, bandiere strappate
+    'fulmine': ((('AEG350_424', 0.65, 0.0, 34.0, 0.0, 90), ('AEG350_423', 1.0, 2.7, 32.7, -0.25, 0), ('AEG350_427', 1.5, -2.6, 32.4, 0.0, 0)),
+                (('AEG350_441', 0.68, -1.4, 33.8, 0.2, 0), ('AEG350_382', 0.9, 1.6, 32.8, 0.0, -10), (MACERIE, 0.8, -1.0, 31.8, 0.0, 0)),
+                (('AEG355_068', 1.15, -1.3, 34.0, 0.2, 0), ('AEG350_425', 1.6, 1.3, 34.2, 0.3, 0), ('AEG350_423', 1.0, 2.9, 32.7, -0.25, 140), ('AEG350_427', 1.3, 0.2, 32.0, 0.0, 60)),
+                (('AEG350_423', 1.6, 0.0, 33.8, -0.4, 60), ('AEG350_425', 1.3, -2.6, 34.0, 0.3, 0), ('AEG355_063', 1.6, 2.6, 32.4, 0.0, 0))),
 }
-# e una cosa grande in un arco si' e uno no: grandezza (larghezza, altezza, profondita'), quanto sta staccata dal muro, quanto va
-# alzata, quanto va girata. Radici, pali e basi dei cristalli sono fatti per stare sotto terra: ad alzarli restano per aria. La lava
-# che colava dal muro non c'e' piu': era un nastro piatto tagliato dalle cornici
-GRANDI = {
-    'fuoco': (('AEG360_057', (1.2,) * 3, 2.4, 0.1, 180),),
-    'sacro': (('AEG007_310', (0.85,) * 3, 2.8, 0.0, 180),),
-    'cristallo': (('AEG004_386', (1.1,) * 3, 2.6, 0.0, 180),),
-    'morte': (('AEG352_072', (0.95,) * 3, 2.2, 0.0, 180),),
-    'natura': (('AEG001_421', (0.7,) * 3, 2.5, 0.08, 180),),
-    'guerra': (('AEG352_033', (0.62,) * 3, 2.0, 0.0, 180),),
-    'fulmine': (('AEG355_068', (1.3,) * 3, 2.0, 0.2, 180), ('AEG399_600', (1.5,) * 3, 2.0, 0.36, 180)),
+# contro i pilastri fra una nicchia e l'altra, due diversi che si alternano (pezzo, grandezza, distanza dal centro, quanto alzato);
+# lo stendardo e' appeso in alto
+PILASTRI = {
+    'fuoco': ((TORCIA, 1.2, 32.4, 1.2), (BRACIERE, 1.6, 32.2, 0.0)),
+    'sacro': ((STENDARDO, 1.2, 32.9, 10.0), (DOPPIERE, 1.5, 32.0, 0.0)),
+    'cristallo': (('AEG355_063', 1.5, 32.4, 0.0), ('AEG355_061', 0.55, 32.6, 0.1)),
+    'morte': ((CANDELE, 1.6, 32.4, 0.0), ('AEG350_360', 1.4, 32.6, -0.04)),
+    'natura': (('AEG399_600', 1.35, 32.7, 0.3), ('AEG350_308', 1.8, 32.0, 0.0)),
+    'guerra': ((STENDARDO, 1.3, 32.9, 10.4), (TORCIA, 1.2, 32.4, 1.2)),
+    'fulmine': (('AEG350_425', 1.4, 32.5, 0.4), (TORCIA, 1.2, 32.4, 1.2)),
 }
-# il laghetto nella conca in mezzo: solo da vedere, ai piedi. Dove c'e' il fuoco e' asciutta; dove c'e' la morte e' torbida
+# sparse per la sala: basse e senza muro, ci si passa attraverso (pezzo, grandezza)
+SPARSE = {
+    'fuoco': ((SASSI, 1.4), ('AEG023_821', 0.8)), 'sacro': ((SASSI, 1.1),), 'cristallo': (('AEG350_319', 2.2), ('AEG350_321', 0.7)),
+    'morte': ((OSSA, 1.5), ('AEG350_402', 1.7)), 'natura': (('AEG350_304', 2.0), ('AEG350_308', 0.9), (SASSI, 1.2)), 'guerra': ((OSSA, 1.3), (SASSI, 1.2)),
+    'fulmine': ((SASSI, 1.6), ('AEG350_319', 1.6)),
+}
+# dove: angolo dalla porta d'ingresso e distanza dal centro, lontano dai premi (che stanno verso l'uscita, a undici metri)
+SPARSI = ((25, 24.0), (62, 17.5), (75, 27.0), (112, 21.5), (140, 28.0), (-20, 16.5), (-48, 26.0), (-80, 19.5), (-104, 27.5), (-133, 21.0))
+# il laghetto nella conca in mezzo: solo da vedere, ai piedi. Dove c'e' il fuoco ci sono solo pietre e cenere; dove si e' combattuto o
+# sepolto e' torbida. L'orlo della conca e' a nove metri dal centro e il fondo sale sopra il pelo: lo specchio deve arrivarci da ogni
+# parte, se no se ne vede il taglio. Quello torbido e' un quadrilatero storto: il cerchio piu' grande che ci sta ha raggio 24.9 e centro
+# in (-2.7, 1.8)
 PELO = -1.06
-ACQUA, TORBIDA = ('AEG097_017', (0.5, 1.0, 0.5), (0.0, 0.0)), ('AEG097_019', (0.35, 1.0, 0.35), (0.95, 1.74))
-LAGO = {t: TORBIDA if t == 'morte' else ACQUA for t in ARREDI if t != 'fuoco'}
-TEMI = tuple(ARREDI)
-assert TEMI == tuple(GRANDI)
-PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 33
-# gli archi del muro, in gradi dalla porta: uno grande, uno piccolo
-ARCHI = (34, 50, 66, 82, 98, 114, 130, 146)
+ACQUA, TORBIDA = ('AEG097_017', (0.5, 1.0, 0.5), (0.0, 0.0)), ('AEG097_019', (0.4, 1.0, 0.4), (1.08, -0.72))
+LAGO = {t: TORBIDA if t in ('morte', 'guerra') else ACQUA for t in SCENE if t != 'fuoco'}
+CENERE = (('AEG023_821', 1.1, 20, 4.6), (SASSI, 1.5, 80, 6.4), ('AEG023_821', 1.0, 140, 5.2), (SASSI, 1.3, 200, 4.4), ('AEG023_821', 1.1, 260, 6.0), (SASSI, 1.5, 320, 5.4))
+TEMI = tuple(SCENE)
+assert TEMI == tuple(PILASTRI) == tuple(SPARSE)
+PRIMO_ARREDO, A_TEMA = 13204000, 100
+# le nicchie del muro, in gradi dalla porta, e i pilastri in mezzo
+ARCHI, FRA_GLI_ARCHI = (34, 50, 66, 82, 98, 114, 130, 146), (42, 58, 74, 90, 106, 122, 138, 154)
 # chi ha una fiamma sua: si accende da sola col numero 0 al posto di -1 (a 0x1c dei dati dell'oggetto). Le fiamme colorate della
 # torre vera (807650-807659) stanno in SfxBnd_CommonEffects_dlc01, e nel Colosseo non si vedevano
 ACCESI = ('AEG361_532', 'AEG360_057', 'AEG003_071', 'AEG350_325', 'AEG350_350', 'AEG023_862')
 # in cima la porta del Signore della Notte, avvolta dalla sua melma: pezzi veri di quella del giorno 3. Davanti a un portale. Un po' sotto
 # il pavimento: i battenti sono staccati da terra e si vedeva la fessura
 IN_CIMA = [(m, 0.8, (-12.68, 101.4, -59.67, -168.0)) for m in ('AEG576_400', 'AEG576_401')]
+# la rampa che ci porta e' della torre vera e non si puo' togliere: e' l'unica che regge i piedi. Perche' non stoni ha colonne accese ai
+# lati e macerie attorno alla porta: pezzo, grandezza, quanto a destra, quanto oltre la porta (meno: verso chi arriva), quota
+IN_CIMA += [(m, g, (-12.68 + x * math.cos(math.radians(-168)) + z * math.sin(math.radians(-168)), y,
+                    -59.67 - x * math.sin(math.radians(-168)) + z * math.cos(math.radians(-168)), -168.0 + gira))
+            for m, g, x, z, y, gira in [*[(COLONNA, 0.8, x, z, y, 0) for x in (-8.2, 8.2) for z, y in ((-26.0, 100.2), (-8.0, 101.88), (0.5, 101.88))],
+                                        (MACERIE, 0.9, -6.4, -2.4, 101.8, 0), (MACERIE, 0.8, 6.2, -2.8, 101.8, 140), (SASSI, 1.6, -5.0, -5.6, 101.8, 60),
+                                        (SASSI, 1.5, 5.2, -6.2, 101.8, 200)]]
 
 
 def arredi():
-    """(pezzo, posto, grandezza, numero) di ogni cosa a tema: negli archi del muro, lontano dalle porte, e il lago in mezzo."""
-    for t, (tema, cose) in enumerate(ARREDI.items()):
-        for f in range(3):
-            k = PRIMO_ARREDO + A_TEMA * t + A_PIANO * f
-            fine = k + A_PIANO
-            for j, a in enumerate(ENTRA[f] + v * g for v in (1, -1) for g in ARCHI):
-                if j % 2 == 0:
-                    grandi = GRANDI[tema]
-                    for m, scala, stacco, su, gira in grandi[j // 2 % len(grandi)::len(grandi)]:
-                        x, y, z, g = giro(a, 33.4 - stacco, SUOLO - AFFONDA + su, f)
-                        yield m, (x, y, z, g + gira), scala, k
-                        k += 1
-                    continue
-                for di_lato in (-3.4, 3.4) if j % 4 == 1 else (0.0,):
-                    m, scala, largo, su = cose[(k - PRIMO_ARREDO) % len(cose)]
-                    x, y, z, g = giro(a + di_lato, 32.8 - largo / 2, SUOLO - AFFONDA + su * scala, f)
-                    yield m, (x, y, z, g + 180), (scala,) * 3, k
-                    k += 1
-            if tema in LAGO:
-                m, scala, (x, z) = LAGO[tema]
-                yield m, (x, PELO + PIANI[f], z, 0.0), scala, k
-                k += 1
-            assert k <= fine
+    """(pezzo, posto, grandezza, numero) di ogni cosa a tema, tutte al primo piano."""
+    for t, (tema, scene) in enumerate(SCENE.items()):
+        k = PRIMO_ARREDO + A_TEMA * t
+
+        def cosa(m, scala, gradi, lontano, su, di_lato=0.0, gira=0.0):
+            nonlocal k
+            a = math.radians(ENTRA[0] + gradi)
+            q = lontano * math.sin(a) + di_lato * math.cos(a), SUOLO - AFFONDA + su, lontano * math.cos(a) - di_lato * math.sin(a), ENTRA[0] + gradi + gira
+            k += 1
+            return m, q, (scala,) * 3, k - 1
+        for j, g in enumerate(v * g for v in (1, -1) for g in ARCHI):
+            # di fronte non c'e' mai la stessa scena
+            for m, scala, lato, lontano, su, gira in scene[(j + j // 8) % len(scene)]:
+                yield cosa(m, scala, g, lontano, su, lato, gira)
+        for j, g in enumerate(v * g for v in (1, -1) for g in FRA_GLI_ARCHI):
+            m, scala, lontano, su = PILASTRI[tema][j % 2]
+            yield cosa(m, scala, g, lontano, su)
+        for j, (g, lontano) in enumerate(SPARSI):
+            m, scala = SPARSE[tema][j % len(SPARSE[tema])]
+            yield cosa(m, scala, g, lontano, 0.0, gira=97 * j)
+        if tema in LAGO:
+            m, scala, (x, z) = LAGO[tema]
+            yield m, (x, PELO, z, 0.0), scala, k
+            k += 1
+        else:
+            for m, scala, g, lontano in CENERE:
+                yield cosa(m, scala, g, lontano, CONCA - SUOLO, gira=g)
+        assert k <= PRIMO_ARREDO + A_TEMA * (t + 1), (tema, k)
 
 
 def in_giro(q, gradi, centro=(0.0, 0.0)):
@@ -353,7 +400,8 @@ def mappa(b, vera, altre):
     modello = lambda k: gm.get(k) or cambia(cambia(gm['AEG361_520'], 'AEG361_520', k), 'AEG361', k[:6])
     # modelli: prima quelli che c'erano (senza Colosseo), poi quelli della torre
     prima = [nome(x) for x in M]
-    M[:] = [x for x in M if not nome(x).startswith('AEG579')] + [modello(k) for k in sorted({z[0][:10] for z in pezzi})]
+    # qualcuno il Colosseo ce l'ha gia'
+    M[:] = [x for x in M if not nome(x).startswith('AEG579')] + [modello(k) for k in sorted({z[0][:10] for z in pezzi} - set(prima))]
     dove = {nome(x): k for k, x in enumerate(M)}
     fissi = sum(not m.startswith('AEG') for m in prima)
     assert len(dove) == len(M) and [nome(x) for x in M[:fissi]] == prima[:fissi]
@@ -618,7 +666,7 @@ def eventi(d, func, m12):
                                i(1001, 0, 1.0), i(2007, 19, 1100)], []]
     # gli altari: come le chiese del gioco (90005919), un'ampolla in piu' e le altre di nuovo piene. Solo a chi lo tocca
     for k, n in enumerate(ALTARI):
-        E[13202648 + k] = [0, [SOLO_QUI, *[i(3, 24, 255, TOCCA, PRIMO_ALTARE + PER_POSTO * k + PER_TIPO * j) for j in range(2)], i(0, 0, (0, 1, 255, 0)),
+        E[13202648 + k] = [0, [SOLO_QUI, i(3, 24, 0, TOCCA, PRIMO_ALTARE + PER_POSTO * k),
                                i(2006, 3, 2, 10000, 905, 305033), i(2004, 86), i(2004, 87), qui(n, 1)], []]
     for k in range(9):
         caduto, arriva, f = 13202600 + k, 13202610 + k, k // 3

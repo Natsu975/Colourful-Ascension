@@ -198,6 +198,8 @@ static SORTE: AtomicU8 = AtomicU8::new(0);
 static PRONTO: AtomicBool = AtomicBool::new(false);
 /// Si sta partendo per una spedizione: da qui il Signore che chiude la Boss Rush non si deve piu' leggere da nessuna parte.
 static IN_PARTENZA: AtomicBool = AtomicBool::new(false);
+/// Le spedizioni fra cui si cercano compagni.
+static CERCATI: Mutex<Vec<u32>> = Mutex::new(vec![]);
 static SCELTA: Mutex<Option<Mia>> = Mutex::new(None);
 /// Il salto c'e': senza, dal bottone dell'arena partirebbe una spedizione normale.
 pub fn pronto() -> bool {
@@ -345,7 +347,8 @@ pub fn dall_arena() -> bool {
 }
 /// Si guarda la lista delle spedizioni: non si sta (piu') partendo, e i nomi si devono leggere tutti.
 pub fn in_lista() {
-    if IN_PARTENZA.swap(false, SeqCst) {
+    // mentre si cerca il gioco rimette in ordine la lista, sotto: non vuol dire che la si guardi
+    if !crate::online::in_corso() && IN_PARTENZA.swap(false, SeqCst) {
         ignoto::metti(&[]);
     }
 }
@@ -353,16 +356,23 @@ pub fn in_lista() {
 /// non si sa ancora.
 fn signori_in_partenza(mia: Option<Mia>, compagni: &[String]) -> Vec<u32> {
     let mio = mia.filter(|m| m.sfida.colosseo && !m.segue).and_then(|m| m.riga);
-    mio.into_iter().chain(compagni.iter().filter_map(|t| t.strip_prefix('b')?.parse().ok())).collect()
+    // la ricerca con altri guarda tutte le spedizioni, e in alto ne fa vedere una: si nascondono tutte
+    let tutti = if mio.is_some() { CERCATI.lock().unwrap().clone() } else { vec![] };
+    mio.into_iter().chain(tutti).chain(compagni.iter().filter_map(|t| t.strip_prefix('b')?.parse().ok())).collect()
 }
 /// La spedizione che sta per partire e' quella dell'arena, o una normale.
-pub fn parte(arena: bool, soli: bool) {
+pub fn parte(arena: bool, soli: bool, cercati: Vec<u32>) {
+    *CERCATI.lock().unwrap() = if arena { cercati } else { vec![] };
     IN_PARTENZA.store(true, SeqCst);
     SOLI.store(soli, SeqCst);
     ULTIMA.store(arena, SeqCst);
     buio::metti(!arena);
     if PARTITA.swap(arena, SeqCst) != arena {
         scrivi(&format!("[motore] prossima spedizione: {}", if arena { "arena" } else { "normale" }));
+    }
+    // subito, non al prossimo giro: la schermata della ricerca legge nome e simbolo una volta sola
+    if arena {
+        ignoto::metti(&signori_in_partenza(*SCELTA.lock().unwrap(), &if soli { vec![] } else { crate::amici::scelte_dei_compagni() }));
     }
 }
 /// Cosa si e' gia' fatto in questa spedizione.
@@ -520,13 +530,13 @@ fn passo(fatto: &mut Fatto) {
     let signore = || sfida.and_then(|s| boss::col_numero(s.boss)).and_then(|v| if let Dove::SuaArena(r) = v.dove { Some(r) } else { None });
     let nascosti = match sfida {
         Some(_) => signore().filter(|_| rush && caduti < quanti).into_iter().collect(),
-        None if IN_PARTENZA.load(SeqCst) || v.spedizione => signori_in_partenza(SCELTA.lock().unwrap().filter(|_| partita), &if SOLI.load(SeqCst) { vec![] } else { crate::amici::scelte_dei_compagni() }),
+        None if IN_PARTENZA.load(SeqCst) || crate::online::in_corso() || v.spedizione => signori_in_partenza(SCELTA.lock().unwrap().filter(|_| partita), &if SOLI.load(SeqCst) { vec![] } else { crate::amici::scelte_dei_compagni() }),
         None => vec![],
     };
     ignoto::metti(&nascosti);
     let da_solo = || sfida.filter(|s| s.colosseo).and_then(|s| boss::col_numero(s.boss)).map(|v| vec![v]);
     let menti: Option<Vec<i32>> = serie.clone().or_else(da_solo).map(|v| {
-        v.iter().filter_map(|v| if let Dove::Colosseo(_, mente, _) = v.dove { Some(mente) } else { None }).chain(evocatori::menti(&v)).chain(guinzaglio::SPIRITI).collect()
+        v.iter().filter_map(|v| if let Dove::Colosseo(_, mente, _) = v.dove { Some(mente) } else { None }).chain(evocatori::menti(&v)).chain(guinzaglio::SPIRITI).chain(crate::invasori::menti()).collect()
     });
     guinzaglio::metti(menti.as_deref(), quanti == boss::NELLA_TORRE);
     crate::mercante::metti(serie.as_ref().filter(|v| v.len() == boss::NELLA_TORRE && fatto.consegnato).map(|v| boss::seme(v)));
@@ -596,6 +606,10 @@ mod prove {
         assert_eq!(signori_in_partenza(mia(true, false, Some(7)), &detti), [7, 12]);
         assert_eq!(signori_in_partenza(mia(false, false, Some(7)), &[]), [0u32; 0]);
         assert_eq!((signori_in_partenza(mia(true, false, None), &detti), signori_in_partenza(None, &[dice(&mia(true, false, Some(4)).unwrap())])), (vec![12], vec![4]));
+        // cercando compagni il gioco guarda tutte le spedizioni: nascoste tutte, ma solo per la Boss Rush
+        *CERCATI.lock().unwrap() = vec![7, 9];
+        assert_eq!((signori_in_partenza(mia(true, false, Some(7)), &[]), signori_in_partenza(mia(false, false, Some(7)), &[])), (vec![7, 7, 9], vec![]));
+        CERCATI.lock().unwrap().clear();
         assert_eq!(fra(&mia(false, true, Some(1)).unwrap(), &["b9".into()]), Some(9));
     }
     /// Gestore finto: testa e due blocchi, uno nella zona comune e uno per conto suo.

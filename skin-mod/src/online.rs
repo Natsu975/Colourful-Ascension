@@ -1,7 +1,7 @@
 //! Scrive nel registro a che punto e' la ricerca dei compagni sui server del gioco: se due persone non si trovano, si vede
 //! dove si ferma. Si guarda e basta: al server non si manda niente e niente cambia.
 use crate::{gioco::*, scrivi};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 
 /// CSQuickMatchingCtrl: a +8 la tabella dei passi (funzione e nome), a +0x40 il passo di adesso.
 const CONTROLLO: usize = 0x2c76bd8;
@@ -35,6 +35,11 @@ fn nome(tabella: usize, passo: usize) -> Option<String> {
     Some(String::from_utf16(&v).ok()?.rsplit_once("STEP_")?.1.to_string())
 }
 static PRIMA: AtomicUsize = AtomicUsize::new(0);
+static IN_CORSO: AtomicBool = AtomicBool::new(false);
+/// Si sta cercando, o partendo, o giocando: tutto tranne "ferma".
+pub fn in_corso() -> bool {
+    IN_CORSO.load(SeqCst)
+}
 /// Il passo di adesso, se e' cambiato. Si chiama a ogni giro del motore.
 pub fn guarda() {
     let c = leggi(leggi(leggi(rva(0x3c046a8)) + 0x68));
@@ -44,6 +49,7 @@ pub fn guarda() {
     let p = leggi(c + 0x40) & 0xffff_ffff;
     if p < QUANTI_PASSI && PRIMA.swap(p, SeqCst) != p {
         let n = nome(leggi(c + 8), p).unwrap_or_default();
+        IN_CORSO.store(!matches!(&n[..], "" | "None"), SeqCst);
         scrivi(&format!("[online] {n}: {}", in_parole(&n)));
     }
 }

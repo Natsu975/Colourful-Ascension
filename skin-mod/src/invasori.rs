@@ -3,8 +3,13 @@
 //! stesso caso su tutti i PC del gruppo.
 use crate::boss::{dado, metti, parte_di, u32_, u64_};
 
-/// Quante volte su cento si viene invasi a ogni salita. ALTO PER PROVA: poi va portato fra 5 e 10.
-pub const SU_CENTO: usize = 50;
+/// In ogni partita si viene invasi almeno una volta, a una salita a caso; alle altre due, tante volte su cento.
+pub const SU_CENTO: usize = 25;
+/// Le menti degli invasori. Nel gioco vedono a 20 metri, cominciano a 15 e tornano al loro posto: sulle scale giravano a vuoto o
+/// rotolavano senza attaccare. `guinzaglio` le scioglie come quelle dei boss.
+pub fn menti() -> impl Iterator<Item = i32> {
+    PERSONAGGI.iter().map(|p| p.0 as i32)
+}
 /// Due posti per ognuna delle tre salite, e i segnaposto dei loro interruttori negli eventi.
 const POSTI: [u32; 6] = [13200840, 13200841, 13200842, 13200843, 13200844, 13200845];
 const SEGNI: [u32; 6] = [990000011, 990000012, 990000013, 990000014, 990000015, 990000016];
@@ -22,16 +27,16 @@ const PERSONAGGI: [(u32, [(u32, u32); 6]); 8] = [
     (600030600, [(600030610, 30600), (600030630, 30601), (600030640, 30602), (600030650, 30603), (600030660, 30604), (600030670, 30605)]),
     (600030700, [(600030710, 30700), (600030730, 30702), (600030740, 30703), (600030750, 30704), (600030760, 30705), (600030770, 30706)]),
 ];
-/// Chi invade a ogni salita: nessuno, uno o due, mai lo stesso personaggio insieme.
+/// Chi invade a ogni salita: nessuno, uno o due. In una partita mai due volte lo stesso personaggio, e il vestito e' a caso.
 pub type Invasioni = [Vec<(usize, usize)>; 3];
 pub fn decidi(seme: u64) -> Invasioni {
     let mut d = dado(seme ^ 0x1a5e);
-    [(); 3].map(|_| {
+    let sicura = d(3);
+    let mut restano: Vec<usize> = (0..PERSONAGGI.len()).collect();
+    std::array::from_fn(|salita| {
         // si tira sempre tutto: cambiando quante volte succede non cambiano gli altri
-        let (si, quanti) = (d(100) < SU_CENTO, 1 + d(2));
-        let primo = d(PERSONAGGI.len());
-        let secondo = (primo + 1 + d(PERSONAGGI.len() - 1)) % PERSONAGGI.len();
-        let chi = [(primo, d(6)), (secondo, d(6))];
+        let (si, quanti) = (d(100) < SU_CENTO || salita == sicura, 1 + d(2));
+        let chi = [(); 2].map(|_| (restano.swap_remove(d(restano.len())), d(6)));
         chi[..if si { quanti } else { 0 }].to_vec()
     })
 }
@@ -65,7 +70,14 @@ pub mod prove {
         assert_eq!(v, (0..4000).map(|k| decidi(k * 7919 + 3)).collect::<Vec<_>>());
         let tutte: Vec<_> = v.iter().flatten().collect();
         let quante = |n: usize| tutte.iter().filter(|x| x.len() == n).count() as f32 / tutte.len() as f32;
-        let atteso = SU_CENTO as f32 / 100.0;
+        let atteso = (1.0 + 2.0 * SU_CENTO as f32 / 100.0) / 3.0;
+        for x in &v {
+            let mut chi: Vec<_> = x.iter().flatten().map(|c| c.0).collect();
+            let quanti = chi.len();
+            chi.sort();
+            chi.dedup();
+            assert!(quanti > 0 && chi.len() == quanti, "{x:?}");
+        }
         assert!((quante(0) - (1.0 - atteso)).abs() < 0.03 && (quante(1) - atteso / 2.0).abs() < 0.03 && (quante(2) - atteso / 2.0).abs() < 0.03, "{} {} {}", quante(0), quante(1), quante(2));
         assert!(tutte.iter().all(|x| x.len() < 2 || x[0].0 != x[1].0));
         // prima o poi arrivano tutti

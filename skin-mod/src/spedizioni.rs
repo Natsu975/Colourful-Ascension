@@ -300,6 +300,7 @@ unsafe fn parti(d: usize) {
             f::<unsafe extern "system" fn(usize, usize, *const u32)>(0x1ddb90)(v, leggi(v + 0x10), b);
         }
     }
+    *CERCATI.lock().unwrap() = bersagli.clone();
     scrivi(&format!("[arena] avvio della spedizione, bersagli {bersagli:?}, da soli {}, in squadra {}", da_solo(), in_squadra()));
     NOSTRO.store(match compagno::parte() {
         _ if !finto => ARENA,
@@ -311,7 +312,7 @@ unsafe fn parti(d: usize) {
 }
 /// Da alzare quando cambiano gli eventi, gli interruttori o i boss dell'arena: versioni diverse non si devono incontrare. Cercando
 /// ci pensa la password, in squadra `amici::versioni_diverse`.
-pub const VERSIONE: u8 = 12;
+pub const VERSIONE: u8 = 13;
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
 /// Chi fa il Boss Rush non incontra chi fa l'arena. Maiuscole e spazi ai lati non contano: due amici che la scrivono un po' diversa si trovano lo stesso.
 fn password_arena(p: &[u16], rush: bool) -> [u16; 9] {
@@ -437,6 +438,8 @@ unsafe extern "system" fn sorteggio(caso: usize, da: i32, a: i32) -> i32 {
 /// Di chi e' l'avvio in corso: del bottone del gioco o del nostro, da soli o col compagno di prova. Con `SOLO_PRONTO` il capo
 /// della squadra di prova e' lui: qui e' come aver premuto il "Pronto" del gioco.
 static NOSTRO: AtomicU8 = AtomicU8::new(DEL_GIOCO);
+/// Le spedizioni passate al gioco dal nostro bottone.
+static CERCATI: Mutex<Vec<u32>> = Mutex::new(vec![]);
 const DEL_GIOCO: u8 = 0;
 const ARENA: u8 = 1;
 const COL_COMPAGNO: u8 = 2;
@@ -445,7 +448,7 @@ const SOLO_PRONTO: u8 = 3;
 unsafe extern "system" fn avvio(a: usize, b: usize) -> usize {
     let chi = NOSTRO.load(SeqCst);
     compagno::avvio(chi >= COL_COMPAGNO);
-    crate::motore::parte(matches!(chi, ARENA | COL_COMPAGNO), chi < COL_COMPAGNO && soli(APERTA.load(SeqCst)));
+    crate::motore::parte(matches!(chi, ARENA | COL_COMPAGNO), chi < COL_COMPAGNO && soli(APERTA.load(SeqCst)), CERCATI.lock().unwrap().clone());
     f::<unsafe extern "system" fn(usize, usize) -> usize>(0x7e8da0)(a, b)
 }
 /// La schermata delle spedizioni disegnata per ultima: vale solo mentre e' lei a chiamare.

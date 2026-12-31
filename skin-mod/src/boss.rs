@@ -365,47 +365,34 @@ fn mappa_rush(m: &mut [u8], serie: &[&Voce]) -> Option<()> {
     }
     Some(())
 }
-/// Dove cominciano i numeri delle cose a tema nella torre (crea_torre.py): cento per tema, trentatre' per piano.
+/// Dove cominciano i numeri delle cose a tema nella torre (crea_torre.py): cento per tema, tutte messe al primo piano.
 const PRIMO_ARREDO: u32 = 13204000;
-const A_PIANO: usize = 33;
+/// Per portarle a un altro piano: quanto piu' su, e di quanti gradi e' girata la sua porta d'ingresso da quella del primo.
+const PIANI: [(f32, f32); 3] = [(0.0, 0.0), (31.09, 72.0), (62.09, 0.0)];
 const SOTTO_TERRA: f32 = -3000.0;
-/// Di ogni piano restano le cose del suo tema; tutte le altre vanno sotto terra. Dice quante ne sono rimaste.
+/// Le cose dei tre temi vanno ognuna al suo piano; tutte le altre sotto terra. Dice quante ne sono rimaste.
 fn arreda(m: &mut [u8], temi_piani: &[usize]) -> Option<usize> {
     let mut restano = 0;
     for o in sezione(m, "PARTS_PARAM_ST")? {
         let chi = u64_(m, o + 0x60).and_then(|e| u32_(m, o + e))?;
         let Some(n) = chi.checked_sub(PRIMO_ARREDO).map(|n| n as usize).filter(|n| *n < 100 * temi().0.len()) else { continue };
-        if temi_piani.get(n % 100 / A_PIANO) == Some(&(n / 100)) {
-            restano += 1;
-        } else {
+        let Some((su, gradi)) = temi_piani.iter().position(|t| *t == n / 100).and_then(|p| PIANI.get(p)) else {
             metti(m, o + 36, SOTTO_TERRA.to_bits())?;
+            continue;
+        };
+        let v = |k| u32_(m, o + k).map(f32::from_bits);
+        let (x, y, z, giro, (sin, cos)) = (v(32)?, v(36)?, v(40)?, v(48)?, gradi.to_radians().sin_cos());
+        for (k, n) in [(32, x * cos + z * sin), (36, y + su), (40, z * cos - x * sin), (48, giro + gradi)] {
+            metti(m, o + k, n.to_bits())?;
         }
+        restano += 1;
     }
     Some(restano)
 }
-/// I due altari dove si prende un'ampolla (crea_torre.py): in ogni posto c'e' una chiesa e una guglia, cinquanta numeri l'una.
+/// Le due chiese dove si prende un'ampolla (crea_torre.py), cento numeri l'una.
 const PRIMO_ALTARE: u32 = 13203400;
-const A_ALTARE: usize = 50;
+const A_ALTARE: usize = 100;
 const ALTARI: usize = 2;
-/// Se in ognuno dei due posti c'e' la guglia (1) o la chiesa (0). Lo stesso caso per tutto il gruppo.
-fn guglie(seme: u64) -> [usize; ALTARI] {
-    let mut d = dado(seme ^ 0xa17a);
-    [(); ALTARI].map(|_| d(2))
-}
-/// In ogni posto ne resta uno, l'altro va sotto terra. Dice quante cose sono rimaste.
-fn altari(m: &mut [u8], quali: [usize; ALTARI]) -> Option<usize> {
-    let mut restano = 0;
-    for o in sezione(m, "PARTS_PARAM_ST")? {
-        let chi = u64_(m, o + 0x60).and_then(|e| u32_(m, o + e))?;
-        let Some(n) = chi.checked_sub(PRIMO_ALTARE).map(|n| n as usize / A_ALTARE).filter(|n| *n < 2 * ALTARI) else { continue };
-        if quali[n / 2] == n % 2 {
-            restano += 1;
-        } else {
-            metti(m, o + 36, SOTTO_TERRA.to_bits())?;
-        }
-    }
-    Some(restano)
-}
 /// Gli eventi del Boss Rush coi nomi dei suoi boss, coi premi, e nella torre con gli invasori.
 fn eventi_rush(d: &mut [u8], serie: &[&Voce], invasioni: &[(u32, u32)]) -> Option<()> {
     let (l_arg, o_arg) = (u64_(d, 16 + 8 * 12)?, u64_(d, 16 + 8 * 13)?);
@@ -507,13 +494,12 @@ fn rush_in_cartella(mod_: &Path, modelli: &Path, serie: &[&Voce]) -> Result<bool
     let da = modelli.join(if torre { "torre" } else { "rush" });
     let piani = temi_dei_piani(serie);
     let (mut cose, mut gregari) = (0, 0);
-    let (invasioni, guglie) = (invasori::decidi(seme(serie)), guglie(seme(serie)));
+    let invasioni = invasori::decidi(seme(serie));
     let a = cambia(&da.join(MAPPA), &mod_.join("map/mapstudio").join(MAPPA), |m| {
         mappa_rush(m, serie)?;
         cose = if torre { arreda(m, &piani)? } else { 0 };
         gregari = if torre { evocatori::mappa(m, serie, &BOSS_RUSH)? } else { 0 };
         if torre {
-            altari(m, guglie).filter(|n| *n > 0)?;
             invasori::mappa(m, &invasioni)?;
         }
         Some(())
@@ -522,7 +508,7 @@ fn rush_in_cartella(mod_: &Path, modelli: &Path, serie: &[&Voce]) -> Result<bool
     let b = cambia(&da.join(EVENTI), &mod_.join("event").join(EVENTI), |d| eventi_rush(d, serie, &segni).and_then(|_| evocatori::eventi(d, serie, &BOSS_RUSH))).map_err(|e| format!("eventi: {e}"))?;
     let c = reti(mod_, &if torre { da } else { modelli.join("solo") }).map_err(|e| format!("reti: {e}"))?;
     if torre {
-        scrivi(&format!("[boss] Boss Rush nella torre: piani {:?}, {cose} oggetti a tema, {gregari} gregari, altari {:?}, invasori sulle scale {:?}", piani.iter().map(|t| temi().0[*t]).collect::<Vec<_>>(), guglie.map(|g| ["chiesa", "guglia"][g]), invasioni.each_ref().map(|v| v.len())));
+        scrivi(&format!("[boss] Boss Rush nella torre: piani {:?}, {cose} oggetti a tema, {gregari} gregari, invasori sulle scale {:?}", piani.iter().map(|t| temi().0[*t]).collect::<Vec<_>>(), invasioni.each_ref().map(|v| v.len())));
     }
     Ok(a || b || c)
 }
@@ -591,14 +577,6 @@ mod prove {
         }
         assert_eq!((cerca(902500300).unwrap().numero < 215, cerca(907500000).unwrap().numero), (true, 255));
         assert!(cerca(1).is_none() && a_caso(1) == 0 && (0..200).map(|_| a_caso(5)).max() == Some(4));
-    }
-    /// Chiese e guglie escono tutte e due, in tutti e due i posti.
-    #[test]
-    fn altari_a_caso() {
-        let v: Vec<_> = (0..400).map(|k| guglie(k * 104_729 + 11)).collect();
-        for q in [[0, 0], [0, 1], [1, 0], [1, 1]] {
-            assert!((60..140).contains(&v.iter().filter(|x| **x == q).count()), "{q:?}");
-        }
     }
     fn w16(d: &mut Vec<u8>, t: &str) {
         t.encode_utf16().chain([0]).for_each(|c| d.extend(c.to_le_bytes()));
@@ -749,7 +727,8 @@ mod prove {
     fn torre_varia() {
         let (nomi, di) = temi();
         assert_eq!(nomi[..], ["fuoco", "sacro", "cristallo", "morte", "natura", "guerra", "fulmine"]);
-        assert!(include_str!("../../strumenti/crea_torre.py").contains("PRIMO_ARREDO, A_TEMA, A_PIANO = 13204000, 100, 33"));
+        assert!(include_str!("../../strumenti/crea_torre.py").contains("PRIMO_ARREDO, A_TEMA = 13204000, 100\n"));
+        assert!(include_str!("../../strumenti/crea_torre.py").contains("\nPIANI = (0.0, 31.09, 62.09)\n") && include_str!("../../strumenti/crea_torre.py").contains("ENTRA = (120, -168, 120), (-60, 12, -60)\n"));
         // ogni boss che puo' uscire ha un tema, uno solo
         assert!(candidati().iter().all(|c| di.iter().filter(|t| t.0 == c.voce.id).count() == 1) && di.len() == candidati().iter().map(|c| c.voce.id).collect::<std::collections::HashSet<_>>().len());
         let (mut a_tema, mut visti, mut per_posto) = (0usize, std::collections::HashSet::new(), vec![std::collections::HashMap::<u32, usize>::new(); NELLA_TORRE]);
@@ -892,30 +871,29 @@ mod prove {
                 // di ogni piano si vedono solo le cose del suo tema, e ce n'e' abbastanza
                 let m = leggi("map/mapstudio", MAPPA);
                 let piani = temi_dei_piani(sei);
-                let (mut viste, mut di_altare) = ([0; 3], [0; 2 * ALTARI]);
-                let quali = guglie(seme(sei));
+                let (mut viste, mut di_altare) = ([0; 3], [0; ALTARI]);
                 for o in sezione(&m, "PARTS_PARAM_ST").unwrap() {
                     let n = u32_(&m, o + u64_(&m, o + 0x60).unwrap()).unwrap();
-                    let y = f32::from_bits(u32_(&m, o + 36).unwrap());
+                    let [x, y, z] = [32, 36, 40].map(|k| f32::from_bits(u32_(&m, o + k).unwrap()));
                     if let Some(n) = n.checked_sub(PRIMO_ARREDO).map(|n| n as usize).filter(|n| *n < 700) {
-                        let piano = n % 100 / A_PIANO;
-                        assert_eq!(y > -100.0, piani[piano] == n / 100);
-                        if y > -100.0 {
-                            // tutto coi piedi per terra
-                            assert!((-3.0..2.0).contains(&(y - 31.0 * piano as f32)), "{n} {y}");
+                        let piano = piani.iter().position(|t| *t == n / 100);
+                        assert_eq!(y > -100.0, piano.is_some());
+                        if let Some(piano) = piano {
+                            // coi piedi per terra, o appese al muro; e mai davanti alle due porte, che stanno una di fronte all'altra
+                            assert!((-3.0..11.0).contains(&(y - PIANI[piano].0)), "{n} {y}");
+                            let (lontano, dalla_porta) = (x.hypot(z), (x.atan2(z).to_degrees() + 60.0 - PIANI[piano].1).rem_euclid(180.0));
+                            assert!(lontano < 36.0 && (lontano < 28.5 || (25.0..155.0).contains(&dalla_porta)), "{n} {lontano} {dalla_porta}");
                             viste[piano] += 1;
                         }
-                    } else if let Some(n) = n.checked_sub(PRIMO_ALTARE).map(|n| n as usize / A_ALTARE).filter(|n| *n < 2 * ALTARI) {
-                        // un altare per posto, coi piedi per terra
-                        assert_eq!(y > -100.0, quali[n / 2] == n % 2);
+                    } else if let Some(n) = n.checked_sub(PRIMO_ALTARE).map(|n| n as usize / A_ALTARE).filter(|n| *n < ALTARI) {
                         di_altare[n] += 1;
-                        assert!(y < -100.0 || (31.0..34.0).contains(&(y - 31.0 * (n / 2) as f32)), "{n} {y}");
+                        assert!((31.0..34.0).contains(&(y - 31.0 * n as f32)), "{n} {y}");
                     } else {
                         assert!(y > -300.0);
                     }
                 }
-                assert!(viste.iter().all(|n| *n >= 20), "{viste:?}");
-                assert_eq!(di_altare, [9; 2 * ALTARI]);
+                assert!(viste.iter().all(|n| *n >= 70), "{viste:?}");
+                assert_eq!(di_altare, [9; ALTARI]);
                 // e le torce sono accese: 0 a 0x1c dei loro dati, non -1
                 let torce: Vec<_> = sezione(&m, "PARTS_PARAM_ST").unwrap().into_iter().filter(|o| parola(&m, o + u64_(&m, *o).unwrap()).unwrap().starts_with("AEG361_532")).collect();
                 assert!(torce.len() > 50 && torce.iter().all(|o| u32_(&m, o + u64_(&m, o + 0x68).unwrap() + 0x1c).unwrap() & 0xffff == 0));

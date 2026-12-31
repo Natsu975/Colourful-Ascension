@@ -263,6 +263,17 @@ fn prepara_colore() {
     let c = principale().map_or(0, |c| u32::from_be_bytes([255, c[0], c[1], c[2]]));
     PRONTO.store(c, SeqCst);
 }
+/// Tinte che dicono la rarita' di un oggetto: caselle piccole dell'inventario, schede, negozio e avvisi. Non prendono mai il colore
+/// dell'interfaccia; quelle delle caselle piccole, spente nel gioco, si marcano un po' per non confonderle con lo sfondo.
+const RARITA: [(Rgb, Rgb); 14] = [
+    ([0x3d, 0x52, 0x64], [0x24, 0x5a, 0x96]), ([0x6c, 0x82, 0xa5], [0x4f, 0x92, 0xe6]), // blu
+    ([0x4f, 0x3d, 0x66], [0x62, 0x2a, 0xa0]), ([0x9e, 0x7b, 0xb5], [0xb8, 0x5c, 0xf4]), // viola
+    ([0x6c, 0x4f, 0x33], [0x90, 0x60, 0x14]), ([0xbf, 0xa5, 0x6e], [0xec, 0xb8, 0x3c]), // oro
+    ([0x71, 0x33, 0x33], [0x92, 0x20, 0x20]), ([0xb7, 0x76, 0x6e], [0xe4, 0x50, 0x40]), // rosso
+    ([0x1c, 0x3b, 0x4d], [0x1c, 0x3b, 0x4d]), ([0x4d, 0x26, 0x54], [0x4d, 0x26, 0x54]), // schede degli oggetti
+    ([0x3d, 0x76, 0xa5], [0x3d, 0x76, 0xa5]), ([0x78, 0x4a, 0xb0], [0x78, 0x4a, 0xb0]), // negozio
+    ([0x2c, 0x61, 0x87], [0x2c, 0x61, 0x87]), ([0x48, 0x1f, 0x78], [0x48, 0x1f, 0x78]), // avvisi in partita
+];
 /// Molte schermate usano immagini bianche con una tinta blu scritta nel file: la si cambia mentre viene letta.
 type Leggi = unsafe extern "system" fn(usize, *mut [f32; 8]) -> usize;
 unsafe fn cambia_tinta(t: *mut [f32; 8]) {
@@ -270,6 +281,13 @@ unsafe fn cambia_tinta(t: *mut [f32; 8]) {
     for (i, v) in (*t).chunks_exact_mut(4).enumerate() {
         // sopra 1 la tinta schiarisce, e la somma puo' essere in ottavi di byte
         let piena = v[0].max(v[1]).max(v[2]);
+        let scritta = [v[0], v[1], v[2]].map(|x| (x * 255.0).round().clamp(0.0, 255.0) as u8);
+        if let Some((_, sua)) = RARITA.iter().find(|x| i == 0 && x.0 == scritta) {
+            if PRONTO.load(SeqCst) >> 24 != 0 {
+                v.iter_mut().zip(sua).for_each(|(v, x)| *v = *x as f32 / 255.0);
+            }
+            continue;
+        }
         if v[..3].iter().any(|x| *x < 0.0) || piena <= 0.0 || v[2] <= v[0] {
             continue;
         }
@@ -594,6 +612,21 @@ mod prove {
         for (i, a) in z.iter().enumerate() {
             assert_eq!((a[2] - a[0], a[3] - a[1]), (392, 356), "riquadro {i}");
             assert!(z[..i].iter().all(|b| a != b));
+        }
+    }
+    /// La chiave viola resta viola anche nella casella piccola, e l'oro oro, con qualunque interfaccia.
+    #[test]
+    fn rarita_nelle_caselle() {
+        PRONTO.store(0xffd91f1a, SeqCst);
+        for (scritta, sua) in RARITA {
+            // il gioco scrive la tinta in duecentocinquantaseiesimi
+            let [r, g, b] = scritta.map(|x| (x as f32 * 256.0 / 255.0).round() / 256.0);
+            let mut t = [r, g, b, 1.0, 0.0, 0.0, 0.0, 0.0];
+            unsafe { cambia_tinta(&mut t) };
+            assert_eq!([t[0], t[1], t[2]].map(|x| (x * 255.0).round() as u8), sua);
+            let tinta = |c: Rgb| crate::colore::in_hsv(c).0;
+            let d = (tinta(scritta) - tinta(sua)).abs();
+            assert!(d.min(1.0 - d) < 0.05, "{scritta:?} {sua:?}");
         }
     }
     #[test]

@@ -1,0 +1,198 @@
+//! Avvia Elden Ring Nightreign con la mod. Nessun altro programma serve: niente me3.
+//! Senza niente: normale. `--boss`: col pacchetto di boss e armi. `--seamless`: la riserva. `--collegamento`: fa i collegamenti.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+mod gioco;
+mod collegamento;
+use std::{fs, path::{Path, PathBuf}};
+use windows::{core::{w, HSTRING}, Win32::UI::WindowsAndMessaging::*};
+
+const SALVATAGGIO: &str = "NR0000.ca2";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Modo {
+    Normale,
+    Boss,
+    Seamless,
+}
+
+/// Cosa dire alla libreria. Senza il file del server e le sue impostazioni non si va mai in linea: finirebbe su quello ufficiale.
+fn cosa_caricare(d: &Path, gioco: &Path, modo: Modo) -> Result<String, String> {
+    let (libreria, mod_) = (d.join("skin/dll/skin_personalizzate.dll"), d.join("skin/mod"));
+    if !libreria.is_file() || !mod_.is_dir() {
+        return Err("Mancano dei file della mod: riapri l'installatore.".into());
+    }
+    let mut t = String::new();
+    let mut metti = |nome: &str, v: &dyn std::fmt::Display| t += &format!("{nome}={v}\n");
+    metti("salvataggio", &SALVATAGGIO);
+    if modo == Modo::Seamless {
+        let nrsc = [d.join("seamless/SeamlessCoop/nrsc.dll"), gioco.with_file_name("SeamlessCoop").join("nrsc.dll")].into_iter().find(|p| p.is_file())
+            .ok_or("Manca Seamless Co-op: metti la sua cartella SeamlessCoop dentro \"seamless\".")?;
+        metti("estensione", &"co2");
+        metti("dll", &nrsc.display());
+    } else if d.join("server/cl_server_redirector.dll").is_file() && d.join("server/cl_server_redirector.ini").is_file() {
+        metti("rete", &1);
+        metti("dll", &d.join("server/cl_server_redirector.dll").display());
+    }
+    metti("dll_mod", &libreria.display());
+    metti("file", &mod_.display());
+    if modo == Modo::Boss {
+        let p = d.join("boss e armi/mod");
+        if !p.is_dir() {
+            return Err("Manca la cartella \"boss e armi\".".into());
+        }
+        metti("file", &p.display());
+    }
+    metti("cache", &d.join("skin/cache").display());
+    metti("registro", &d.join("avvio.log").display());
+    Ok(t)
+}
+
+fn messaggio(t: &str, stile: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    unsafe { MessageBoxW(None, &HSTRING::from(t), w!("Colourful Ascension"), stile | MB_SETFOREGROUND) }
+}
+
+fn gioca(d: &Path, modo: Modo) -> Result<(), String> {
+    let exe = match gioco::trova(d) {
+        Some(x) => x,
+        None => {
+            messaggio("Non trovo Elden Ring Nightreign.\n\nPremi OK e indicami il file nightreign.exe: di solito e' nella cartella Game del gioco.", MB_ICONINFORMATION);
+            let Some(x) = gioco::chiedi() else { return Ok(()) };
+            let _ = fs::write(d.join("gioco.txt"), x.display().to_string());
+            x
+        }
+    };
+    let testo = cosa_caricare(d, &exe, modo)?;
+    if gioco::gia_aperto() {
+        return Err("Il gioco e' gia' aperto.".into());
+    }
+    if !gioco::steam_pronto() {
+        gioco::apri_steam();
+        while !gioco::steam_pronto() {
+            if messaggio("Steam e' chiuso: lo sto aprendo.\n\nQuando sei entrato premi OK.", MB_OKCANCEL | MB_ICONINFORMATION) != IDOK {
+                return Ok(());
+            }
+        }
+    }
+    gioco::avvia(&exe, &d.join("skin/dll/avvio.dll"), &testo).map_err(|e| match fs::read_to_string(d.join("avvio.log")).ok().and_then(|t| Some(t.lines().rfind(|r| r.contains("non parte"))?.to_string())) {
+        Some(r) => format!("{e}\n\n{}", r.trim()),
+        None => e,
+    })
+}
+
+fn main() {
+    let d: PathBuf = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
+    let modo = match std::env::args().nth(1).as_deref() {
+        Some("--collegamento") => std::process::exit(!collegamento::fai(&d) as i32),
+        Some("--boss") => Modo::Boss,
+        Some("--seamless") => Modo::Seamless,
+        _ => Modo::Normale,
+    };
+    let _ = fs::remove_file(d.join("avvio.log"));
+    if let Err(e) = gioca(&d, modo) {
+        messaggio(&e, MB_ICONERROR);
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+
+    fn cartella(nome: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("prova-gioca-{nome}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for x in ["skin/dll", "skin/mod", "server", "gioco", "dati/Nightreign/1"] {
+            fs::create_dir_all(d.join(x)).unwrap();
+        }
+        fs::write(d.join("skin/dll/skin_personalizzate.dll"), b"").unwrap();
+        d
+    }
+
+    #[test]
+    fn mai_sul_server_ufficiale() {
+        let d = cartella("rete");
+        let g = d.join("gioco/nightreign.exe");
+        let t = |m| cosa_caricare(&d, &g, m);
+        assert!(!t(Modo::Normale).unwrap().contains("rete=") && t(Modo::Seamless).is_err() && t(Modo::Boss).is_err());
+        fs::write(d.join("server/cl_server_redirector.dll"), b"").unwrap();
+        assert!(!t(Modo::Normale).unwrap().contains("rete="), "senza impostazioni non si sa dove va");
+        fs::write(d.join("server/cl_server_redirector.ini"), b"").unwrap();
+        let n = t(Modo::Normale).unwrap();
+        // il server prima della mod, come faceva il profilo
+        assert!(n.contains("rete=1\n") && n.find("redirector").unwrap() < n.find("dll_mod").unwrap());
+        fs::create_dir_all(d.join("gioco/SeamlessCoop")).unwrap();
+        fs::write(d.join("gioco/SeamlessCoop/nrsc.dll"), b"").unwrap();
+        let s = t(Modo::Seamless).unwrap();
+        assert!(s.contains("nrsc.dll") && s.contains("estensione=co2") && !s.contains("rete=") && !s.contains("redirector"));
+        fs::create_dir_all(d.join("boss e armi/mod")).unwrap();
+        assert_eq!(t(Modo::Boss).unwrap().matches("\nfile=").count(), 2);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Tutto il giro su un gioco finto. Servono CA_AVVIO_DLL (avvio.dll) e CA_FINTO (gli esempi compilati di ../avvio).
+    #[test]
+    #[ignore]
+    fn giro_intero() {
+        let v = |k: &str| PathBuf::from(std::env::var_os(k).expect(k));
+        let (d, finto) = (cartella("giro"), v("CA_FINTO"));
+        let g = d.join("gioco/nightreign.exe");
+        fs::copy(finto.join("finto.exe"), &g).unwrap();
+        fs::copy(finto.join("steam_api64.dll"), d.join("gioco/steam_api64.dll")).unwrap();
+        let sl2 = d.join("dati/Nightreign/1/NR0000.sl2");
+        fs::write(&sl2, "originale").unwrap();
+        std::env::set_var("APPDATA", d.join("dati"));
+        std::env::set_var("CA_PROVA", "1");
+        let base = format!("salvataggio={SALVATAGGIO}\nfile={}\nregistro={}\n", d.join("skin/mod").display(), d.join("avvio.log").display());
+        let aspetta = |p: &Path| (0..100).any(|_| p.exists() || { std::thread::sleep(std::time::Duration::from_millis(100)); false });
+        let registro = || fs::read_to_string(d.join("avvio.log")).unwrap_or_default();
+
+        // parte, e il salvataggio vero non si tocca
+        gioco::avvia(&g, &v("CA_AVVIO_DLL"), &base).unwrap_or_else(|e| panic!("{e}\n{}", registro()));
+        assert!(aspetta(&d.join("gioco/esito.txt")), "{}", registro());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(fs::read_to_string(d.join("gioco/esito.txt")).unwrap(), "originale|2622380");
+        assert_eq!(fs::read_to_string(&sl2).unwrap(), "originale");
+        assert!(registro().contains("fermato chi voleva cambiare il salvataggio"));
+
+        // una libreria che manca, o un gioco diverso da quello atteso: ci si ferma prima della rete
+        fs::remove_file(d.join("gioco/esito.txt")).unwrap();
+        let _ = gioco::avvia(&g, &v("CA_AVVIO_DLL"), &format!("{base}dll={}\n", d.join("manca.dll").display()));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!d.join("gioco/esito.txt").exists() && registro().contains("manca.dll"), "{}", registro());
+        std::env::set_var("CA_PROVA_STEAM", "1");
+        gioco::avvia(&g, &v("CA_AVVIO_DLL"), &base).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(d.join("gioco/esito.txt").exists() && !d.join("gioco/oltre.txt").exists() && registro().contains("non parte"), "{}", registro());
+        // impostazioni sbagliate: errore subito, niente gioco a meta'
+        assert!(gioco::avvia(&g, &v("CA_AVVIO_DLL"), "salvataggio=NR0000.sl2\n").is_err());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Sul PC di chi compila, col gioco installato: lo trova, e dice se Steam e' pronto. Non apre niente.
+    #[test]
+    #[ignore]
+    fn gioco_vero() {
+        let g = gioco::trova(&std::env::temp_dir()).expect("gioco non trovato");
+        println!("{} | Steam pronto: {} | gioco aperto: {}", g.display(), gioco::steam_pronto(), gioco::gia_aperto());
+        assert!(g.ends_with("Game/nightreign.exe"));
+    }
+
+    #[test]
+    fn librerie_di_steam() {
+        let t = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Giochi è\"\n\t}\n}";
+        assert_eq!(gioco::valori(t, "path"), ["C:\\Program Files (x86)\\Steam", "D:\\Giochi è"]);
+        assert_eq!(gioco::valori("\"installdir\"\t\t\"ELDEN RING NIGHTREIGN\"", "installdir"), ["ELDEN RING NIGHTREIGN"]);
+    }
+
+    #[test]
+    fn collegamenti() {
+        let d = cartella("collegamenti");
+        fs::write(d.join("gioco/x.exe"), b"").unwrap();
+        let l = d.join("Prova è.lnk");
+        assert!(collegamento::uno(&l, &d.join("gioco/x.exe"), "--boss", &d.join("gioco/x.exe")));
+        let b = fs::read(&l).unwrap();
+        let due: Vec<u8> = "--boss".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(b.windows(due.len()).any(|x| x == due));
+        fs::remove_dir_all(d).unwrap();
+    }
+}

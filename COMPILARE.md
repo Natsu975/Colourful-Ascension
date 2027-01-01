@@ -4,8 +4,10 @@ Serve Rust per Windows (`x86_64-pc-windows-msvc`). Per gli strumenti servono Pyt
 
 ## Cosa c'è
 
-- `skin-mod/`: la mod (DLL caricata da me3, funzione iniziale `skin_init`)
+- `skin-mod/`: la mod (DLL, funzione iniziale `skin_init`)
 - `installatore/`: l'installatore da doppio clic
+- `installatore/gioca/`: `Gioca.exe`, che trova il gioco, lo avvia fermo e ci mette la libreria
+- `installatore/avvio/`: `avvio.dll`, la libreria: file della mod, salvataggio a parte, rete. Viene da me3 0.14.0 (MIT), ridotto a Nightreign
 - `strumenti/`: gli script che generano la schermata dei colori e le zone delle texture
 
 ## La mod
@@ -23,9 +25,11 @@ Il risultato è `target/release/skin_personalizzate.dll`.
 Incorpora dei file che qui non ci sono, perché derivano dal gioco o sono di altri autori. Prima di compilarlo mettili in `installatore/dati/`:
 
 - `skin_personalizzate.dll`: compilata qui sopra
+- `avvio.dll` e `gioca.exe`: `cargo build --release` in `avvio/` e in `gioca/`
 - `01_071_SkinEditor.gfx`: generata con `strumenti/crea_gfx.py` dal file `01_070_CommandList.gfx` del gioco
 - `salto/`: i quattro file dell'arena, creati con `strumenti/crea_salto_arena.py` (all'inizio dello script c'è come si usa)
 - `colosseo/`: i modelli dell'arena (`solo/`) e del Boss Rush (`rush/`), e i dialoghi col mercante, creati con `strumenti/crea_boss_rush.py`; poi la torre (`torre/`, e quattro file in più in `solo/`), creata con `strumenti/crea_torre.py`
+- `statua/`: la statua del drago nel campo di prova (oggetto, texture, urti e mappa della Tavola Rotonda), creata con `strumenti/statua/porta.py`; le impostazioni sono in `strumenti/statua/impostazioni/`
 
 `strumenti/boss_rush.txt` è già nel progetto: si rifà con `strumenti/crea_gruppi_rush.py` solo se cambia il catalogo.
 
@@ -37,12 +41,14 @@ cargo test
 cargo build --release
 ```
 
-Il risultato è `target/release/colourful-ascension.exe`. `build.rs` comprime da solo la dll (LZMS di Windows, si riapre durante l'installazione): così lo zip della release resta sotto i 10 MB.
+Il risultato è `target/release/colourful-ascension.exe`. `build.rs` comprime da solo dll e programma (LZMS di Windows, si riaprono durante l'installazione): così lo zip della release resta sotto i 10 MB.
+
+Il giro completo dell'avvio si prova su un gioco finto: in `avvio/` `cargo build --release --lib --examples`, poi in `gioca/` `cargo test --release -- --include-ignored` con `CA_AVVIO_DLL` (la dll) e `CA_FINTO` (la cartella `examples` compilata).
 
 ## Pubblicare una release
 
 - L'etichetta è la versione scritta in `installatore/Cargo.toml` (es. `v1.11.0`): la legge l'aggiornamento automatico.
-- Compila con `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=<cartella .cargo>=cargo`: se no nella dll resta il nome utente di chi compila.
+- Compila con `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=<cartella .cargo>=cargo`: anche in `avvio/` e `gioca/`, se no nei file resta il nome utente di chi compila.
 - Rinomina il programma in `Colourful Ascension.exe` e mettilo, da solo, in `Colourful.Ascension.zip`: è l'unico file da allegare.
 - Chi aggiorna da una versione vecchia tiene il nome del file che ha già.
 

@@ -1,0 +1,56 @@
+# La libreria che entra nel gioco al posto di me3: file della mod, salvataggio a parte, rete, Arxan.
+# Viene da me3-mod-host 0.14.0 (https://github.com/garyttierney/me3, MIT OR Apache-2.0), ridotto a Nightreign.
+[package]
+name = "avvio"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.23.1"
+closure-ffi = { version = "5.0", features = ["std", "tuple_trait"] }
+dearxan = "0.5.7"
+eyre = "0.6"
+from-singleton = "3"
+indexmap = "2.14.0"
+libloading = "0.9.1"
+me3-binary-analysis = { git = "https://github.com/garyttierney/me3", tag = "v0.14.0" }
+me3-mod-host-assets = { git = "https://github.com/garyttierney/me3", tag = "v0.14.0" }
+me3-mod-host-types = { git = "https://github.com/garyttierney/me3", tag = "v0.14.0" }
+me3-mod-protocol = { git = "https://github.com/garyttierney/me3", tag = "v0.14.0" }
+memchr = "2.8.2"
+miniz_oxide = { version = "0.9.0", features = ["std"] }
+pelite = "0.10"
+pkcs1 = { version = "0.8.0", features = ["std"] }
+rayon = "1"
+rdvec = "0.2.1"
+regex = "1"
+retour = { git = "https://github.com/Hpmason/retour-rs", rev = "94be4740ec0c624f61a074f439e6351fefc0e697" }
+seq-macro = "0.3.6"
+tempfile = "3"
+thiserror = "2"
+tracing = { version = "0.1", features = ["release_max_level_info"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+xxhash-rust = { version = "0.8", features = ["std", "xxh3"] }
+
+[dependencies.windows]
+version = "0.62"
+features = ["Wdk_System_Threading", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# un gioco finto per le prove: vedi ../gioca
+[[example]]
+name = "finto"
+
+[[example]]
+name = "steam_api64"
+crate-type = ["cdylib"]

@@ -8,8 +8,10 @@ use windows::{
 type V = *const c_void;
 type Apri = unsafe extern "system" fn(*const u8, usize, *mut u8, usize, i32, i32, i32, V, usize, V, V, V, usize, i32) -> isize;
 type Chiudi = unsafe extern "system" fn(i32, *const u8, isize, *mut u8, i32, V, V, V, V, isize) -> isize;
+type Scelte = unsafe extern "system" fn(i32, i32) -> *const i32;
 const KRAKEN: i32 = 8;
 const LIVELLO: i32 = 6;
+const BLOCCO: usize = 0x40000;
 /// Nessuna mappa e nessun file di eventi si avvicina a questa misura.
 const TROPPO: usize = 0x400_0000;
 
@@ -42,7 +44,15 @@ pub fn apri(d: &[u8]) -> Result<Vec<u8>, String> {
 pub fn chiudi(d: &[u8]) -> Result<Vec<u8>, String> {
     let mut c = vec![0u8; d.len() + 0x10000];
     let p = funzione(s!("OodleLZ_Compress"))?;
-    let k = unsafe { std::mem::transmute::<usize, Chiudi>(p)(KRAKEN, d.as_ptr(), d.len() as isize, c.as_mut_ptr(), LIVELLO, null(), null(), null(), null(), 0) };
+    // il gioco apre ogni blocco da 256 KB per conto suo: ciascuno deve ripartire da zero, se no i file piu' grandi lo fanno cadere
+    let base = unsafe { std::mem::transmute::<usize, Scelte>(funzione(s!("OodleLZ_CompressOptions_GetDefault"))?)(KRAKEN, LIVELLO) };
+    if base.is_null() {
+        return Err("libreria Oodle diversa dal previsto".into());
+    }
+    let mut scelte = [0i32; 32];
+    unsafe { std::ptr::copy_nonoverlapping(base, scelte.as_mut_ptr(), 12) };
+    (scelte[2], scelte[3]) = (1, BLOCCO as i32);
+    let k = unsafe { std::mem::transmute::<usize, Chiudi>(p)(KRAKEN, d.as_ptr(), d.len() as isize, c.as_mut_ptr(), LIVELLO, scelte.as_ptr().cast(), null(), null(), null(), 0) };
     if k <= 0 || k as usize > c.len() {
         return Err("compressione non riuscita".into());
     }
@@ -71,6 +81,20 @@ pub mod prove {
         use windows::{core::HSTRING, Win32::System::LibraryLoader::LoadLibraryW};
         std::env::var("GIOCO").is_ok_and(|g| unsafe { LoadLibraryW(&HSTRING::from(format!("{g}\\oo2core_9_win64.dll"))) }.is_ok())
     }
+    /// Quanti blocchi ci sono e quanti ripartono da zero (bit 7 del primo byte).
+    fn ripartono(c: &[u8], intero: usize) -> (usize, usize) {
+        let (mut p, mut n, mut r, mut resta) = (0, 0, 0, intero);
+        while resta > 0 {
+            let q = resta.min(BLOCCO);
+            (n, r) = (n + 1, r + (c[p] >> 7) as usize);
+            p += if c[p] & 0x40 != 0 { 2 + q } else {
+                let t = (c[p + 2] as usize) << 16 | (c[p + 3] as usize) << 8 | c[p + 4] as usize;
+                5 + if t & 0x3ffff == 0x3ffff { 1 } else { (t & 0x3ffff) + 1 }
+            };
+            resta -= q;
+        }
+        (n, r)
+    }
     #[test]
     fn va_e_torna() {
         let t = testa(1000, 70);
@@ -84,6 +108,12 @@ pub mod prove {
             let c = chiudi(&d).unwrap();
             assert!(c.len() < d.len() / 2);
             assert_eq!(apri(&c).unwrap(), d);
+            // piu' blocchi, con pezzi uguali lontani tra loro: ognuno si apre senza gli altri
+            let seme: Vec<u8> = (0..BLOCCO as u32).map(|x| (x.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+            let d = seme.repeat(4);
+            let c = chiudi(&d).unwrap();
+            assert_eq!(apri(&c).unwrap(), d);
+            assert_eq!(ripartono(&c[0x4c..], d.len()), (4, 4));
         }
     }
 }

@@ -199,13 +199,13 @@ pub fn versioni_diverse() -> bool {
     let altri = dagli_altri([CHIAVE_VERSIONE, CHIAVE]);
     let dette: Vec<&str> = altri.iter().map(|[v, _]| if v.is_empty() { "non detta" } else { v }).collect();
     if !altri.is_empty() {
-        scrivi(&format!("[amici] versione dell'arena {}, dei compagni {dette:?}", crate::spedizioni::VERSIONE));
+        scrivi(&format!("[amici] versione dell'arena {}, dei compagni {dette:?}", crate::spedizioni::versione()));
     }
     altri.iter().any(|[v, colori]| diversa(v, !colori.is_empty()))
 }
 /// Chi ha detto i colori ma non la versione ha una mod di prima. Chi non ha detto niente non si sa: puo' essere appena entrato.
 fn diversa(versione: &str, colori: bool) -> bool {
-    if versione.is_empty() { colori } else { versione != crate::spedizioni::VERSIONE.to_string() }
+    if versione.is_empty() { colori } else { versione != crate::spedizioni::versione() }
 }
 /// Pubblica i propri colori nelle stanze aperte e raccoglie quelli degli altri.
 fn scambia(st: &Steam, mio: &Aspetto) -> Vec<Aspetto> {
@@ -233,7 +233,7 @@ fn scambia(st: &Steam, mio: &Aspetto) -> Vec<Aspetto> {
         }
         if !detto.contains_key(&s) {
             // prima dei colori: chi vede quelli e non questa ci prende per una versione vecchia
-            if let Ok(t) = CString::new(crate::spedizioni::VERSIONE.to_string()) {
+            if let Ok(t) = CString::new(crate::spedizioni::versione()) {
                 unsafe { (st.metti)(st.stanze, s, CHIAVE_VERSIONE.as_ptr(), t.as_ptr()) };
             }
             detto.insert(s, String::new());
@@ -348,7 +348,7 @@ mod prove {
     }
     #[test]
     fn versione_dei_compagni() {
-        let mia = crate::spedizioni::VERSIONE.to_string();
+        let mia = crate::spedizioni::versione();
         assert_eq!([diversa(&mia, true), diversa(&mia, false), diversa("11", true), diversa("", true), diversa("", false)], [false, false, true, true, false]);
     }
     #[test]

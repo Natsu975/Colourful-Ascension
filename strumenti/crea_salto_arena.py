@@ -51,7 +51,11 @@ def chiudi(d, oodle):
     o = C.WinDLL(oodle)
     o.OodleLZ_Compress.restype = C.c_int64
     b = C.create_string_buffer(len(d) + 0x10000)
-    n = o.OodleLZ_Compress(8, d, C.c_int64(len(d)), b, 6, None, None, None, None, C.c_int64(0))
+    # blocchi da 256 KB che ripartono da zero, come li apre il gioco
+    o.OodleLZ_CompressOptions_GetDefault.restype = C.POINTER(C.c_int32 * 12)
+    z = (C.c_int32 * 32)(*o.OodleLZ_CompressOptions_GetDefault(8, 6).contents)
+    z[2], z[3] = 1, 0x40000
+    n = o.OodleLZ_Compress(8, d, C.c_int64(len(d)), b, 6, z, None, None, None, C.c_int64(0))
     assert n > 0
     t = b'DCX\0' + struct.pack('>5I', 0x11000, 0x18, 0x24, 0x44, 0x4c) + b'DCS\0' + struct.pack('>II', len(d), n)
     t += b'DCP\0KRAK' + struct.pack('>I', 0x20) + bytes([6]) + bytes(15) + struct.pack('>I', 0x10100) + b'DCA\0' + struct.pack('>I', 8)

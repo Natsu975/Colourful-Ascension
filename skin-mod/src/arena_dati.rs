@@ -225,7 +225,7 @@ impl Catalogo {
         let quali = |x: &J, v: &[(String, String)]| x.lista().iter().filter_map(|i| v.iter().position(|c| Some(c.0.as_str()) == i.testo())).collect::<Vec<_>>();
         let boss: Vec<Boss> = j.di("boss").lista().iter().filter_map(|b| {
             let id = b.di("id").num()?;
-            Some(Boss { id, nome: b.di("nome").str(), categorie: quali(b.di("categorie"), &cat), difficolta: quali(b.di("difficolta"), &difficolta), pronto: crate::boss::cerca(id).is_some() })
+            Some(Boss { id, nome: nome_aggiunto(crate::boss::aggiunti(), id).map_or_else(|| b.di("nome").str(), String::from), categorie: quali(b.di("categorie"), &cat), difficolta: quali(b.di("difficolta"), &difficolta), pronto: crate::boss::cerca(id).is_some() })
         }).filter(|b| b.pronto && !b.categorie.is_empty() && !b.difficolta.is_empty()).collect();
         let eff = j.di("effetti");
         let gruppi: Vec<Vec<u32>> = eff.di("gruppi").lista().iter().map(|g| g.lista().iter().filter_map(J::num).collect()).collect();
@@ -251,17 +251,20 @@ impl Catalogo {
         let c = Catalogo { categorie: cat.into_iter().map(|c| c.1).collect(), difficolta, livelli: j.di("livello_giocatore_massimo").num().unwrap_or(15).clamp(1, 15), boss, armi, tipi, categorie_effetti, effetti, posti: j.di("armi_massime").num().unwrap_or(6).clamp(1, 6) as usize, posti_effetti: eff.di("massimo").num().unwrap_or(0).min(3) as usize };
         (!c.boss.is_empty() && !c.armi.is_empty()).then_some(c)
     }
-    /// Il catalogo per il gioco che e' aperto: restano solo le armi e gli effetti che ha.
+    /// Il catalogo per il gioco che e' aperto: restano solo i boss, le armi e gli effetti che ha.
     pub fn del_gioco(t: &str) -> Option<Catalogo> {
         #[allow(unused_mut)]
         let mut c = Catalogo::da(t)?;
         #[cfg(not(test))]
-        c.togli(&crate::tabelle::numeri("EQUIP_PARAM_WEAPON_ST"), &crate::tabelle::numeri("ATTACHEFFECT_PARAM_ST"));
+        c.togli(&crate::tabelle::numeri("EQUIP_PARAM_WEAPON_ST"), &crate::tabelle::numeri("ATTACHEFFECT_PARAM_ST"), &crate::tabelle::numeri("NPC_PARAM_ST"));
         Some(c)
     }
-    /// `armi`, `effetti`: i numeri che il gioco ha. Una tabella vuota non e' ancora caricata: di quella non si toglie niente.
+    /// `armi`, `effetti`, `schede` (dei boss): i numeri che il gioco ha. Una tabella vuota non e' ancora caricata: di quella non si toglie niente.
     /// Spariscono anche le categorie e i tipi rimasti vuoti.
-    fn togli(&mut self, armi: &HashSet<i32>, effetti: &HashSet<i32>) {
+    fn togli(&mut self, armi: &HashSet<i32>, effetti: &HashSet<i32>, schede: &HashSet<i32>) {
+        if !schede.is_empty() {
+            self.boss.retain(|b| !matches!(crate::boss::cerca(b.id).map(|v| v.dove), Some(crate::boss::Dove::Colosseo(_, _, scheda)) if !schede.contains(&scheda)));
+        }
         if !effetti.is_empty() {
             self.effetti.retain(|e| effetti.contains(&(e.id as i32)));
             self.armi.iter_mut().for_each(|a| a.gruppo.retain(|e| effetti.contains(&(*e as i32))));
@@ -537,6 +540,11 @@ impl Motore {
 pub fn cartella() -> Option<PathBuf> {
     Some(crate::cartella_dll()?.parent()?.parent()?.join("arena"))
 }
+/// Il nome scritto dopo `#` nella riga di un boss aggiunto: nel catalogo certi hanno solo il titolo, senza il nome con cui li si cerca.
+fn nome_aggiunto(aggiunti: &str, id: u32) -> Option<&str> {
+    let riga = aggiunti.lines().find(|r| r.strip_prefix("nemico ").and_then(|r| r.split_whitespace().next()?.parse().ok()) == Some(id))?;
+    Some(riga.split_once('#')?.1.trim()).filter(|n| !n.is_empty())
+}
 pub fn leggi_file(nome: &str) -> Option<String> {
     std::fs::read_to_string(cartella()?.join(nome)).ok()
 }
@@ -561,10 +569,18 @@ pub mod prove {
         c
     }
     #[test]
+    fn nome_dei_boss_aggiunti() {
+        let f = "# elenco\nnemico 904957000 c5300 53000050 53001000 # Rellana, cavaliera della Luna gemella\r\nnemico 904967000 c5130 51300050 51300200\n";
+        assert_eq!(nome_aggiunto(f, 904957000), Some("Rellana, cavaliera della Luna gemella"));
+        assert_eq!((nome_aggiunto(f, 904967000), nome_aggiunto(f, 9), nome_aggiunto("", 904957000)), (None, None, None));
+    }
+    #[test]
     fn legge_il_catalogo_vero() {
         let c = catalogo(false);
         assert_eq!((c.categorie.len(), c.difficolta.len(), c.posti, c.posti_effetti), (11, 6, 6, 3));
-        assert!(c.boss.len() == 151 && c.armi.len() > 500 && c.effetti.len() > 250);
+        let in_piu: Vec<&str> = crate::boss::aggiunti().lines().filter(|r| r.starts_with("nemico ")).collect();
+        assert!(c.boss.len() == 151 + in_piu.len() && c.armi.len() > 500 && c.effetti.len() > 250);
+        assert!(in_piu.iter().all(|r| c.boss.iter().any(|b| r.ends_with(&format!("# {}", b.nome)))));
         // ogni effetto ammesso per un'arma esiste
         assert!(c.armi.iter().all(|a| a.effetti == 0 || a.gruppo.iter().all(|e| c.effetto(*e).is_some())));
         for k in 0..6 {
@@ -576,13 +592,13 @@ pub mod prove {
     #[test]
     fn solo_cose_del_gioco() {
         let Ok(dove) = std::env::var("PARAM") else { return };
-        let [armi, effetti] = ["EquipParamWeapon", "AttachEffectParam"].map(|nome| crate::boss::prove::numeri(&dove, "base", nome));
+        let [armi, effetti, schede] = ["EquipParamWeapon", "AttachEffectParam", "NpcParam"].map(|nome| crate::boss::prove::numeri(&dove, "base", nome));
         let conta = |c: &Catalogo| (c.boss.len(), c.armi.len(), c.effetti.len(), c.tipi.len(), c.categorie.len(), c.categorie_effetti.len());
         let tutto = catalogo(true);
         let mut c = Catalogo::da(include_str!("../../arena/catalogo.json")).unwrap();
-        c.togli(&HashSet::new(), &HashSet::new());
+        c.togli(&HashSet::new(), &HashSet::new(), &HashSet::new());
         assert_eq!((c.armi.len(), c.effetti.len()), (tutto.armi.len(), tutto.effetti.len()), "tabelle non ancora caricate");
-        c.togli(&armi, &effetti);
+        c.togli(&armi, &effetti, &schede);
         println!("{:?} {:?} {:?}", conta(&c), c.categorie, c.tipi);
         assert_eq!((c.boss.len(), c.armi.len(), c.effetti.len()), (133 + 18, 521 - 133, 299 - 10));
         assert!(c.boss.iter().all(|b| b.pronto));

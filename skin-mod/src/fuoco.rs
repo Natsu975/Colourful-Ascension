@@ -25,10 +25,12 @@ pub struct Mossa {
     /// Levetta destra (a destra e in alto positivi) e grilletti (destro meno sinistro), da -1 a 1.
     pub colore: [f32; 2],
     pub luce: f32,
+    /// Levetta sinistra, o direzione tenuta premuta, da -1 a 1: serve solo dentro al quadrato dei colori.
+    pub levetta: [f32; 2],
 }
 impl Mossa {
     pub fn niente(&self) -> bool {
-        *self == Mossa::default()
+        Mossa { levetta: [0.0; 2], ..*self } == Mossa::default()
     }
 }
 fn spinta(v: f32) -> f32 {
@@ -64,7 +66,13 @@ impl Tasti {
             self.tenuto = 0.0;
         }
         self.prima = if self.prima == u32::MAX && ora != 0 { u32::MAX } else { ora };
-        Mossa { tasti, colore: l.destra.map(spinta), luce: spinta(l.grilletti[1]) - spinta(l.grilletti[0]) }
+        let croce = |piu: u32, meno: u32| ((l.tasti & piu != 0) as i8 - (l.tasti & meno != 0) as i8) as f32 * 0.5;
+        let levetta = match () {
+            _ if self.prima == u32::MAX => [0.0; 2],
+            _ if l.tasti & VERSI != 0 => [croce(DESTRA, SINISTRA), croce(SU, GIU)],
+            _ => l.sinistra.map(spinta),
+        };
+        Mossa { levetta, tasti, colore: l.destra.map(spinta), luce: spinta(l.grilletti[1]) - spinta(l.grilletti[0]) }
     }
 }
 
@@ -117,6 +125,9 @@ mod prove {
         assert_eq!(t.giro(&Leve { sinistra: [0.6, -0.9], ..Default::default() }, 0.02).tasti, GIU);
         let m = t.giro(&Leve { destra: [1.0, -1.0], grilletti: [1.0, 0.0], ..Default::default() }, 0.02);
         assert_eq!((m.colore, m.luce, m.tasti), ([1.0, -1.0], -1.0, 0));
+        assert_eq!(t.giro(&Leve { sinistra: [-1.0, 1.0], ..Default::default() }, 0.02).levetta, [-1.0, 1.0]);
+        assert_eq!(t.giro(&Leve { tasti: DESTRA | GIU, ..Default::default() }, 0.02).levetta, [0.5, -0.5]);
+        assert_eq!(Tasti::nuovi().giro(&Leve { tasti: SU, ..Default::default() }, 0.02).levetta, [0.0; 2]);
     }
     #[test]
     fn casella_vicina() {

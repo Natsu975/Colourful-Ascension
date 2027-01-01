@@ -1,9 +1,9 @@
 //! Finestra dei colori col controller: B torna indietro di un passo. Il gioco con B chiuderebbe la finestra, quindi
 //! mentre si e' in un passo interno non lo riceve. Va rinnovato a ogni fotogramma, cosi' non puo' restare nascosto.
-use crate::{fuoco, gioco::*, scrivi};
+use crate::{comando::Leve, fuoco, gioco::*, scrivi};
 use std::{
     ffi::c_void,
-    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst},
+    sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::SeqCst},
     time::Duration,
 };
 use windows::{
@@ -40,18 +40,102 @@ fn adesso() -> bool {
 const POSTO: usize = 17;
 static STEAM: AtomicUsize = AtomicUsize::new(0);
 static NOME: AtomicUsize = AtomicUsize::new(0);
-static TASTO_B: AtomicU64 = AtomicU64::new(0);
+static NOME_LEVA: AtomicUsize = AtomicUsize::new(0);
+/// Come il gioco chiama i tasti per Steam, e il loro numero da noi. Il primo e' B.
+const TASTI: [(PCSTR, u32); 12] = [
+    (s!("pad_r_right"), fuoco::B), (s!("pad_r_down"), fuoco::A), (s!("pad_r_left"), fuoco::X), (s!("pad_r_up"), fuoco::Y),
+    (s!("pad_l_up"), fuoco::SU), (s!("pad_l_down"), fuoco::GIU), (s!("pad_l_left"), fuoco::SINISTRA), (s!("pad_l_right"), fuoco::DESTRA),
+    (s!("pad_l_shoulder"), fuoco::LB), (s!("pad_r_shoulder"), 0x20), (s!("pad_l_trigger"), 0x40), (s!("pad_r_trigger"), 0x80),
+];
+const ASSI: [PCSTR; 4] = [s!("left_analog_controls"), s!("right_analog_controls"), s!("pad_l_trigger"), s!("pad_r_trigger")];
+static NUMERI: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+static NUMERI_ASSI: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static SCRITTI: AtomicU32 = AtomicU32::new(0);
+static RIPROVA: AtomicU64 = AtomicU64::new(0);
+/// I numeri di Steam si chiedono solo dal thread del gioco; finche' Steam non e' pronto sono zero.
+unsafe fn chiedi_numeri(o: usize) {
+    let ora = GetTickCount64();
+    if NUMERI[0].load(SeqCst) != 0 || ora < RIPROVA.load(SeqCst) || NOME.load(SeqCst) == 0 {
+        return;
+    }
+    RIPROVA.store(ora + 500, SeqCst);
+    for (i, (n, _)) in TASTI.iter().enumerate().rev() {
+        NUMERI[i].store(std::mem::transmute::<usize, Nome>(NOME.load(SeqCst))(o, *n), SeqCst);
+    }
+    if NOME_LEVA.load(SeqCst) != 0 {
+        for (q, n) in NUMERI_ASSI.iter().zip(ASSI) {
+            q.store(std::mem::transmute::<usize, Nome>(NOME_LEVA.load(SeqCst))(o, n), SeqCst);
+        }
+    }
+}
+/// Un controller letto da Steam, com'era prima di nasconderlo al gioco: le nostre finestre lo leggono da qui.
+struct Visto {
+    pad: AtomicU64,
+    ora: AtomicU64,
+    tasti: AtomicU32,
+    assi: [AtomicU32; 6],
+}
+static VISTI: [Visto; 4] = [const { Visto { pad: AtomicU64::new(0), ora: AtomicU64::new(0), tasti: AtomicU32::new(0), assi: [const { AtomicU32::new(0) }; 6] } }; 4];
+fn posto(pad: u64) -> Option<&'static Visto> {
+    let v = VISTI.iter().find(|v| {
+        let p = v.pad.load(SeqCst);
+        p == pad || (p == 0 && v.pad.compare_exchange(0, pad, SeqCst, SeqCst).is_ok())
+    })?;
+    v.ora.store(unsafe { GetTickCount64() }, SeqCst);
+    Some(v)
+}
+fn nota(pad: u64, tasto: u64, giu: bool) {
+    if pad == 0 || tasto == 0 {
+        return;
+    }
+    let Some(i) = NUMERI.iter().position(|n| n.load(SeqCst) == tasto) else { return };
+    let Some(v) = posto(pad) else { return };
+    // nel registro una volta per tasto: se uno non risponde si vede subito se e' arrivato
+    if giu && SCRITTI.fetch_or(TASTI[i].1, SeqCst) & TASTI[i].1 == 0 {
+        scrivi(&format!("[menu] controller: arriva {}", unsafe { TASTI[i].0.to_string() }.unwrap_or_default()));
+    }
+    if giu {
+        v.tasti.fetch_or(TASTI[i].1, SeqCst);
+    } else {
+        v.tasti.fetch_and(!TASTI[i].1, SeqCst);
+    }
+}
+fn nota_asse(pad: u64, quale: u64, dove: [f32; 2]) {
+    if pad == 0 || quale == 0 {
+        return;
+    }
+    let Some(i) = NUMERI_ASSI.iter().position(|n| n.load(SeqCst) == quale) else { return };
+    let Some(v) = posto(pad) else { return };
+    if dove.iter().any(|x| x.abs() > 0.6) && SCRITTI.fetch_or(1 << (20 + i), SeqCst) & 1 << (20 + i) == 0 {
+        scrivi(&format!("[menu] controller: arriva {}", unsafe { ASSI[i].to_string() }.unwrap_or_default()));
+    }
+    let d = dove.map(|x| if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 }.to_bits());
+    if i < 2 {
+        v.assi[i * 2].store(d[0], SeqCst);
+        v.assi[i * 2 + 1].store(d[1], SeqCst);
+    } else {
+        v.assi[i + 2].store(d[0], SeqCst);
+    }
+}
+/// I controller che Steam sta leggendo per il gioco, tutti insieme; niente se non ne legge.
+pub fn da_steam(ora: u64) -> Option<Leve> {
+    let mut r = None;
+    for v in VISTI.iter().filter(|v| v.pad.load(SeqCst) != 0 && ora.saturating_sub(v.ora.load(SeqCst)) < 300) {
+        let a = |i: usize| f32::from_bits(v.assi[i].load(SeqCst));
+        let l = Leve { tasti: v.tasti.load(SeqCst), sinistra: [a(0), a(1)], destra: [a(2), a(3)], grilletti: [a(4), a(5)] };
+        r.get_or_insert_with(Leve::default).unisci(&l);
+    }
+    r
+}
 type Dato = unsafe extern "system" fn(usize, *mut [u8; 2], u64, u64) -> *mut [u8; 2];
 type Nome = unsafe extern "system" fn(usize, PCSTR) -> u64;
 unsafe extern "system" fn dato(o: usize, fuori: *mut [u8; 2], pad: u64, tasto: u64) -> *mut [u8; 2] {
     let r = std::mem::transmute::<usize, Dato>(STEAM.load(SeqCst))(o, fuori, pad, tasto);
-    if !r.is_null() && (adesso() || crate::finestra::viva()) {
-        // il numero del tasto si chiede solo da qui, dal thread del gioco
-        if TASTO_B.load(SeqCst) == 0 {
-            TASTO_B.store(std::mem::transmute::<usize, Nome>(NOME.load(SeqCst))(o, s!("pad_r_right")), SeqCst);
-        }
-        // B solo se va nascosto; con l'arena aperta anche tutto il resto, o il personaggio si muoverebbe
-        if tasto != 0 && if tasto == TASTO_B.load(SeqCst) { adesso() } else { crate::finestra::viva() } {
+    if !r.is_null() {
+        chiedi_numeri(o);
+        nota(pad, tasto, (*r)[0] != 0);
+        // B solo se va nascosto; con una nostra finestra aperta anche tutto il resto, o il personaggio si muoverebbe
+        if tasto != 0 && if tasto == NUMERI[0].load(SeqCst) { adesso() } else { crate::finestra::comanda() } || tasto != 0 && crate::finestra::partita_ferma() {
             (*r)[0] = 0;
         }
     }
@@ -69,8 +153,13 @@ struct Leva {
 type DatoLeva = unsafe extern "system" fn(usize, *mut Leva, u64, u64) -> *mut Leva;
 unsafe extern "system" fn leva(o: usize, fuori: *mut Leva, pad: u64, quale: u64) -> *mut Leva {
     let r = std::mem::transmute::<usize, DatoLeva>(LEVE.load(SeqCst))(o, fuori, pad, quale);
-    if !r.is_null() && crate::finestra::viva() {
-        (*r).dove = [0.0; 2];
+    if !r.is_null() {
+        chiedi_numeri(o);
+        nota_asse(pad, quale, (*r).dove);
+        let anteprima = quale != 0 && quale == NUMERI_ASSI[1].load(SeqCst) && crate::finestra::anteprima_libera();
+        if crate::finestra::comanda() && !anteprima || crate::finestra::partita_ferma() {
+            (*r).dove = [0.0; 2];
+        }
     }
     r
 }
@@ -93,25 +182,41 @@ unsafe fn steam(pannello: bool) -> Result<bool, String> {
     }
     STEAM.store(prima, SeqCst);
     NOME.store(n as usize, SeqCst);
+    if let Some(n) = GetProcAddress(m, s!("SteamAPI_ISteamInput_GetAnalogActionHandle")) {
+        NOME_LEVA.store(n as usize, SeqCst);
+    }
     scrivi_memoria(t + POSTO * 8, &(dato as *const () as usize).to_le_bytes())?;
     Ok(true)
 }
 
 // ---- XInput: si entra nella deviazione del pannello, un salto verso `jmp [indirizzo]` ----
 static XINPUT: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+/// I tasti di ogni controller xinput com'erano prima di nasconderli al gioco.
+static GREZZI: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Un tasto qualunque di un controller e' premuto.
+pub fn premuti(ora: u64) -> bool {
+    GREZZI.iter().any(|g| g.load(SeqCst) != 0) || da_steam(ora).is_some_and(|l| l.tasti != 0)
+}
 type Stato = unsafe extern "system" fn(u32, *mut c_void) -> u32;
 unsafe fn senza_b(i: usize, n: u32, p: *mut c_void) -> u32 {
     let r = std::mem::transmute::<usize, Stato>(XINPUT[i].load(SeqCst))(n, p);
+    if let Some(g) = GREZZI.get(n as usize) {
+        g.store(if r == 0 && !p.is_null() { (p as *const u8).add(4).cast::<u16>().read_unaligned() as u32 } else { 0 }, SeqCst);
+    }
     if r == 0 && !p.is_null() && adesso() {
         // XINPUT_STATE: pacchetto, poi i tasti
         let t = (p as *mut u8).add(4) as *mut u16;
         t.write_unaligned(t.read_unaligned() & !0x2000);
     }
-    if r == 0 && !p.is_null() && crate::finestra::viva() {
+    if r == 0 && !p.is_null() && crate::finestra::comanda() {
         let t = (p as *mut u8).add(4) as *mut u16;
         t.write_unaligned(t.read_unaligned() & 0x2000);
-        // grilletti e levette
-        std::ptr::write_bytes((p as *mut u8).add(6), 0, 10);
+        // grilletti e levette; la destra allo specchio gira l'anteprima
+        let quanti = if crate::finestra::anteprima_libera() { 6 } else { 10 };
+        std::ptr::write_bytes((p as *mut u8).add(6), 0, quanti);
+    }
+    if r == 0 && !p.is_null() && crate::finestra::partita_ferma() {
+        std::ptr::write_bytes((p as *mut u8).add(4), 0, 12);
     }
     r
 }
@@ -216,7 +321,9 @@ mod prove {
         }
         STEAM.store(finto as *const () as usize, SeqCst);
         XINPUT[0].store(pad as *const () as usize, SeqCst);
-        TASTO_B.store(7, SeqCst);
+        NUMERI[0].store(7, SeqCst);
+        NUMERI[1].store(9, SeqCst);
+        (0..4).for_each(|i| NUMERI_ASSI[i].store(21 + i as u64, SeqCst));
         unsafe {
             let prova = |t| {
                 let mut r = [0u8; 2];
@@ -260,6 +367,30 @@ mod prove {
             assert_eq!(muove(), ([0.0; 2], 1));
             crate::finestra::finta(false);
             assert_eq!(muove(), ([1.0, -1.0], 1));
+            // le nostre finestre vedono quello che al gioco si nasconde: tasti, levette e grilletti
+            let asse = |quale| {
+                let mut l = Leva { modo: 0, dove: [0.0; 2], attiva: 0 };
+                leva(1, &mut l, 1, quale);
+                l.dove
+            };
+            crate::finestra::finti_colori(Some(false));
+            assert_eq!((prova(9), prova(7)), ([0, 1], [1, 1]));
+            assert!((21..25).all(|q| asse(q) == [0.0; 2]));
+            let l = da_steam(GetTickCount64()).unwrap();
+            assert_eq!((l.tasti, l.sinistra, l.destra, l.grilletti), (fuoco::A | fuoco::B, [1.0, -1.0], [1.0, -1.0], [1.0, 1.0]));
+            assert!(l.usate() && da_steam(GetTickCount64() + 400).is_none());
+            assert_eq!(crate::comando::Comando::nuovo().leve(GetTickCount64()).unwrap().tasti & l.tasti, l.tasti);
+            // allo specchio resta al gioco solo la levetta destra, per girare l'anteprima
+            crate::finestra::finti_colori(Some(true));
+            assert_eq!((asse(21), asse(22), prova(9)), ([0.0; 2], [1.0, -1.0], [0, 1]));
+            crate::finestra::finti_colori(None);
+            assert_eq!((asse(21), prova(9)), ([1.0, -1.0], [1, 1]));
+            // col menu F9 sulla partita niente, nemmeno B; noi sappiamo lo stesso che qualcosa e' premuto
+            crate::finestra::finta_partita(true);
+            assert_eq!((prova(7), prova(9), tasti()), ([0, 1], [0, 1], 0));
+            assert!((21..25).all(|q| asse(q) == [0.0; 2]) && premuti(GetTickCount64()));
+            crate::finestra::finta_partita(false);
+            assert_eq!((prova(7), tasti()), ([1, 1], 0x3000));
         }
     }
     /// Con la dll vera del pannello, copiata altrove: PANNELLO_VERO = percorso, PANNELLO_PROVA = 1.

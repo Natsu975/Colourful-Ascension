@@ -101,6 +101,8 @@ struct Stato {
     ps: bool,
     /// Da che passo si sono aperte le palette col controller: chiudendole si torna li'.
     ritorno: Option<Passo>,
+    /// Il riquadro e' dentro al quadrato dei colori: le direzioni muovono la tinta finche' non si preme A o B.
+    nel_quadrato: bool,
 }
 /// Posizione del selettore quando la parte e' originale: luminosita' a meta'.
 const SPENTO: (f32, f32, f32) = (0.0, 0.0, 0.5);
@@ -143,6 +145,7 @@ static STATO: Mutex<Stato> = Mutex::new(Stato {
     nascosta: false,
     ps: false,
     ritorno: None,
+    nel_quadrato: false,
 });
 
 /// Durata del passaggio da una vista all'altra, in secondi.
@@ -324,6 +327,10 @@ impl Stato {
             self.sotto = None;
             if self.vista == PALETTE {
                 self.zona = Zona::Variante(self.in_uso().unwrap_or(0));
+            } else if self.vista == SELETTORE {
+                self.zona = Zona::Quadrato; // si e' aperto per scegliere la tinta
+            } else if self.da == SELETTORE && self.zona == Zona::Quadrato {
+                self.zona = Zona::Selettore;
             } else if self.da == PALETTE {
                 self.zona = if self.vista == BASE { Zona::Palette } else { Zona::Selettore };
                 if let Some(p) = ritorno.filter(|_| self.vista == BASE) {
@@ -338,7 +345,7 @@ impl Stato {
     }
     /// Quello che serve alle animazioni: trascinando o cambiando vista tutto segue subito.
     fn modo(&self) -> Modo {
-        Modo { subito: self.mosso.is_some() || matches!(self.presa, Zona::Quadrato | Zona::Barra | Zona::Lucida), pad: self.pad, scorri: self.scorri, gruppo: self.dentro }
+        Modo { subito: self.mosso.is_some() || self.nel_quadrato || matches!(self.presa, Zona::Quadrato | Zona::Barra | Zona::Lucida), pad: self.pad, scorri: self.scorri, gruppo: self.dentro }
     }
     fn anima(&mut self, passati: f32) {
         let k = (passati / DURATA).clamp(0.0, 1.0);
@@ -660,7 +667,6 @@ impl Stato {
         }
         let usati = parti::usati(&self.skin).len();
         v.extend(self.zone().into_iter().filter(|(z, ..)| match z {
-            Zona::Quadrato => false,          // la tinta la muove la levetta
             Zona::Codice => self.tastiera,    // col controller non si scrive
             Zona::Usato(i) => *i < usati,
             _ => true,
@@ -772,7 +778,7 @@ impl Stato {
             suoni::suona(Suono::Indietro); // la chiude il gioco
         }
         m.tasti &= if self.pad { VALGONO } else { VALGONO & !fuoco::B };
-        if !m.niente() {
+        if !m.niente() || (self.nel_quadrato && m.levetta != [0.0; 2]) {
             self.passa_a(true);
             self.controller(m, dt);
         }
@@ -792,6 +798,7 @@ impl Stato {
         let mosso = prima != dopo;
         let suono = match () {
             _ if ferma || m.tasti == 0 => None,
+            _ if self.nel_quadrato && !ha(fuoco::A) => None, // la tinta scorre in silenzio, come con la levetta destra
             // dalle categorie B chiude la finestra, LB non fa niente
             _ if ha(fuoco::B) || ha(fuoco::LB) && mosso => Some(Suono::Indietro),
             _ if negato => Some(Suono::Errore),
@@ -812,7 +819,24 @@ impl Stato {
             // il primo tasto accende il riquadro; vale gia' come comando
             self.accendi_controller();
         }
-        if !self.pad || m.niente() || self.mosso.is_some() {
+        if !self.pad || self.mosso.is_some() {
+            return;
+        }
+        self.nel_quadrato &= self.passo == Passo::Colori && self.vista == SELETTORE && self.zona == Zona::Quadrato;
+        if self.nel_quadrato {
+            self.ridisegna |= !m.niente();
+            if m.tasti & (fuoco::A | fuoco::B | fuoco::LB) != 0 {
+                self.nel_quadrato = false;
+                return;
+            }
+            let somma = std::array::from_fn(|i| (m.levetta[i] + m.colore[i]).clamp(-1.0, 1.0));
+            self.muovi_tinta(somma, m.luce, dt);
+            if m.tasti & (RB | fuoco::Y) == 0 {
+                return; // le direzioni non spostano il riquadro
+            }
+            self.nel_quadrato = false;
+        }
+        if m.niente() {
             return;
         }
         self.ridisegna = true;
@@ -829,7 +853,9 @@ impl Stato {
             return self.indietro();
         }
         if m.tasti & fuoco::A != 0 {
-            if self.passo == Passo::Colori || self.zona != Zona::Niente {
+            if self.passo == Passo::Colori && self.zona == Zona::Quadrato {
+                (self.nel_quadrato, self.ridisegna) = (true, true);
+            } else if self.passo == Passo::Colori || self.zona != Zona::Niente {
                 self.usa(self.zona);
             } else {
                 self.avanti();
@@ -853,14 +879,22 @@ impl Stato {
             if self.vista != SELETTORE {
                 return self.apri(SELETTORE);
             }
-            // da un bordo all'altro in poco piu' di un secondo
-            let k = dt.min(0.05) * 0.8;
-            let (h, s, v) = self.hsv;
-            let nuovo = ((h + m.colore[0] * k).clamp(0.0, 0.9999), (s + m.colore[1] * k).clamp(0.0, 1.0), (v + m.luce * k).clamp(0.0, 1.0));
-            if nuovo != self.hsv || self.ora.is_none() {
-                self.hsv = nuovo;
-                self.metti(Some(da_hsv(nuovo.0, nuovo.1, nuovo.2)));
-            }
+            self.muovi_tinta(m.colore, m.luce, dt);
+        }
+    }
+    /// Sposta il punto nel quadrato dei colori, e la luce.
+    fn muovi_tinta(&mut self, verso: [f32; 2], luce: f32, dt: f32) {
+        if verso == [0.0; 2] && luce == 0.0 {
+            return;
+        }
+        // da un bordo all'altro in poco piu' di un secondo
+        let k = dt.min(0.05) * 0.8;
+        let (h, s, v) = self.hsv;
+        let nuovo = ((h + verso[0] * k).clamp(0.0, 0.9999), (s + verso[1] * k).clamp(0.0, 1.0), (v + luce * k).clamp(0.0, 1.0));
+        if nuovo != self.hsv || self.ora.is_none() {
+            self.hsv = nuovo;
+            self.ridisegna = true;
+            self.metti(Some(da_hsv(nuovo.0, nuovo.1, nuovo.2)));
         }
     }
     /// Si e' mosso il mouse o premuto un tasto: comanda di nuovo il puntatore.
@@ -889,6 +923,8 @@ impl Stato {
             (Passo::Categorie, _) => format!("{a}: apri la categoria"),
             (Passo::Parti, _) => format!("{a}: scegli il colore   {b}: indietro"),
             (_, Zona::Casella(_) | Zona::Preset(_)) => format!("{a}: usa   {x}: salva qui   {b}: indietro"),
+            (_, Zona::Quadrato) if self.nel_quadrato => format!("{}: tinta   {a}: fatto", if self.tastiera { "Frecce" } else { "Levetta" }),
+            (_, Zona::Quadrato) => format!("{a}: muovi la tinta   {b}: indietro"),
             (_, Zona::Codice) => format!("{a}: scrivi   {b}: indietro"),
             (_, Zona::Variante(_)) => format!("{a}: usa   {b}: chiudi le palette"),
             (_, Zona::Barra | Zona::Lucida) => format!("Sinistra e destra: cambia   {b}: indietro"),
@@ -1243,6 +1279,7 @@ impl Stato {
             Zona::Usato(i) => Some(cella(USATI, i, p)),
             Zona::Preset(i) => Some(cella(PRESET, i, p)),
             Zona::Variante(i) => Some(self.variante(i, p)).filter(|_| pal >= 1.0),
+            Zona::Quadrato if self.pad => Some(largo(fra(QUAD, p))).filter(|_| self.vista == SELETTORE && self.mosso.is_none()),
             Zona::Barra if self.pad => Some(largo(fra(BARRA, p))),
             Zona::Lucida if self.pad => Some(largo(fra(LUCIDA, p))),
             _ => None,
@@ -1439,6 +1476,8 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
     if s.primo {
         suoni::zitta(dialogo);
     }
+    // le levette muoverebbero il personaggio; allo specchio la destra gira l'anteprima, tranne dove sceglie la tinta
+    crate::finestra::colori_aperti(s.skin != ui::SKIN && !(s.pad && s.passo == Passo::Colori));
     if s.skin != ui::SKIN {
         crate::GIRO.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
@@ -1723,6 +1762,7 @@ mod prove {
                         for z in (0..preset::QUANTI).map(Zona::Preset).chain((0..16).map(Zona::Casella)).chain([Zona::Selettore, Zona::Palette, Zona::Originale, Zona::Tutto, Zona::Barra, Zona::Lucida]) {
                             assert!(viste.iter().any(|x| x.2 == z), "{vista} {z:?}");
                         }
+                        assert_eq!(viste.iter().any(|x| x.2 == Zona::Quadrato), vista == SELETTORE);
                     }
                 }
             }
@@ -1807,18 +1847,43 @@ mod prove {
         s.anima(1.0);
         s.controller(leva, 0.05);
         assert!(s.hsv.0 > prima.0 && s.hsv.2 >= prima.2 && s.ora == Some(da_hsv(s.hsv.0, s.hsv.1, s.hsv.2)));
+        // il quadrato dei colori: A ci entra, levetta sinistra e croce muovono la tinta, B ne esce soltanto
+        assert_eq!((s.zona, s.nel_quadrato), (Zona::Quadrato, false));
+        assert!(s.guida().starts_with("A: muovi la tinta"));
+        let muovi = |s: &mut Stato, levetta: [f32; 2], tasti: u32| s.controller(Mossa { levetta, tasti, ..Default::default() }, 0.05);
+        let prima = s.hsv;
+        muovi(&mut s, [1.0, 0.0], 0);
+        assert_eq!(s.hsv, prima);
+        premi(&mut s, A);
+        assert!(s.nel_quadrato && s.guida().starts_with("Levetta"));
+        s.hsv = (0.5, 0.5, 0.5);
+        muovi(&mut s, [1.0, 0.0], DESTRA);
+        muovi(&mut s, [0.0, -0.5], 0);
+        assert!(s.hsv.0 > 0.5 && s.hsv.1 < 0.5 && s.zona == Zona::Quadrato && s.ora == Some(da_hsv(s.hsv.0, s.hsv.1, s.hsv.2)));
+        s.da_lettere(Mossa { levetta: [-0.5, 0.0], ..Default::default() }, 0.05);
+        assert!(s.hsv.0 < 0.54 && s.tastiera && s.guida().starts_with("Frecce"));
+        s.passa_a(false);
+        premi(&mut s, B);
+        assert_eq!((s.nel_quadrato, s.zona, s.passo, s.vista), (false, Zona::Quadrato, Passo::Colori, SELETTORE));
+        let prima = s.hsv;
+        premi(&mut s, GIU);
+        assert!(s.zona != Zona::Quadrato && s.zona != Zona::Niente && s.hsv == prima);
+        premi(&mut s, SU);
+        assert_eq!(s.zona, Zona::Quadrato);
         premi(&mut s, Y);
-        assert!(s.vista == BASE);
+        assert!(s.vista == BASE && s.zona == Zona::Selettore);
         s.anima(1.0);
         assert!(s.guida().starts_with("A: usa"));
         // la guida sta nella sua riga (310 punti, carattere alto 14) anche coi nomi lunghi dei tasti
         let dove = s.zona;
-        for (p, z) in [(Passo::Categorie, Zona::Niente), (Passo::Parti, Zona::Niente)].into_iter().chain([Zona::Selettore, Zona::Palette, Zona::Variante(0), Zona::Barra, Zona::Casella(0), Zona::Preset(0), Zona::Usato(0)].map(|z| (Passo::Colori, z))) {
+        for (p, z) in [(Passo::Categorie, Zona::Niente), (Passo::Parti, Zona::Niente)].into_iter().chain([Zona::Quadrato, Zona::Selettore, Zona::Palette, Zona::Variante(0), Zona::Barra, Zona::Casella(0), Zona::Preset(0), Zona::Usato(0)].map(|z| (Passo::Colori, z))) {
             (s.ps, s.passo, s.zona) = (true, p, z);
             let largo: f32 = s.guida().chars().map(|c| if c.is_uppercase() { 0.62 } else if " il:".contains(c) { 0.26 } else { 0.49 }).sum();
             assert!(largo * 14.0 < 306.0, "{} {}", s.guida(), largo * 14.0);
         }
-        (s.ps, s.zona) = (false, dove);
+        (s.zona, s.nel_quadrato) = (Zona::Quadrato, true);
+        assert_eq!(s.guida(), "Levetta: tinta   Croce: fatto");
+        (s.ps, s.zona, s.nel_quadrato) = (false, dove, false);
         // il mouse riprende il comando
         s.lascia_controller();
         assert!(!s.pad && s.sotto.is_none() && s.zona == Zona::Niente && s.guida().starts_with("Clic"));

@@ -409,6 +409,8 @@ fn porta_titoli() {
     let tempo = t.cercati.map_or(u64::MAX, |x| x.elapsed().as_secs());
     if a != 0 && (tempo >= 30 || tempo >= 3 && CERCA_TITOLI.swap(false, SeqCst)) {
         let inizio = std::time::Instant::now();
+        // le schermate chiuse si dimenticano, se no l'elenco cresce per tutta la partita
+        t.dove.retain(|p, testo| titolo_uguale(*p, *testo, voluto));
         let nuovi = trova_titoli();
         for (p, testo) in &nuovi {
             scrivi_titolo(*p, *testo, voluto);

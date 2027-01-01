@@ -397,13 +397,18 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
         let mut c: Option<ID3D12Resource> = None;
         g.dev.CreateCommittedResource(&locale, D3D12_HEAP_FLAG_NONE, &dc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut c)?;
         let c = c.ok_or(E_FAIL)?;
-        g.esegui(|l| {
+        let esito = g.esegui(|l| {
             passa(l, &res, LETTURA, D3D12_RESOURCE_STATE_COPY_SOURCE);
             l.CopyResource(&c, &res);
             passa(l, &res, D3D12_RESOURCE_STATE_COPY_SOURCE, LETTURA);
             passa(l, &c, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
             Ok(())
-        })?;
+        });
+        if let Err(x) = esito {
+            // la scheda video potrebbe scriverci ancora
+            std::mem::forget(c);
+            return Err(x);
+        }
         mappa.insert(r, Copia(c, res.clone()));
         TENUTE.lock().unwrap().insert(r);
     }
@@ -502,7 +507,7 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
         ManuallyDrop::drop(&mut b.pResource);
         ManuallyDrop::drop(&mut t.pResource);
     };
-    g.esegui(|l| {
+    let esito = g.esegui(|l| {
         if di_lucida {
             // qui servono i blocchi cosi' come sono, non i colori
             passa(l, &buf, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -533,7 +538,12 @@ unsafe fn lavora(r: usize, lavoro: &Lavoro) -> Result<String> {
         (0..n).for_each(|m| copia(l, &res, m, false));
         passa(l, &res, D3D12_RESOURCE_STATE_COPY_DEST, LETTURA);
         Ok(())
-    })?;
+    });
+    if let Err(x) = esito {
+        // la scheda video potrebbe usarli ancora
+        std::mem::forget((buf, zone, heap));
+        return Err(x);
+    }
     Ok(info)
 }
 

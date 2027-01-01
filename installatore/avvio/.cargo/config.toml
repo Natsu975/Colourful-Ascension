@@ -1,0 +1,3 @@
+# come me3: Rust stabile con le poche funzioni in prova che gli servono
+[env]
+RUSTC_BOOTSTRAP = "1"

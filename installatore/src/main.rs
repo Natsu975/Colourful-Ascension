@@ -1,11 +1,15 @@
-//! Installatore da doppio clic: mette la mod in una cartella sua, coi profili .me3 per avviarla. Non tocca il gioco ne' altre mod.
+//! Installatore da doppio clic: mette la mod in una cartella sua, accanto a quella di Daybreak se c'e', col programma che la avvia.
+//! Non tocca il gioco ne' altre mod, e non serve installare altro.
 mod apri;
 mod novita;
 use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
 
-/// (dove, dati, si sostituisce se c'e' gia'). La .dll e' compressa da build.rs.
-const FILE: [(&str, &[u8], bool); 5] = [
+/// (dove, dati, si sostituisce se c'e' gia'). Le .dll e l'.exe sono compressi da build.rs.
+const FILE: [(&str, &[u8], bool); 7] = [
     ("skin/dll/skin_personalizzate.dll", include_bytes!(concat!(env!("OUT_DIR"), "/skin_personalizzate.lzms")), true),
+    // il programma che avvia il gioco (gioca/) e la libreria che ci mette dentro (avvio/)
+    ("skin/dll/avvio.dll", include_bytes!(concat!(env!("OUT_DIR"), "/avvio.lzms")), true),
+    (GIOCA, include_bytes!(concat!(env!("OUT_DIR"), "/gioca.lzms")), true),
     ("skin/dll/skin_nuove.txt", include_bytes!("../dati/skin_nuove.txt"), false),
     ("skin/mod/menu/01_071_SkinEditor.gfx", include_bytes!("../dati/01_071_SkinEditor.gfx"), true),
     ("skin/mod/parts/METTI QUI LE SKIN.txt", include_bytes!("../dati/METTI QUI LE SKIN.txt"), false),
@@ -13,7 +17,7 @@ const FILE: [(&str, &[u8], bool); 5] = [
     ("arena/catalogo.json", include_bytes!("../../arena/catalogo.json"), true),
 ];
 /// Arena, Boss Rush e Torre: fatti dai file originali del gioco (strumenti/crea_salto_arena.py, crea_boss_rush.py, crea_torre.py).
-const SALTO: [(&str, &[u8]); 29] = [
+const SALTO: [(&str, &[u8]); 37] = [
     ("skin/mod/event/common.emevd.dcx", include_bytes!("../dati/salto/common.emevd.dcx")),
     ("skin/mod/event/m13_20_00_00.emevd.dcx", include_bytes!("../dati/salto/m13_20_00_00.emevd.dcx")),
     ("skin/mod/map/mapstudio/m13_20_00_00.msb.dcx", include_bytes!("../dati/salto/m13_20_00_00.msb.dcx")),
@@ -46,58 +50,53 @@ const SALTO: [(&str, &[u8]); 29] = [
     ("skin/mod/param/drawparam/m13_20_0000.gparam.dcx", include_bytes!("../dati/colosseo/solo/m13_20_0000.gparam.dcx")),
     // dialoghi sempre caricati, piu' il mercante del Boss Rush
     ("skin/mod/script/talk/m00_00_00_00.talkesdbnd.dcx", include_bytes!("../dati/colosseo/m00_00_00_00.talkesdbnd.dcx")),
+    // la statua del drago nel campo di prova: da li' si parte come dal tavolo della Tavola Rotonda (strumenti/statua)
+    ("skin/mod/map/mapstudio/m10_00_00_00.msb.dcx", include_bytes!("../dati/statua/m10_00_00_00.msb.dcx")),
+    ("skin/mod/asset/aeg/aeg574/aeg574_653.geombnd.dcx", include_bytes!("../dati/statua/aeg574_653.geombnd.dcx")),
+    ("skin/mod/asset/aeg/aeg574/aeg574_653_h.geomhkxbnd.dcx", include_bytes!("../dati/statua/aeg574_653_h.geomhkxbnd.dcx")),
+    ("skin/mod/asset/aeg/aeg574/aeg574_653_l.geomhkxbnd.dcx", include_bytes!("../dati/statua/aeg574_653_l.geomhkxbnd.dcx")),
+    ("skin/mod/asset/aet/aet574/aet574_653.tpf.dcx", include_bytes!("../dati/statua/aet574_653.tpf.dcx")),
+    ("skin/mod/asset/aet/aet574/aet574_653_l.tpf.dcx", include_bytes!("../dati/statua/aet574_653_l.tpf.dcx")),
+    ("skin/mod/asset/aet/aet574/aet574_654.tpf.dcx", include_bytes!("../dati/statua/aet574_654.tpf.dcx")),
+    ("skin/mod/asset/aet/aet574/aet574_654_l.tpf.dcx", include_bytes!("../dati/statua/aet574_654_l.tpf.dcx")),
     // per ultimo: la mod accende il motore solo se trova questo
     ("skin/mod/event/m12_00_00_00.emevd.dcx", include_bytes!("../dati/salto/m12_00_00_00.emevd.dcx")),
 ];
 /// Server di Church Guard (https://www.nexusmods.com/eldenringnightreign/mods/505): il suo file non e' nostro, quindi non e' qui dentro.
+const GIOCA: &str = "Gioca.exe";
 const SERVER: &str = "server/cl_server_redirector.dll";
 const SERVER_INI: &str = "[cl_server_redirector]
 CL_SERVER_URL=https://nightreign.fs-emu.net
 ;il nostro gruppo: si incontra solo chi ha scritto lo stesso nome
 CL_CUSTOM_SHARD_NAME=ColourAscension
-;il salvataggio a parte lo sceglie gia' il profilo .me3
+;il salvataggio a parte lo sceglie gia' la mod
 CL_USE_ALT_SAVE=false
 ";
 const SALVATAGGIO: &str = "NR0000.ca2";
-const AVVIA: &str = "@echo off
-set \"ME3=%LOCALAPPDATA%\\Programs\\garyttierney\\me3\\bin\\me3.exe\"
-if not exist \"%ME3%\" (
-  echo Manca me3: scaricalo da https://github.com/garyttierney/me3/releases, installalo e riprova.
-  pause
-  exit /b 1
-)
-\"%ME3%\" launch --auto-detect -p \"%~dp0PROFILO\"
-if errorlevel 1 pause
-";
+/// La riserva, per chi vuole Seamless: il resto parte dal collegamento.
+const SEAMLESS: &str = "@echo off\nstart \"\" \"%~dp0Gioca.exe\" --seamless\n";
 const LEGGIMI: &str = "COLOURFUL ASCENSION
 
-Avvia.bat                fa partire il gioco con la mod. Lo stesso fa il collegamento sul desktop.
-Avvia con Seamless.bat   la riserva, se il server va giu': serve Seamless Co-op, con la cartella SeamlessCoop dentro \"seamless\".
+Per giocare: il collegamento \"Colourful Ascension\" sul desktop, oppure Gioca.exe in questa cartella.
+Avvia con Seamless.bat e' la riserva, se il server va giu': serve Seamless Co-op, con la cartella SeamlessCoop dentro \"seamless\".
 
-- Serve me3: https://github.com/garyttierney/me3/releases
+- Serve solo il gioco su Steam.
 - Per giocare con gli altri serve il file di Church Guard, cl_server_redirector.dll, in \"server\":
   https://www.nexusmods.com/eldenringnightreign/mods/505
-  Messo il file, riapri l'installatore. Senza, si gioca da soli.
+  Senza, si gioca da soli.
 - Il salvataggio e' a parte (NR0000.ca2): quello del gioco e quello di Daybreak non vengono toccati.
-- Per toglierla basta cancellare questa cartella e il collegamento sul desktop.
+- Se non parte, in avvio.log c'e' scritto perche'. Se sparisce un file, guarda se l'ha tolto l'antivirus.
+- Per toglierla basta cancellare questa cartella e i collegamenti.
+
+avvio.dll usa parti di me3 di garyttierney (https://github.com/garyttierney/me3), licenza MIT: skin/dll/LICENZA-me3-MIT.txt
 ";
-/// Con che cosa si gioca in gruppo.
-#[derive(Clone, Copy, PartialEq)]
-enum Rete {
-    Server,
-    Seamless,
-    Nessuna,
-}
-/// Il profilo per me3. Senza server non si va mai in linea: finirebbe su quello ufficiale.
-fn profilo(rete: Rete) -> String {
-    let (cima, suo) = match rete {
-        Rete::Server => ("start_online = true\n", "[[natives]]\npath = 'server/cl_server_redirector.dll'\nload_early = true\n\n"),
-        Rete::Seamless => ("savefile_exts = [\"co2\"]\nstart_online = false\n", "[[natives]]\npath = 'seamless/SeamlessCoop/nrsc.dll'\nload_early = true\n\n"),
-        Rete::Nessuna => ("start_online = false\n", ""),
-    };
-    format!("# Colourful Ascension. Lo riscrive l'installatore.\nprofileVersion = \"v1\"\nsavefile = \"{SALVATAGGIO}\"\n{cima}disable_arxan = true\n
-[[supports]]\ngame = \"nightreign\"\n\n{suo}[[natives]]\npath = 'skin/dll/skin_personalizzate.dll'\nload_early = true\ninitializer = {{ function = \"skin_init\" }}\n
-[[packages]]\nid = 'colourful-ascension'\npath = 'skin/mod'\n")
+/// Gli avvii della 2.0.0, che passavano da me3. Si tolgono solo se sono quelli scritti dall'installatore.
+fn togli_vecchi(d: &Path) {
+    for (f, suo) in [("Colourful Ascension.me3", "Lo riscrive l'installatore"), ("Colourful Ascension + Seamless.me3", "Lo riscrive l'installatore"), ("Avvia.bat", "garyttierney\\me3")] {
+        if fs::read_to_string(d.join(f)).is_ok_and(|t| t.contains(suo)) {
+            let _ = fs::remove_file(d.join(f));
+        }
+    }
 }
 /// Una cartella di Daybreak: serve solo a prendere il file del server e le cose fatte con la mod di prima. Non si tocca.
 fn e_daybreak(d: &Path) -> bool {
@@ -189,7 +188,7 @@ fn installa(d: &Path) -> Result<bool, String> {
     // prima la libreria: se il gioco e' aperto ci si ferma qui
     for (dove, dati, sopra) in FILE {
         if sopra || !d.join(dove).exists() {
-            if dove.ends_with(".dll") {
+            if dove.ends_with(".dll") || dove == GIOCA {
                 metti(dove, &apri::apri(dati).ok_or("questo installatore e' rovinato: riscaricalo")?)?;
             } else {
                 metti(dove, dati)?;
@@ -201,27 +200,23 @@ fn installa(d: &Path) -> Result<bool, String> {
     }
     let server = d.join(SERVER).is_file();
     let testo = |t: &str| t.replace('\n', "\r\n").into_bytes();
-    let (normale, riserva) = ("Colourful Ascension.me3", "Colourful Ascension + Seamless.me3");
-    metti(normale, &testo(&profilo(if server { Rete::Server } else { Rete::Nessuna })))?;
-    metti(riserva, &testo(&profilo(Rete::Seamless)))?;
-    metti("Avvia.bat", &testo(&AVVIA.replace("PROFILO", normale)))?;
-    metti("Avvia con Seamless.bat", &testo(&AVVIA.replace("PROFILO", riserva)))?;
+    metti("Avvia con Seamless.bat", &testo(SEAMLESS))?;
+    metti("skin/dll/LICENZA-me3-MIT.txt", include_bytes!("../avvio/LICENZA-me3-MIT.txt"))?;
     metti("LEGGIMI.txt", &testo(LEGGIMI))?;
     // chi ha cambiato gruppo o server tiene il suo
     if !d.join("server/cl_server_redirector.ini").exists() {
         metti("server/cl_server_redirector.ini", &testo(SERVER_INI))?;
     }
+    togli_vecchi(d);
     Ok(server)
 }
 /// Cartelle dei salvataggi del gioco, una per account, dove il nostro non c'e' ancora e quello del gioco si'.
 fn senza_salvataggio(nightreign: &Path) -> Vec<PathBuf> {
     fs::read_dir(nightreign).into_iter().flatten().flatten().map(|x| x.path()).filter(|p| p.join("NR0000.sl2").is_file() && !p.join(SALVATAGGIO).exists()).collect()
 }
-/// Collegamento sul desktop, fatto da Windows. I percorsi passano dall'ambiente: un nome strano non diventa un comando.
+/// Collegamenti sul desktop e nel menu Start: li fa il programma della mod, che mette l'icona del gioco e controlla che ci siano.
 fn collegamento(d: &Path) -> bool {
-    const FAI: &str = "$s=New-Object -ComObject WScript.Shell;$l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Colourful Ascension.lnk'));$l.TargetPath=Join-Path $env:CA_DOVE 'Avvia.bat';$l.WorkingDirectory=$env:CA_DOVE;if($env:CA_ICONA){$l.IconLocation=$env:CA_ICONA};$l.Save()";
-    let io = std::env::current_exe().unwrap_or_default();
-    novita::di_windows("WindowsPowerShell\\v1.0\\powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", FAI]).env("CA_DOVE", d).env("CA_ICONA", io).output().is_ok_and(|r| r.status.success())
+    std::process::Command::new(d.join(GIOCA)).arg("--collegamento").status().is_ok_and(|r| r.success())
 }
 fn chiedi(t: &str) -> String {
     print!("{t}");
@@ -233,13 +228,20 @@ fn chiedi(t: &str) -> String {
 fn si(t: &str) -> bool {
     !chiedi(t).to_lowercase().starts_with('n')
 }
-/// Dove va: nella cartella data, o in quella dell'utente.
-fn dove(arg: Option<&str>) -> PathBuf {
-    arg.map(PathBuf::from).filter(|p| p.is_dir() && !e_daybreak(p)).unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into())).join("Colourful Ascension"))
+/// Dove si ricorda l'ultima installazione, per aggiornarla al suo posto.
+fn ricordo() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Colourful Ascension/cartella.txt")
 }
-/// La prima volta: il file del server e le cose di prima si prendono da Daybreak, se c'e'; se no il file lo si chiede.
-fn prima_volta(d: &Path, arg: Option<&Path>) {
-    println!("Cerco il file del server di Church Guard e i colori che avevi gia'...");
+/// Quella data; se no quella di prima (`note`); se no accanto a Daybreak; se no nella cartella dell'utente, che e' l'ultima di `note`.
+fn dove(arg: Option<&Path>, note: &[PathBuf], daybreak: Option<&Path>) -> PathBuf {
+    arg.filter(|p| p.is_dir() && !e_daybreak(p)).map(Path::to_path_buf)
+        .or_else(|| note.iter().find(|p| p.join("skin/dll/skin_personalizzate.dll").is_file()).cloned())
+        .or_else(|| daybreak.and_then(Path::parent).map(|p| p.join("Colourful Ascension")))
+        .unwrap_or_else(|| note.last().cloned().unwrap_or_default())
+}
+/// Le cartelle di Daybreak, quella usata per ultima davanti: dai collegamenti, o guardando nei dischi.
+fn cerca_daybreak(arg: Option<&Path>) -> Vec<PathBuf> {
+    println!("Cerco la cartella di Daybreak: la mod va li' accanto, e da li' prendo il file del server e i tuoi colori...");
     let mut v: Vec<PathBuf> = arg.filter(|p| e_daybreak(p)).map(Path::to_path_buf).into_iter().chain(dai_collegamenti()).collect();
     if v.is_empty() {
         println!("Non e' nei collegamenti: guardo nei dischi, puo' volerci un minuto...");
@@ -247,6 +249,10 @@ fn prima_volta(d: &Path, arg: Option<&Path>) {
     }
     let usata = |p: &PathBuf| fs::metadata(p.join("Italiano e reliquie/skin/dll/skin_colori.txt")).and_then(|m| m.modified()).ok();
     v.sort_by_key(|p| std::cmp::Reverse(usata(p)));
+    v
+}
+/// La prima volta: il file del server e le cose di prima si prendono da Daybreak, se c'e'; se no il file lo si chiede.
+fn prima_volta(d: &Path, v: &[PathBuf]) {
     if let Some(da) = v.first() {
         println!("Trovata la cartella di Daybreak (non la cambio): {}", da.display());
         match porta(da, d) {
@@ -285,24 +291,33 @@ fn main() {
     if fatto.is_empty() && novita::cerca(arg.as_deref()) {
         return;
     }
-    let d = dove(arg.as_deref());
+    let arg = arg.as_deref().map(Path::new);
+    let casa = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into())).join("Colourful Ascension");
+    let note: Vec<PathBuf> = fs::read_to_string(ricordo()).ok().map(|t| PathBuf::from(t.trim())).into_iter().chain([casa]).collect();
+    // se si sa gia' dove va e il server c'e', non si cerca niente
+    let gia = dove(arg, &note, None);
+    let v = if gia.join(SERVER).is_file() { vec![] } else { cerca_daybreak(arg) };
+    let d = dove(arg, &note, v.first().map(PathBuf::as_path));
     println!("Cartella: {}", d.display());
     if !d.join(SERVER).is_file() {
-        prima_volta(&d, arg.as_deref().map(Path::new));
+        prima_volta(&d, &v);
     }
     loop {
         match installa(&d) {
             Ok(server) => {
-                salvataggi();
-                let sul_desktop = collegamento(&d);
-                println!("\nFATTO. Per giocare: {}", if sul_desktop { "il collegamento \"Colourful Ascension\" sul desktop." } else { "Avvia.bat in quella cartella." });
+                let _ = scrivi(&ricordo(), d.to_string_lossy().as_bytes());
+                // prima delle domande: chi chiude la finestra qui ha gia' tutto
+                if collegamento(&d) {
+                    println!("\nFATTO. Per giocare: il collegamento \"Colourful Ascension\" sul desktop.");
+                } else {
+                    println!("\nFATTO, ma Windows non mi fa creare il collegamento. Ti apro la cartella: per giocare c'e' Gioca.exe.");
+                    let _ = std::process::Command::new("explorer").arg(&d).spawn();
+                }
                 if !server {
                     println!("Senza il file del server si gioca da soli. Come metterlo e' scritto in LEGGIMI.txt.");
                 }
-                if !PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Programs/garyttierney/me3/bin/me3.exe").is_file() {
-                    println!("Manca me3, che serve per avviarla: https://github.com/garyttierney/me3/releases");
-                }
                 println!("\nNel gioco: specchio > Cambia aspetto > 2 per i colori, F6 (RT con il controller) nel menu delle reliquie per modificarle.");
+                salvataggi();
                 break;
             }
             Err(e) => {
@@ -326,14 +341,6 @@ mod prove {
         d
     }
     #[test]
-    fn profili() {
-        let [server, seamless, soli] = [Rete::Server, Rete::Seamless, Rete::Nessuna].map(profilo);
-        assert!(server.contains("start_online = true") && server.contains("cl_server_redirector.dll") && !server.contains("nrsc.dll"));
-        // mai in linea senza il server nostro, mai i due insieme
-        assert!([&seamless, &soli].iter().all(|t| t.contains("start_online = false") && !t.contains("redirector")) && seamless.contains("nrsc.dll") && !soli.contains("nrsc.dll"));
-        assert!([server, seamless, soli].iter().all(|t| t.contains("savefile = \"NR0000.ca2\"") && t.contains("function = \"skin_init\"") && !t.to_lowercase().contains("daybreak")));
-    }
-    #[test]
     fn nel_collegamento() {
         let t = "xx\"C:\\Giochi\\Città\\Daybreak.me3\"";
         let d: Vec<u8> = [7u8].into_iter().chain(t.encode_utf16().flat_map(|x| x.to_le_bytes())).collect();
@@ -344,9 +351,8 @@ mod prove {
         let (d, day) = (cartella("nuova"), cartella("daybreak"));
         // senza server si resta da soli
         assert!(!installa(&d).unwrap());
-        assert!(fs::read_to_string(d.join("Colourful Ascension.me3")).unwrap().contains("start_online = false"));
         for (dove, _, _) in FILE {
-            let vero = Path::new("dati").join(Path::new(dove).file_name().unwrap());
+            let vero = Path::new("dati").join(if dove == GIOCA { "gioca.exe".as_ref() } else { Path::new(dove).file_name().unwrap() });
             assert!(fs::read(d.join(dove)).unwrap() == fs::read(&vero).unwrap_or_else(|_| fs::read("../arena/catalogo.json").unwrap()), "{dove}");
         }
         assert!(SALTO.iter().all(|(dove, dati)| fs::read(d.join(dove)).unwrap() == *dati));
@@ -359,10 +365,14 @@ mod prove {
         // col server, e installando sopra: il gruppo scritto a mano e i colori restano
         scrivi(&d.join(SERVER), b"x").unwrap();
         scrivi(&d.join("server/cl_server_redirector.ini"), b"mio").unwrap();
+        // gli avvii della 2.0.0 se ne vanno, un profilo fatto a mano resta
+        for (f, x) in [("Colourful Ascension.me3", "# Colourful Ascension. Lo riscrive l'installatore."), ("Avvia.bat", "%LOCALAPPDATA%\\Programs\\garyttierney\\me3\\bin"), ("Colourful Ascension + Seamless.me3", "mio")] {
+            scrivi(&d.join(f), x.as_bytes()).unwrap();
+        }
         assert!(installa(&d).unwrap());
-        assert!(fs::read_to_string(d.join("Colourful Ascension.me3")).unwrap().contains("start_online = true"));
+        assert!(!d.join("Colourful Ascension.me3").exists() && !d.join("Avvia.bat").exists() && d.join("Colourful Ascension + Seamless.me3").exists());
         assert!(fs::read(d.join("server/cl_server_redirector.ini")).unwrap() == b"mio" && fs::read(d.join("skin/dll/skin_colori.txt")).unwrap() == b"colori");
-        assert!(fs::read_to_string(d.join("Avvia.bat")).unwrap().contains("-p \"%~dp0Colourful Ascension.me3\"\r\n"));
+        assert!(fs::read_to_string(d.join("Avvia con Seamless.bat")).unwrap().contains("Gioca.exe\" --seamless\r\n"));
         [d, day].iter().for_each(|x| fs::remove_dir_all(x).unwrap());
     }
     #[test]
@@ -381,8 +391,17 @@ mod prove {
         let (mia, day) = (cartella("mia"), cartella("vecchia"));
         scrivi(&day.join("dll/ServerRedirector/cl_server_redirector.dll"), b"x").unwrap();
         // l'aggiornamento della versione vecchia puo' passare la cartella di Daybreak: li' non si installa
-        assert_eq!(dove(mia.to_str()), mia);
-        assert!(dove(day.to_str()) == dove(None) && dove(Some("Z:\\non c'e'")) == dove(None) && dove(None).ends_with("Colourful Ascension"));
+        let casa = mia.join("casa");
+        let note = [mia.join("prima"), casa.clone()];
+        assert_eq!(dove(Some(&mia), &note, Some(&day)), mia);
+        // la prima volta accanto a Daybreak, senza Daybreak nella cartella dell'utente
+        assert_eq!(dove(Some(&day), &note, Some(&day)), day.with_file_name("Colourful Ascension"));
+        assert!(dove(None, &note, None) == casa && dove(Some("Z:\\non c'e'".as_ref()), &note, None) == casa);
+        // dopo, sempre al suo posto
+        scrivi(&casa.join("skin/dll/skin_personalizzate.dll"), b"x").unwrap();
+        assert_eq!(dove(Some(&day), &note, Some(&day)), casa);
+        scrivi(&note[0].join("skin/dll/skin_personalizzate.dll"), b"x").unwrap();
+        assert_eq!(dove(None, &note, Some(&day)), note[0]);
         [mia, day].iter().for_each(|x| fs::remove_dir_all(x).unwrap());
     }
 }

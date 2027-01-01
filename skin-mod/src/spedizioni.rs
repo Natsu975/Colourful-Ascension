@@ -313,12 +313,23 @@ unsafe fn parti(d: usize) {
 /// Da alzare quando cambiano gli eventi, gli interruttori o i boss dell'arena: versioni diverse non si devono incontrare. Cercando
 /// ci pensa la password, in squadra `amici::versioni_diverse`.
 pub const VERSIONE: u8 = 15;
+/// La versione da dire ai compagni: chi ha un pacchetto di boss in piu' va d'accordo solo con chi ha lo stesso.
+pub fn versione() -> String {
+    versione_con(crate::boss::aggiunti_presenti())
+}
+fn versione_con(aggiunti: &str) -> String {
+    let righe = aggiunti.lines().filter(|r| r.starts_with("nemico ")).flat_map(|r| r.trim_end().bytes());
+    match righe.fold(0u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193).wrapping_add(1)) {
+        0 => VERSIONE.to_string(),
+        h => format!("{VERSIONE}+{h:08x}"),
+    }
+}
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
 /// Chi fa il Boss Rush non incontra chi fa l'arena. Maiuscole e spazi ai lati non contano: due amici che la scrivono un po' diversa si trovano lo stesso.
 fn password_arena(p: &[u16], rush: bool) -> [u16; 9] {
     let p: Vec<u16> = String::from_utf16_lossy(p).trim().to_lowercase().encode_utf16().collect();
     let mut h = 0xcbf2_9ce4_8422_2325u64;
-    let boss = include_str!("../../strumenti/boss_arena.txt").lines().filter(|r| !r.starts_with('#')).flat_map(|r| r.trim_end().bytes());
+    let boss = include_str!("../../strumenti/boss_arena.txt").lines().chain(crate::boss::aggiunti_presenti().lines()).filter(|r| !r.starts_with('#')).flat_map(|r| r.trim_end().bytes());
     for b in [VERSIONE, rush as u8].into_iter().chain(boss).chain(p.iter().flat_map(|c| c.to_le_bytes())) {
         h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
     }
@@ -557,6 +568,13 @@ pub fn installa() -> Result<(), String> {
 #[cfg(test)]
 mod prove {
     use super::*;
+    #[test]
+    fn versione_col_pacchetto() {
+        assert_eq!((versione(), versione_con("# solo note\n")), (VERSIONE.to_string(), VERSIONE.to_string()));
+        let v = versione_con("# a\r\nnemico 1 c0001 2 3\r\n");
+        assert_eq!(v, versione_con("nemico 1 c0001 2 3\n"));
+        assert!(v.starts_with(&format!("{VERSIONE}+")) && v != versione_con("nemico 1 c0001 2 4"));
+    }
     /// Uguale per tutti a parita' di password, mai uguale a quella vera.
     #[test]
     fn password_solo_arena() {

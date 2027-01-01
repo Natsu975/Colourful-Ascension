@@ -2,7 +2,7 @@
 
 Mod per **Elden Ring Nightreign**, sul gioco originale. Tutto si usa dentro il gioco. *(Prima si chiamava Daybreak-Qol.)*
 
-Dalla **2.0.0** non serve più Daybreak: boss, armi, effetti e reliquie sono quelli del gioco. Chi vuole restare con Daybreak tenga la 1.17.0. *(La 2.0.0 è ancora da provare in gioco.)*
+Dalla **2.0.0** non serve più Daybreak: boss, armi, effetti e reliquie sono quelli del gioco. Chi vuole restare con Daybreak tenga la 1.17.0. *(La 2.0.1 è stata provata in gioco da soli; in gruppo ancora no.)*
 
 ![Cinque personaggi con le skin ricolorate](immagini/personaggi.jpg)
 
@@ -86,13 +86,13 @@ Dal menu di pausa, premi **4**.
 
 ## Installazione
 
-Servono il gioco e [me3](https://github.com/garyttierney/me3/releases).
+Serve solo il gioco su Steam.
 
 1. Scarica `Colourful.Ascension.zip` dalla pagina **Releases** ed estrai il file.
 2. Chiudi il gioco e fai doppio clic su `Colourful Ascension.exe`.
 3. Gioca dal collegamento **Colourful Ascension** sul desktop.
 
-La mod va nella cartella `Colourful Ascension` del tuo utente; per metterla altrove trascina una cartella sopra il programma. Il file non è firmato, quindi Windows può mostrare un avviso.
+La mod va in una cartella `Colourful Ascension` accanto a quella di Daybreak, se ce l'hai, oppure in quella del tuo utente; per metterla altrove trascina una cartella sopra il programma. Il file non è firmato, quindi Windows può mostrare un avviso. Anche l'antivirus può insospettirsi: la mod entra nel gioco mentre si apre. Se non parte, il motivo è scritto in `avvio.log`.
 
 **Per giocare con gli altri** si usa il server di Church Guard. Il suo file non è nostro e non è incluso: scarica [`cl_server_redirector.dll` da Nexus](https://www.nexusmods.com/eldenringnightreign/mods/505) e trascinalo nella finestra dell'installatore quando lo chiede. Se hai già Daybreak lo copia da lì. Senza quel file si gioca da soli. Ci si incontra fra chi ha questa mod.
 
@@ -106,7 +106,7 @@ La mod va nella cartella `Colourful Ascension` del tuo utente; per metterla altr
 
 ## Per toglierla
 
-Cancella la cartella `Colourful Ascension` e il collegamento sul desktop.
+Cancella la cartella `Colourful Ascension` e i collegamenti sul desktop e nel menu Start.
 
 ## Codice sorgente
 
@@ -116,11 +116,13 @@ Il codice è in questo archivio: [COMPILARE.md](COMPILARE.md) spiega come compil
 
 - Se due giocatori usano la stessa skin, i colori possono coincidere
 - Alcune parti possono avere un nome poco preciso o restare del colore originale
-- La 2.0.0 passa le prove automatiche, ma in gioco non è ancora stata provata
+- La 2.0.1 è stata provata in gioco da soli, non ancora in gruppo
 - Non va usata insieme a Daybreak
 - Al Colosseo dell'Arena compare un mostro solo: dei boss in coppia o in gruppo se ne vede uno
 
 ## Note
+
+L'avvio usa parti di [me3](https://github.com/garyttierney/me3) di garyttierney (licenza MIT), incluse: non va installato.
 
 Progetto amatoriale non ufficiale, non collegato a FromSoftware, Bandai Namco o a Church Guard. Il pannello e i dati delle reliquie sono opera di kyrei71, usati con il suo consenso. Usala a tuo rischio e fai prima una copia dei salvataggi.
 

@@ -1,0 +1,86 @@
+{
+ "blend": "%USERPROFILE%/Documents/modelli 3d/risultati/Statua drago/gioco/Statua drago.blend",
+ "lavoro": "%USERPROFILE%/Documents/modelli 3d/risultati/Statua drago/gioco",
+ "pieno": {
+  "drago_pieno": {
+   "oggetti": [
+    "Drago di pietra"
+   ],
+   "passo": 0.004,
+   "chiudi": 0.012
+  },
+  "base_pieno": {
+   "oggetti": [
+    "Basamento",
+    "Stemma"
+   ],
+   "passo": 0.004,
+   "chiudi": 0.008
+  },
+  "tutto_pieno": {
+   "oggetti": [
+    "Drago di pietra",
+    "Basamento",
+    "Stemma"
+   ],
+   "passo": 0.007,
+   "chiudi": 0.03
+  }
+ },
+ "cuoci": {
+  "drago": {
+   "oggetti": {
+    "Drago di pietra": 60000
+   },
+   "lato": 2048,
+   "uv": "nuove",
+   "pieno": "drago_pieno.npz"
+  },
+  "base": {
+   "oggetti": {
+    "Basamento": 7000,
+    "Stemma": 5000
+   },
+   "lato": 1024,
+   "uv": "nuove",
+   "pieno": "base_pieno.npz"
+  }
+ },
+ "mappa": "m10_00_00_00",
+ "oggetto": {
+  "modello": "AEG574_653",
+  "modello_come": "AEG574_574",
+  "parte_come": "AEG574_206_3000",
+  "urti_da": "AEG574_574",
+  "pezzi": {
+   "drago": "AET574_653",
+   "base": "AET574_654"
+  },
+  "lucido": 0.25,
+  "pos": [
+   36.3,
+   9.88,
+   113.3
+  ],
+  "giro": 28.7,
+  "numero": 0,
+  "urti": {
+   "pieno": "tutto_pieno",
+   "h": 9000,
+   "l": 4000,
+   "materiale": 1
+  }
+ },
+ "punto": {
+  "posto": "c0100_9053",
+  "come": "c0100_9010",
+  "azione_da": "c0100_9000",
+  "numero": 10000505,
+  "pos": [
+   37.45,
+   9.25,
+   115.4
+  ],
+  "giro": 28.7
+ }
+}

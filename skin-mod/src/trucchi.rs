@@ -953,16 +953,33 @@ unsafe extern "system" fn lavori(posto: usize, t: *mut Tempo) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let gestore = leggi(rva(GESTORE));
         if gestore != 0 && posto == gestore + LAVORO {
+            nota_blocco();
             guarda_f9(gestore + PILA);
         }
         if NOSTRO.load(SeqCst) != 0 {
+            finestra::sulla_partita(true);
             f::<FaiGirare>(0x80d6c0)(NOSTRO.as_ptr() as usize, &mut Tempo { tabella: rva(0x2bda590), dt });
             if NOSTRO.load(SeqCst) == 0 {
                 *APERTA.lock().unwrap() = None;
+                finestra::sulla_partita(false);
                 scrivi("[F9] mod menu chiuso");
             }
         }
     }));
+}
+/// Il gioco e' rimasto fermo fra un fotogramma e l'altro: per quanto, in secondi.
+fn fermo(prima: u64, ora: u64) -> Option<f32> {
+    Some(ora.saturating_sub(prima)).filter(|t| prima != 0 && *t >= 700).map(|t| t as f32 / 1000.0)
+}
+/// Scrive nel registro quando il gioco si e' bloccato e per quanto: le righe attorno dicono cosa stava succedendo.
+fn nota_blocco() {
+    use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
+    static PRIMA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ora = unsafe { GetTickCount64() };
+    if let Some(s) = fermo(PRIMA.swap(ora, SeqCst), ora) {
+        let t = unsafe { GetLocalTime() };
+        scrivi(&format!("[blocco] gioco fermo {s:.1} s, finito alle {:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond));
+    }
 }
 unsafe fn guarda_f9(pila: usize) {
     // il tasto si legge sempre, cosi' premerlo in un'altra finestra non vale dopo
@@ -1025,6 +1042,11 @@ mod prove {
         r[DURATA / 4] = -1.0;
         COLPI_FATTI.iter().for_each(|o| r[o / 4] = v);
         r
+    }
+    #[test]
+    fn blocchi_da_segnare() {
+        assert_eq!([fermo(0, 9000), fermo(1000, 1016), fermo(1000, 1699), fermo(5000, 4000)], [None; 4]);
+        assert_eq!([fermo(1000, 1700), fermo(1000, 4100)], [Some(0.7), Some(3.1)]);
     }
     fn aperto(pagina: usize) -> Stato {
         let mut s = Stato::nuovo(pagina);

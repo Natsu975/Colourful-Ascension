@@ -225,7 +225,7 @@ fn percorso(m: Option<HMODULE>) -> PathBuf {
     PathBuf::from(String::from_utf16_lossy(&b[..n]))
 }
 
-/// Chiamata da me3 (initializer) prima che il gioco parta.
+/// Chiamata da avvio.dll (installatore/avvio) prima che il gioco parta.
 #[no_mangle]
 pub extern "C" fn skin_init() -> bool {
     std::panic::catch_unwind(|| {
@@ -243,6 +243,9 @@ pub extern "C" fn skin_init() -> bool {
                     rotella::avvia();
                     if let Err(x) = icone::installa() {
                         scrivi(&format!("[reliquie] tasti del gioco nel menu non attivi: {x}"));
+                    }
+                    if let Err(x) = finestra::installa() {
+                        scrivi(&format!("[finestre] freccia del mouse in partita non disponibile: {x}"));
                     }
                     if let Err(x) = ui::installa() {
                         scrivi(&format!("[interfaccia] voce non aggiunta: {x}"));

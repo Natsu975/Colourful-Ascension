@@ -541,6 +541,54 @@ static ULTIMO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 fn adesso() -> u64 {
     unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
 }
+/// Il gioco chiede se c'e' un suo menu aperto: se no nasconde la freccia del mouse e la tiene al centro dello schermo.
+/// In partita le nostre finestre non hanno un menu sotto (F9), ma la freccia serve lo stesso.
+unsafe extern "system" fn menu_aperto(gestore: usize) -> bool {
+    f::<unsafe extern "system" fn(usize) -> bool>(MENU_APERTO)(gestore) || viva()
+}
+const MENU_APERTO: usize = 0x7b4810;
+/// Solo le due domande che riguardano la freccia: mostrarla, e non riportarla al centro.
+const FRECCIA: [usize; 2] = [0xf670ed, 0xf67410];
+pub fn installa() -> Result<(), String> {
+    FRECCIA.into_iter().try_for_each(|sito| devia_chiamata(sito, MENU_APERTO, menu_aperto as *const () as usize))
+}
+/// Il menu F9 sta sopra la partita, non sopra un menu: finche' c'e' al gioco non arriva niente, ne' tasti ne' mouse ne'
+/// controller. Dopo la chiusura si aspetta che si lasci quello che l'ha chiuso, o diventerebbe un attacco o una schivata.
+static PARTITA: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(LIBERA);
+const LIBERA: u8 = 0;
+const FERMA: u8 = 1;
+const SI_LASCIA: u8 = 2;
+/// A ogni fotogramma del menu, e una volta quando si e' chiuso.
+pub fn sulla_partita(aperto: bool) {
+    PARTITA.store(if aperto { FERMA } else { SI_LASCIA }, std::sync::atomic::Ordering::SeqCst);
+}
+fn resta_ferma(com_e: u8, premuti: impl FnOnce() -> bool) -> bool {
+    com_e == FERMA || (com_e == SI_LASCIA && premuti())
+}
+pub fn partita_ferma() -> bool {
+    #[cfg(test)]
+    if FINTA_PARTITA.get() {
+        return true;
+    }
+    let com_e = PARTITA.load(std::sync::atomic::Ordering::SeqCst);
+    if com_e == LIBERA {
+        return false;
+    }
+    // clic, F, Invio, Q, Esc, F9, e i tasti del controller
+    let premuti = || tasti::in_primo_piano() && ([1, 2, 0x46, 0x0d, 0x51, 0x1b, 0x78].into_iter().any(premuto) || indietro::premuti(adesso()));
+    let ferma = resta_ferma(com_e, premuti);
+    if !ferma {
+        // solo se nel frattempo non si e' riaperto
+        let _ = PARTITA.compare_exchange(SI_LASCIA, LIBERA, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
+    }
+    ferma
+}
+#[cfg(test)]
+thread_local!(static FINTA_PARTITA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(test)]
+pub fn finta_partita(si: bool) {
+    FINTA_PARTITA.set(si);
+}
 pub fn viva() -> bool {
     #[cfg(test)]
     if FINTA.get() {
@@ -554,6 +602,35 @@ thread_local!(static FINTA: std::cell::Cell<bool> = const { std::cell::Cell::new
 #[cfg(test)]
 pub fn finta(si: bool) {
     FINTA.set(si);
+}
+/// Fino a quest'ora e' aperta una finestra dei colori, e se intanto si puo' girare l'anteprima.
+static COLORI: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static GIRA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+thread_local!(static FINTI_COLORI: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) });
+#[cfg(test)]
+pub fn finti_colori(gira: Option<bool>) {
+    FINTI_COLORI.set(gira);
+}
+/// Da chiamare a ogni fotogramma della finestra dei colori. `gira`: la levetta destra li' non serve, muove l'anteprima.
+pub fn colori_aperti(gira: bool) {
+    GIRA.store(gira, std::sync::atomic::Ordering::SeqCst);
+    COLORI.store(adesso() + 200, std::sync::atomic::Ordering::SeqCst);
+}
+fn colori() -> Option<bool> {
+    #[cfg(test)]
+    if let Some(g) = FINTI_COLORI.get() {
+        return Some(g);
+    }
+    (adesso() < COLORI.load(std::sync::atomic::Ordering::SeqCst)).then(|| GIRA.load(std::sync::atomic::Ordering::SeqCst))
+}
+/// C'e' una nostra finestra: i comandi sono suoi, al gioco resta solo il tasto indietro.
+pub fn comanda() -> bool {
+    viva() || colori().is_some()
+}
+/// Il gioco puo' ancora girare l'anteprima allo specchio: levetta destra, o W A S D.
+pub fn anteprima_libera() -> bool {
+    !viva() && colori() == Some(true)
 }
 fn premuto(t: i32) -> bool {
     unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(t) < 0 }
@@ -874,5 +951,16 @@ pub unsafe fn giro_di<S: Schermo>(dove: &Mutex<Option<Aperta<S>>>, dialogo: usiz
         a.congedata = true;
         drop(chiave);
         annulla(dialogo);
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    /// Chiuso il menu F9, la partita riprende quando si lascia il tasto che l'ha chiuso.
+    #[test]
+    fn partita_ferma_fino_al_rilascio() {
+        assert!(resta_ferma(FERMA, || false) && resta_ferma(SI_LASCIA, || true));
+        assert!(!resta_ferma(SI_LASCIA, || false) && !resta_ferma(LIBERA, || true));
     }
 }

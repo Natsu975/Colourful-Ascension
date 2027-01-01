@@ -45,6 +45,21 @@ pub fn mouse_premuto() -> bool {
     [1, 2, 4].into_iter().any(|t| unsafe { GetAsyncKeyState(t) } < 0)
 }
 impl Leve {
+    /// Qualcosa e' premuto o spostato davvero.
+    pub fn usate(&self) -> bool {
+        self.tasti != 0 || self.grilletti.iter().any(|g| *g > 0.25) || self.sinistra.iter().chain(&self.destra).any(|v| v.abs() > 0.43)
+    }
+    /// Aggiunge un altro controller: di ogni leva conta la piu' spinta.
+    pub fn unisci(&mut self, a: &Leve) {
+        self.tasti |= a.tasti;
+        for (dove, v) in [(&mut self.sinistra, a.sinistra), (&mut self.destra, a.destra), (&mut self.grilletti, a.grilletti)] {
+            for (d, v) in dove.iter_mut().zip(v) {
+                if v.abs() > d.abs() {
+                    *d = v;
+                }
+            }
+        }
+    }
     fn aggiungi(&mut self, p: &Pad) {
         // tasti di Windows -> numeri del pannello: su, giu', sinistra, destra, LB, RB, A, B, X, Y
         for (w, n) in [(1, 1), (2, 2), (4, 4), (8, 8), (0x100, 0x10), (0x200, 0x20), (0x1000, 0x100), (0x2000, 0x200), (0x4000, 0x400), (0x8000, 0x800)] {
@@ -54,11 +69,7 @@ impl Leve {
         }
         let l = p.leve.map(|v| (v as f32 / 32767.0).max(-1.0));
         let g = p.grilletti.map(|v| v as f32 / 255.0);
-        for (dove, v) in self.sinistra.iter_mut().chain(&mut self.destra).chain(&mut self.grilletti).zip(l.into_iter().chain(g)) {
-            if v.abs() > dove.abs() {
-                *dove = v;
-            }
-        }
+        self.unisci(&Leve { tasti: 0, sinistra: [l[0], l[1]], destra: [l[2], l[3]], grilletti: g });
     }
 }
 pub struct Comando {
@@ -74,8 +85,9 @@ impl Comando {
     }
     /// Tutti i controller collegati insieme; niente se Windows non ne vede.
     pub fn leve(&mut self, ora: u64) -> Option<Leve> {
-        let leggi = self.leggi?;
-        let mut r = None;
+        // quelli che Windows non vede li legge Steam per il gioco
+        let mut r = crate::indietro::da_steam(ora);
+        let Some(leggi) = self.leggi else { return r };
         for i in 0..4 {
             if ora >= self.salta[i] {
                 let mut p = Pad::default();

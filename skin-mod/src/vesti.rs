@@ -115,6 +115,8 @@ unsafe fn foglio(d: usize, c: Option<Rgb>) {
     for (i, r) in riquadri {
         // la prima volta si tiene l'originale; se il foglio e' stato rifatto cambia solo il posto
         if !f.originali.iter().any(|o| o.0 == i && o.1[2..] == r[2..]) {
+            // stesso posto ma misure nuove: quello di prima non vale piu'
+            f.originali.retain(|o| o.0 != i);
             let mut o = Vec::with_capacity(r[2] as usize * r[3] as usize);
             for y in 0..r[3] as usize {
                 o.extend_from_slice(std::slice::from_raw_parts(riga(r, y), r[2] as usize));

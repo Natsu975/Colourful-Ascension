@@ -35,20 +35,41 @@ pub struct Voce {
     pub numero: u8,
     pub dove: Dove,
 }
-/// I boss che ci sono, tutti del gioco.
+/// I boss che ci sono: quelli del gioco, e in fondo quelli di un pacchetto a parte.
 pub(crate) fn tabella() -> &'static [Voce] {
     static T: OnceLock<Vec<Voce>> = OnceLock::new();
-    T.get_or_init(|| {
-        let (mut su, mut giu) = (0..=u8::MAX, (0..=u8::MAX).rev());
-        include_str!("../../strumenti/boss_arena.txt").lines().filter_map(|r| {
-            let v: Vec<&'static str> = r.split('#').next()?.split_whitespace().collect();
-            match v[..] {
-                ["nemico", id, modello, mente, scheda] => Some(Voce { id: id.parse().ok()?, numero: su.next()?, dove: Dove::Colosseo(modello, mente.parse().ok()?, scheda.parse().ok()?) }),
-                ["signore", id, riga] => Some(Voce { id: id.parse().ok()?, numero: giu.next()?, dove: Dove::SuaArena(riga.parse().ok()?) }),
-                _ => None,
-            }
-        }).collect()
-    })
+    T.get_or_init(|| voci(aggiunti()))
+}
+/// Righe `nemico`, come in boss_arena.txt, di un pacchetto che mette nel gioco altri boss: arena/boss_aggiunti.txt. Vuoto se non c'e'.
+pub(crate) fn aggiunti() -> &'static str {
+    static T: OnceLock<String> = OnceLock::new();
+    T.get_or_init(|| if cfg!(test) { std::env::var("BOSS_IN_PIU").ok().and_then(|p| std::fs::read_to_string(p).ok()) } else { crate::arena_dati::leggi_file("boss_aggiunti.txt") }.unwrap_or_default())
+}
+/// Come sopra, ma solo se il gioco e' partito con quel pacchetto: l'elenco puo' esserci anche quando i suoi boss non ci sono.
+pub(crate) fn aggiunti_presenti() -> &'static str {
+    let del_gioco = voci("").len();
+    let c_e = |v: &Voce| matches!(v.dove, Dove::Colosseo(_, _, scheda) if crate::tabelle::riga_del_tipo("NPC_PARAM_ST", scheda).is_some());
+    // i signori stanno in mezzo solo nel file del gioco: quelli aggiunti sono tutti in fondo
+    if tabella().get(del_gioco).is_some_and(c_e) { aggiunti() } else { "" }
+}
+fn voci(aggiunti: &'static str) -> Vec<Voce> {
+    let (mut su, mut giu) = (0..=u8::MAX, (0..=u8::MAX).rev());
+    let mut v: Vec<Voce> = vec![];
+    let suoi = aggiunti.lines().filter(|r| r.starts_with("nemico "));
+    for r in include_str!("../../strumenti/boss_arena.txt").lines().chain(suoi) {
+        let parole: Vec<&'static str> = r.split('#').next().unwrap_or_default().split_whitespace().collect();
+        let nuova = || match parole[..] {
+            ["nemico", id, modello, mente, scheda] => Some((id.parse().ok()?, Dove::Colosseo(modello, mente.parse().ok()?, scheda.parse().ok()?))),
+            ["signore", id, riga] => Some((id.parse().ok()?, Dove::SuaArena(riga.parse().ok()?))),
+            _ => None,
+        };
+        let Some((id, dove)) = nuova().filter(|(id, _)| v.iter().all(|x| x.id != *id)) else { continue };
+        let numero = if matches!(dove, Dove::Colosseo(..)) { su.next() } else { giu.next() };
+        // i nemici salgono e i signori scendono: dove si incontrano non c'e' piu' posto
+        let Some(numero) = numero.filter(|n| v.iter().all(|x| x.numero != *n)) else { break };
+        v.push(Voce { id, numero, dove });
+    }
+    v
 }
 pub fn cerca(id: u32) -> Option<&'static Voce> {
     tabella().iter().find(|v| v.id == id)
@@ -567,6 +588,20 @@ pub mod prove {
         v
     }
     use crate::arena_dati::prove::catalogo;
+    /// I boss di un pacchetto a parte vanno in fondo e non spostano i numeri degli altri; le righe sbagliate si saltano.
+    #[test]
+    fn boss_di_un_pacchetto() {
+        let base = voci("");
+        assert_eq!(base, tabella());
+        let v = voci("# commento\r\nnemico 900000001 c9999 1 2 # nome\r\nnemico 902100600 c2100 1 2\nsignore 5 6\nnemico rotto\nnemico 900000002 c9998 3 4");
+        assert_eq!((&v[..base.len()], v.len()), (&base[..], base.len() + 2));
+        assert_eq!(v[base.len()], Voce { id: 900000001, numero: 133, dove: Dove::Colosseo("c9999", 1, 2) });
+        assert_eq!(v[base.len() + 1].numero, 134);
+        // troppi: ci si ferma prima di finire sopra i signori
+        let tanti: String = (0..300).map(|i| format!("nemico {} c9999 1 2\n", 800_000_000 + i)).collect();
+        let v = voci(tanti.leak());
+        assert_eq!((v.len(), v.iter().map(|x| x.numero).collect::<HashSet<_>>().len()), (256, 256));
+    }
     #[test]
     fn tabella_completa() {
         let c = catalogo(true);

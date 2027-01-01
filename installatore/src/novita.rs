@@ -54,7 +54,7 @@ fn leggi(t: &str) -> Option<Nuova> {
     })
 }
 /// Programmi di Windows, presi dalla sua cartella e non da dove capita.
-fn di_windows(nome: &str) -> Command {
+pub fn di_windows(nome: &str) -> Command {
     Command::new(PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(nome))
 }
 fn curl() -> Command {

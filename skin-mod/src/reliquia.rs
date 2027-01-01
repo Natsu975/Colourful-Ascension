@@ -746,11 +746,7 @@ impl Stato {
             Voce {
                 icona: icona_di(e),
                 testo: if uno { e.nome.clone() } else { livello(&e.nome).0.to_string() },
-                nota: match (malus, e.malus, e.nuovo) {
-                    (false, true, _) => ("con malus", ROSSO),
-                    (false, _, true) => ("Daybreak", ORO),
-                    _ => ("", ORO),
-                },
+                nota: if !malus && e.malus { ("con malus", ROSSO) } else { ("", ORO) },
                 destra: if uno { 0.0 } else { r.len() as f32 * LARGA + 4.0 },
                 scelta: r.iter().any(|e| if malus { self.b[self.posto + 3] == *e } else { self.b[..3].contains(e) }),
                 spenta: false,

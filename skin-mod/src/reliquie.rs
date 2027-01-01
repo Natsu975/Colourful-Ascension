@@ -1,9 +1,14 @@
 //! Regole delle reliquie: quali effetti possono stare insieme e su quale reliquia. Sono quelle di
 //! `reliquie/pannello/regole.cpp`, riportate una per una; i dati si leggono dallo stesso file, che cosi' resta uno solo.
+use crate::tabelle::Tavole;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::OnceLock,
 };
+
+const AGGIUNTE: usize = 0x3490; // AttachEffectParam
+const GRUPPI_EFFETTI: usize = 0x34d8; // AttachEffectTableParam
+const T_EFFETTI: u32 = 44;
 
 pub const VUOTO: u32 = u32::MAX;
 /// Tre buff e tre malus, ognuno legato al buff nello stesso posto.
@@ -16,8 +21,6 @@ pub struct Eff {
     pub malus: bool,
     pub categorie: u32,
     pub icona: u32,
-    /// Aggiunto da Daybreak.
-    pub nuovo: bool,
     /// y si somma, n no, f conta il primo del gruppo, c regola sua, u non si sa.
     pub somma: char,
     pub chiave: i64,
@@ -51,7 +54,28 @@ pub struct Dati {
 static DATI: OnceLock<Option<Dati>> = OnceLock::new();
 /// None se il file dei dati ha cambiato forma.
 pub fn dati() -> Option<&'static Dati> {
-    DATI.get_or_init(|| Dati::da(include_str!("../../reliquie/pannello/dati.inc"))).as_ref()
+    DATI.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut d = Dati::da(include_str!("../../reliquie/pannello/dati.inc"))?;
+        #[cfg(not(test))]
+        if d.adatta(&crate::tabelle::Gioco, &crate::tabelle::numeri("EQUIP_PARAM_ANTIQUE_ST")) {
+            crate::scrivi(&format!("[reliquie] del gioco: {} effetti, {} reliquie", d.eff.len(), d.rel.len()));
+        }
+        Some(d)
+    }).as_ref()
+}
+/// Testo del gioco senza i suoi segni `<...>` e con gli spazi in ordine.
+fn pulito(t: &str) -> String {
+    let (mut o, mut dentro) = (String::new(), false);
+    for c in t.chars() {
+        match c {
+            '<' => dentro = true,
+            '>' => dentro = false,
+            c if !dentro => o.push(c),
+            _ => {}
+        }
+    }
+    o.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 /// Campi di una riga `{1u,-1,'y',"testo, con virgole"}`: le graffe interne si ignorano.
 fn campi(r: &str) -> Vec<String> {
@@ -93,7 +117,6 @@ impl Dati {
             malus: n(v, 3)? != 0,
             categorie: n(v, 4)? as u32,
             icona: n(v, 5)? as u32,
-            nuovo: n(v, 6)? != 0,
             somma: v.get(7)?.chars().next()?,
             chiave: n(v, 8)?,
             nome: v.get(9)?.clone(),
@@ -118,6 +141,44 @@ impl Dati {
         let mut d = Dati { eff, rel, gruppi, valori, categorie, tipi: vec![] };
         d.tipi = d.creabili();
         Some(d)
+    }
+    /// Il file dei dati ha anche cose che il gioco non ha: resta solo quello che c'e' davvero, coi gruppi, le probabilita' e i nomi
+    /// del gioco. Con le tabelle non ancora caricate non cambia niente. `antiche`: i numeri delle reliquie del gioco.
+    fn adatta(&mut self, t: &dyn Tavole, antiche: &HashSet<i32>) -> bool {
+        let num = |r: &[u8], o: usize| i32::from_le_bytes(r[o..o + 4].try_into().unwrap());
+        let veri: HashMap<u32, Vec<u8>> = t.tutte(AGGIUNTE, 0x38).into_iter().map(|(i, r)| (i as u32, r)).collect();
+        if veri.len() < 500 || antiche.len() < 300 {
+            return false;
+        }
+        // (gruppo, effetto): il gioco lo estrae davvero? Il secondo peso, se c'e', vale al posto del primo
+        let mut pesi: HashMap<i32, HashMap<u32, bool>> = HashMap::new();
+        for (g, r) in t.tutte(GRUPPI_EFFETTI, 12) {
+            let (peso, poi) = (u16::from_le_bytes([r[8], r[9]]), i16::from_le_bytes([r[10], r[11]]));
+            pesi.entry(g).or_default().insert(num(&r, 4) as u32, if poi == -1 { peso > 0 } else { poi > 0 });
+        }
+        if pesi.len() < 100 {
+            return false;
+        }
+        self.eff.retain_mut(|e| {
+            let Some(r) = veri.get(&e.id) else { return false };
+            (e.gruppo, e.ordine) = (num(r, 0x18), num(r, 0x34) as i64);
+            let nome = pulito(&t.testo(T_EFFETTI, num(r, 0x1c) as u32));
+            if !nome.is_empty() {
+                e.nome = nome;
+            }
+            true
+        });
+        let (mut gruppi, mut valori) = (vec![], vec![]);
+        for g in &self.gruppi {
+            let Some(p) = pesi.get(&g.id) else { continue };
+            let da = valori.len();
+            valori.extend(self.del_gruppo(g).iter().map(|v| v / 4).filter(|e| veri.contains_key(e)).filter_map(|e| Some(e * 4 + if *p.get(&e)? { 3 } else { 1 })));
+            gruppi.push(Gruppo { id: g.id, da, n: valori.len() - da, profondo: g.profondo });
+        }
+        (self.gruppi, self.valori) = (gruppi, valori);
+        self.rel.retain(|r| antiche.contains(&(r.id as i32)));
+        self.tipi = self.creabili();
+        true
     }
     pub fn eff(&self, id: u32) -> Option<&Eff> {
         self.eff.binary_search_by_key(&id, |e| e.id).ok().map(|i| &self.eff[i])
@@ -503,6 +564,84 @@ pub mod prove {
         assert_eq!((d.eff.len(), d.categorie.len()), (2270, 13));
         assert_eq!((d.eff(10000).unwrap().nome.as_str(), d.rel(2013322).unwrap().gruppi), ("Ripristino PA con attacchi consecutivi", [2200000, 2200000, 2200000, -1, -1, -1]));
         assert!(finte().len() > 300);
+    }
+    /// Tabelle vere lette da una cartella, un file .param ciascuna: nel progetto non ci possono stare.
+    struct Cartella(std::path::PathBuf);
+    impl Cartella {
+        fn leggi(&self, nome: &str, lunga: usize) -> Vec<(i32, Vec<u8>)> {
+            let d = std::fs::read(self.0.join(nome).with_extension("param")).unwrap();
+            let n = |o: usize| i32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+            (0..u16::from_le_bytes([d[10], d[11]]) as usize).map(|i| (n(0x40 + 24 * i), d[n(0x48 + 24 * i) as usize..][..lunga].to_vec())).collect()
+        }
+    }
+    impl Tavole for Cartella {
+        fn righe(&self, _: usize, _: &HashSet<i32>, _: usize) -> HashMap<i32, Vec<u8>> {
+            unreachable!()
+        }
+        fn tutte(&self, quale: usize, lunga: usize) -> Vec<(i32, Vec<u8>)> {
+            self.leggi(if quale == AGGIUNTE { "AttachEffectParam" } else { "AttachEffectTableParam" }, lunga)
+        }
+        fn testo(&self, _: u32, n: u32) -> String {
+            if n == 7000000 { "<b>Nome</b>  del\ngioco".into() } else { String::new() }
+        }
+    }
+    /// PARAM = cartella con dentro `base`.
+    #[test]
+    fn solo_cose_del_gioco() {
+        let Ok(dove) = std::env::var("PARAM") else { return };
+        let nuovi = || Dati::da(include_str!("../../reliquie/pannello/dati.inc")).unwrap();
+        let leggi = |v: &str| {
+            let c = Cartella(std::path::Path::new(&dove).join(v));
+            let a: HashSet<i32> = c.leggi("EquipParamAntique", 4).into_iter().map(|r| r.0).collect();
+            (c, a)
+        };
+        let ((base, ba), tutti) = (leggi("base"), nuovi());
+        let mut d = nuovi();
+        assert!(!d.adatta(&base, &HashSet::new()) && d.valori == tutti.valori && d.eff.len() == tutti.eff.len(), "tabelle non ancora pronte");
+        assert!(d.adatta(&base, &ba));
+        println!("effetti {} reliquie {} gruppi {} voci {}", d.eff.len(), d.rel.len(), d.gruppi.len(), d.valori.len());
+        let veri: HashSet<u32> = base.tutte(AGGIUNTE, 4).into_iter().map(|r| r.0 as u32).collect();
+        assert_eq!((d.eff.len(), d.rel.len()), (2270 - 191, 1119 - 270));
+        assert!(d.eff.iter().all(|e| veri.contains(&e.id)) && d.valori.iter().all(|v| d.eff(v / 4).is_some() || tutti.eff(v / 4).is_none()));
+        assert_eq!(pulito("<b>Nome</b>  del\ngioco"), "Nome del gioco");
+        // di ogni colore, piccola o grande, normale o profonda, se ne puo' creare ancora una
+        assert!((0..24).all(|k| tutti.tipi[k].is_empty() || !d.tipi[k].is_empty()), "{:?}", d.tipi.iter().map(Vec::len).collect::<Vec<_>>());
+        // la finestra, sulle reliquie di prova: propone solo effetti del gioco e quello che chiama in regola lo e'
+        let (mut buone, mut scelte) = (0, 0);
+        for (r, b) in finte().into_iter().filter(|(r, b)| d.modificabile(*r, b).is_ok()) {
+            buone += d.va_bene(r, &b) as usize;
+            for p in 0..quanti(&b) {
+                let (v, legali) = d.buff_possibili(r, &b, p);
+                scelte += v.len();
+                assert!(v.iter().all(|e| veri.contains(e)));
+                for e in v.iter().take(3).filter(|_| legali) {
+                    let m = d.malus_possibili(r, &b, p, *e);
+                    let mut y = b;
+                    (y[p], y[p + 3]) = (*e, m.first().copied().unwrap_or(VUOTO));
+                    let (i, z) = d.sistema(r, &y).unwrap();
+                    assert!(ba.contains(&(i as i32)) && d.va_bene(i, &z));
+                }
+            }
+        }
+        println!("reliquie di prova in regola {buone}, scelte proposte {scelte}");
+        // i drop sono quelli del gioco: questi nel file dei dati escono solo da tre gruppi, nel gioco da tutti, e la finestra li mette su una reliquia normale
+        // e su una profonda
+        let spenti: Vec<u32> = (7043200..=7044600).step_by(100).filter(|e| *e != 7043900).collect();
+        assert_eq!(spenti.len(), 14);
+        let escono = |d: &Dati, e: u32, profondo: bool| d.gruppi.iter().filter(|g| g.id < 3000000 && g.profondo == profondo && d.segni(g.id, e) & 2 != 0).count();
+        for e in spenti {
+            assert!(d.eff(e).is_some());
+            let quanti = [(&d, false), (&d, true), (&tutti, false), (&tutti, true)].map(|(d, profondo)| escono(d, e, profondo));
+            assert_eq!(quanti, [36, 2, 3, 0], "{e}");
+            let va = |(r, b): &(u32, Buff)| {
+                let m = d.malus_possibili(*r, b, 0, e);
+                let mut y = *b;
+                (y[0], y[3]) = (e, m.first().copied().unwrap_or(VUOTO));
+                d.sistema(*r, &y).is_some_and(|(i, z)| z.contains(&e) && ba.contains(&(i as i32)) && d.va_bene(i, &z))
+            };
+            assert!(finte().iter().filter(|(r, b)| d.modificabile(*r, b).is_ok()).any(va), "{e}");
+        }
+        assert!(buone > 50 && scelte > 1000);
     }
     /// Scrive i casi e le nostre risposte, da confrontare col programma di kyrei71 (`REGOLE` = cartella).
     #[test]

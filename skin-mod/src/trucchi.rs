@@ -130,9 +130,9 @@ static GRUPPO: AtomicBool = AtomicBool::new(false);
 static DENTRO: AtomicBool = AtomicBool::new(false);
 
 // ---- danni moltiplicati ----
-/// Due effetti ("+39%" e "+40%" delle passive): si cambiano finche' un moltiplicatore e' acceso e poi si rimettono.
-const EFFETTI: [i32; 2] = [7069040, 7069039];
-const COM_ERANO: [f32; 2] = [1.4, 1.39];
+/// Due effetti del gioco che non si vedono mai (nove e dieci invasori sconfitti: ne arrivano quattro): si cambiano finche' un moltiplicatore e' acceso e poi si rimettono.
+const EFFETTI: [i32; 2] = [7069210, 7069209];
+const COM_ERANO: [f32; 2] = [1.9672, 1.8385];
 const DURATA: usize = 8;
 const COLPI_FATTI: [usize; 5] = [0x38, 0x3c, 0x40, 0x44, 0x1dc];
 const COLPI_PRESI: [usize; 8] = [0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x1d0];

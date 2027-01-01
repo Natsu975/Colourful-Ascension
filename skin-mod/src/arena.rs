@@ -885,7 +885,7 @@ impl Stato {
             Cosa::Passiva(id) => {
                 let c_era = self.s.passive.contains(&id);
                 let prima = self.s.passive.len();
-                self.s.passive.retain(|p| *p != id && (c_era || passive::insieme(*p, id)));
+                self.s.passive.retain(|p| *p != id);
                 if !c_era {
                     if self.s.passive.len() < prima {
                         self.dice("Di reincarnazioni se ne può avere una sola: tolta quella di prima");
@@ -1399,7 +1399,7 @@ impl Stato {
         let mut y2 = self.breve(z, 0, dx, y + 48.0, dw) + 10.0;
         if let Some(b) = self.s.boss.and_then(|b| self.c.boss(b)) {
             let suo = matches!(crate::boss::cerca(b.id), Some(crate::boss::Voce { dove: crate::boss::Dove::SuaArena(_), .. }));
-            for (si, t) in [(b.pronto && suo, "Nella sua arena"), (b.pronto && !suo, "Al Colosseo"), (b.daybreak, "Aggiunto da Daybreak"), (!b.pronto, "Non ancora pronto")] {
+            for (si, t) in [(b.pronto && suo, "Nella sua arena"), (b.pronto && !suo, "Al Colosseo"), (!b.pronto, "Non ancora pronto")] {
                 if si {
                     z.scritta(dx, y2 + 14.0, dw, 17.0, false, t);
                     y2 += 26.0;
@@ -1749,11 +1749,7 @@ impl Stato {
         }
         z.titolo(dx, y + 96.0, dw, "Attive");
         let mut v: Vec<(String, String)> = vec![];
-        let attacco = passive::attacco(&self.s.conteggi, &ha);
-        if attacco > 0 {
-            v.push((String::new(), format!("Attacco +{attacco}% dai conteggi")));
-        }
-        v.extend(CONTI.iter().zip(self.s.conteggi).filter_map(|(c, n)| Some((String::new(), format!("{} dai conteggi", c.altro(n, &ha)?)))));
+        v.extend(CONTI.iter().zip(self.s.conteggi).map(|(c, n)| c.dice(n, &ha)).filter(|t| !t.is_empty()).map(|t| (String::new(), format!("{t} dai conteggi"))));
         // davanti quello che si sta scegliendo: l'elenco e' corto
         let conti = v.len();
         v.extend(self.s.passive.iter().filter_map(|p| self.passiva(*p)).map(|p| (p.immagine(), p.nome.clone())));
@@ -1780,7 +1776,7 @@ impl Stato {
             Self::spiega(z, [dx, y + 430.0, dw], 5, &p.info);
         } else if self.gruppo == CONTEGGI && !self.cerca() {
             // di quale reliquia ha bisogno il conteggio sotto il puntatore
-            let nomi = |k: usize| CONTI[k].reliquie().into_iter().filter_map(|e| Some(format!("«{}»", crate::reliquie::dati()?.eff(e)?.nome))).collect::<Vec<_>>().join(" oppure ");
+            let nomi = |k: usize| crate::reliquie::dati().and_then(|d| Some(format!("«{}»", d.eff(CONTI[k].reliquia)?.nome))).unwrap_or_default();
             let (capo, t) = if let Some(Az::Conta(k, _)) = self.fuoco { ("Vale con la reliquia", nomi(k)) } else { ("Come in partita", format!("Ogni conteggio vale solo con la sua reliquia addosso, fra le {} che porti.", if self.s.sei_reliquie { "sei" } else { "tre" })) };
             z.scritta(dx, y + 384.0, dw, 17.0, false, capo);
             Self::spiega(z, [dx, y + 409.0, dw], 6, &t);
@@ -2004,7 +2000,7 @@ impl Stato {
         let p = &self.penombra;
         let mut y1 = y;
         if self.simbolo {
-            z.immagine([x + (w - L) / 2.0, y - 6.0, L, L * penombra::MISURE[1] as f32 / penombra::MISURE[0] as f32], penombra::IMMAGINE);
+            z.immagine([x + (w - L) / 2.0, y - 6.0, L, L], &penombra::immagine(p.simbolo()));
             y1 += L - 6.0;
         }
         let ultima = p.ultima.map_or(String::new(), |u| format!(" ({u:+})"));
@@ -2133,6 +2129,10 @@ impl Schermo for Stato {
     }
 }
 static APERTA: Mutex<Option<Aperta<Stato>>> = Mutex::new(None);
+/// La finestra e' sullo schermo? Nel dubbio, mentre si sta disegnando, si'.
+pub fn aperta() -> bool {
+    APERTA.try_lock().map_or(true, |a| a.is_some())
+}
 
 /// Il bottone si aggiunge solo se il motore ha messo il suo catalogo.
 pub fn presente() -> bool {
@@ -2140,7 +2140,7 @@ pub fn presente() -> bool {
 }
 /// `d`: la finestra del gioco da cui si apre. Vero se si apre.
 pub unsafe fn apri(d: usize) -> bool {
-    let Some(c) = leggi_file("catalogo.json").and_then(|t| Catalogo::da(&t)) else {
+    let Some(c) = leggi_file("catalogo.json").and_then(|t| Catalogo::del_gioco(&t)) else {
         scrivi("[arena] catalogo.json mancante o rotto");
         return false;
     };
@@ -2156,13 +2156,10 @@ pub unsafe fn apri(d: usize) -> bool {
     s.addosso = passive::addosso();
     s.prova = compagno::permesso();
     s.penombra = penombra::leggi();
-    let simbolo = s.penombra.simbolo();
-    std::thread::spawn(move || {
-        penombra::rimetti_emblemi();
-        penombra::prepara(simbolo);
-    });
     scrivi(&format!("[arena] condizioni accese dalle reliquie: {:?}", s.addosso));
     finestra::apri(&APERTA, d, s, &FOTOGRAMMA);
+    // dopo averla aperta: cosi' `spedizioni::guarda` non li toglie
+    penombra::nel_menu(true);
     true
 }
 azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usize) -> (), {
@@ -2572,24 +2569,24 @@ mod prove {
         (0..9).for_each(|_| {
             s.usa(Az::Conta(0, true));
         });
-        s.usa(Az::Conta(6, true));
+        s.usa(Az::Conta(3, true));
         // senza la sua reliquia un conteggio non vale, e lo si dice
         let c_e = |s: &Stato, t: &str| s.vista().quadro.0.iter().filter(|e| e.testo.as_deref().is_some_and(|x| x.contains(t))).count();
         s.usa(Az::Gruppo(CONTEGGI));
         fermo(&mut s);
         assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "dai conteggi")), (CONTI.len(), 0));
         s.addosso = vec![vec![7060001], vec![], vec![], vec![7060300], vec![], vec![]];
-        assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "Attacco +6% dai conteggi"), c_e(&s, "PV +3%")), (3, 1, 0));
+        assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "Attacco +41% dai conteggi"), c_e(&s, "PV +5%")), (5, 1, 0));
         s.usa(Az::Reliquie(true));
-        assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "PV +3% dai conteggi")), (2, 1), "la quarta reliquia conta solo se sono sei");
-        for k in [0, 5, 8] {
+        assert_eq!((c_e(&s, "Serve la reliquia"), c_e(&s, "PV +5% dai conteggi")), (4, 1), "la quarta reliquia conta solo se sono sei");
+        for k in [0, 3, 5] {
             s.fuoco = Some(Az::Conta(k, true));
             assert_eq!(c_e(&s, "Vale con la reliquia"), 1);
             raggiunge(&mut s, "conteggi");
         }
         s.usa(Az::Respawn(true));
         assert!(s.s.sei_reliquie && s.s.respawn);
-        assert_eq!((s.s.conteggi[0], s.s.conteggi[6]), (CONTI[0].massimo, 1));
+        assert_eq!((s.s.conteggi[0], s.s.conteggi[3]), (CONTI[0].massimo, 1));
         s.fuoco = Some(Az::Riga(1));
         for m in [None, Some(0), Some(2), Some(3)] {
             s.allarga(m);
@@ -2705,7 +2702,7 @@ mod prove {
                 s.fonte = fonte;
                 assert!(s.menu == Some(0) && s.tuo == k);
                 // solo boss del Colosseo, in ogni categoria che si vede, con la ricerca e coi tasti
-                assert_eq!(s.categorie_boss(), [2, 3, 4, 5, 6, 7, 8, 9, 10], "i giochi in fondo");
+                assert_eq!(s.categorie_boss(), [2, 3, 4, 5, 6, 7, 8], "i giochi in fondo");
                 for _ in 0..s.categorie_boss().len() {
                     s.tasti(RT);
                     s.tasti(RT);
@@ -3279,7 +3276,7 @@ mod prove {
         foto(&s, "passive");
         s.usa(Az::Gruppo(CONTEGGI));
         s.usa(Az::Conta(5, true));
-        s.usa(Az::Conta(6, true));
+        s.usa(Az::Conta(3, true));
         fermo(&mut s);
         foto(&s, "conteggi");
         s.usa(Az::Respawn(true));

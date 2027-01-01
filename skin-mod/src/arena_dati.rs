@@ -1,6 +1,6 @@
 //! Arena: catalogo, scelta e stato. L'accordo col motore e' in arena/LEGGIMI.md: ci si parla solo con questi file.
-use crate::passive::{ammessa, insieme, CONTI};
-use std::{collections::BTreeMap, path::PathBuf};
+use crate::passive::{ammessa, CONTI};
+use std::{collections::{BTreeMap, BTreeSet, HashSet}, path::PathBuf};
 
 // ---- JSON, quanto basta per questi file ----
 #[derive(Clone, PartialEq, Debug)]
@@ -166,9 +166,8 @@ pub struct Boss {
     pub nome: String,
     pub categorie: Vec<usize>,
     pub difficolta: Vec<usize>,
-    /// Il motore lo sa mettere. Lo dice la sua tabella e non il catalogo, dove sono ancora tutti spenti.
+    /// Il motore lo sa mettere: lo dice la sua tabella, e gli altri del catalogo non si leggono nemmeno.
     pub pronto: bool,
-    pub daybreak: bool,
 }
 #[derive(Debug)]
 pub struct Arma {
@@ -196,6 +195,13 @@ pub struct Effetto {
     pub categoria: usize,
     pub famiglia: Option<u32>,
 }
+/// Toglie i nomi che nessuno usa piu', e rimette a posto chi li indicava.
+fn restano(nomi: &mut Vec<String>, chi: Vec<&mut usize>) {
+    let usati: BTreeSet<usize> = chi.iter().map(|k| **k).collect();
+    chi.into_iter().for_each(|k| *k = usati.range(..*k).count());
+    let mut i = 0..;
+    nomi.retain(|_| i.next().is_some_and(|i| usati.contains(&i)));
+}
 #[derive(Default, Debug)]
 pub struct Catalogo {
     pub categorie: Vec<String>,
@@ -219,8 +225,8 @@ impl Catalogo {
         let quali = |x: &J, v: &[(String, String)]| x.lista().iter().filter_map(|i| v.iter().position(|c| Some(c.0.as_str()) == i.testo())).collect::<Vec<_>>();
         let boss: Vec<Boss> = j.di("boss").lista().iter().filter_map(|b| {
             let id = b.di("id").num()?;
-            Some(Boss { id, nome: b.di("nome").str(), categorie: quali(b.di("categorie"), &cat), difficolta: quali(b.di("difficolta"), &difficolta), pronto: crate::boss::cerca(id).is_some(), daybreak: b.di("aggiunto_da_daybreak").si() == Some(true) })
-        }).filter(|b| !b.categorie.is_empty() && !b.difficolta.is_empty()).collect();
+            Some(Boss { id, nome: b.di("nome").str(), categorie: quali(b.di("categorie"), &cat), difficolta: quali(b.di("difficolta"), &difficolta), pronto: crate::boss::cerca(id).is_some() })
+        }).filter(|b| b.pronto && !b.categorie.is_empty() && !b.difficolta.is_empty()).collect();
         let eff = j.di("effetti");
         let gruppi: Vec<Vec<u32>> = eff.di("gruppi").lista().iter().map(|g| g.lista().iter().filter_map(J::num).collect()).collect();
         let mut tipi: Vec<String> = vec![];
@@ -244,6 +250,29 @@ impl Catalogo {
         }).collect();
         let c = Catalogo { categorie: cat.into_iter().map(|c| c.1).collect(), difficolta, livelli: j.di("livello_giocatore_massimo").num().unwrap_or(15).clamp(1, 15), boss, armi, tipi, categorie_effetti, effetti, posti: j.di("armi_massime").num().unwrap_or(6).clamp(1, 6) as usize, posti_effetti: eff.di("massimo").num().unwrap_or(0).min(3) as usize };
         (!c.boss.is_empty() && !c.armi.is_empty()).then_some(c)
+    }
+    /// Il catalogo per il gioco che e' aperto: restano solo le armi e gli effetti che ha.
+    pub fn del_gioco(t: &str) -> Option<Catalogo> {
+        #[allow(unused_mut)]
+        let mut c = Catalogo::da(t)?;
+        #[cfg(not(test))]
+        c.togli(&crate::tabelle::numeri("EQUIP_PARAM_WEAPON_ST"), &crate::tabelle::numeri("ATTACHEFFECT_PARAM_ST"));
+        Some(c)
+    }
+    /// `armi`, `effetti`: i numeri che il gioco ha. Una tabella vuota non e' ancora caricata: di quella non si toglie niente.
+    /// Spariscono anche le categorie e i tipi rimasti vuoti.
+    fn togli(&mut self, armi: &HashSet<i32>, effetti: &HashSet<i32>) {
+        if !effetti.is_empty() {
+            self.effetti.retain(|e| effetti.contains(&(e.id as i32)));
+            self.armi.iter_mut().for_each(|a| a.gruppo.retain(|e| effetti.contains(&(*e as i32))));
+        }
+        if !armi.is_empty() {
+            self.armi.retain(|a| armi.contains(&(a.id as i32)));
+            self.armi.iter_mut().for_each(|a| a.varianti.retain(|v| armi.contains(&(v.0 as i32))));
+        }
+        restano(&mut self.tipi, self.armi.iter_mut().map(|a| &mut a.tipo).collect());
+        restano(&mut self.categorie, self.boss.iter_mut().flat_map(|b| b.categorie.iter_mut()).collect());
+        restano(&mut self.categorie_effetti, self.effetti.iter_mut().map(|e| &mut e.categoria).collect());
     }
     pub fn boss(&self, id: u32) -> Option<&Boss> {
         self.boss.iter().find(|b| b.id == id)
@@ -431,7 +460,7 @@ impl Scelta {
         }
         let mut viste: Vec<u32> = vec![];
         self.passive.retain(|p| {
-            let nuova = ammessa(*p) && viste.iter().all(|v| v != p && insieme(*v, *p));
+            let nuova = ammessa(*p) && !viste.contains(p);
             viste.extend(nuova.then_some(*p));
             nuova
         });
@@ -535,13 +564,50 @@ pub mod prove {
     fn legge_il_catalogo_vero() {
         let c = catalogo(false);
         assert_eq!((c.categorie.len(), c.difficolta.len(), c.posti, c.posti_effetti), (11, 6, 6, 3));
-        assert!(c.boss.len() > 200 && c.armi.len() > 500 && c.effetti.len() > 250);
+        assert!(c.boss.len() == 151 && c.armi.len() > 500 && c.effetti.len() > 250);
         // ogni effetto ammesso per un'arma esiste
         assert!(c.armi.iter().all(|a| a.effetti == 0 || a.gruppo.iter().all(|e| c.effetto(*e).is_some())));
         for k in 0..6 {
             let nomi: Vec<String> = c.della(k).into_iter().map(|x| x.1).collect();
             assert_eq!(nomi.iter().collect::<std::collections::BTreeSet<_>>().len(), nomi.len(), "nomi doppi");
         }
+    }
+    /// Le tabelle vere (PARAM = cartella con `base`): restano solo le cose del gioco.
+    #[test]
+    fn solo_cose_del_gioco() {
+        let Ok(dove) = std::env::var("PARAM") else { return };
+        let [armi, effetti] = ["EquipParamWeapon", "AttachEffectParam"].map(|nome| crate::boss::prove::numeri(&dove, "base", nome));
+        let conta = |c: &Catalogo| (c.boss.len(), c.armi.len(), c.effetti.len(), c.tipi.len(), c.categorie.len(), c.categorie_effetti.len());
+        let tutto = catalogo(true);
+        let mut c = Catalogo::da(include_str!("../../arena/catalogo.json")).unwrap();
+        c.togli(&HashSet::new(), &HashSet::new());
+        assert_eq!((c.armi.len(), c.effetti.len()), (tutto.armi.len(), tutto.effetti.len()), "tabelle non ancora caricate");
+        c.togli(&armi, &effetti);
+        println!("{:?} {:?} {:?}", conta(&c), c.categorie, c.tipi);
+        assert_eq!((c.boss.len(), c.armi.len(), c.effetti.len()), (133 + 18, 521 - 133, 299 - 10));
+        assert!(c.boss.iter().all(|b| b.pronto));
+        // categorie e tipi sono quelli di prima, senza i vuoti
+        for b in &c.boss {
+            let di = |c: &Catalogo, b: &Boss| b.categorie.iter().map(|k| c.categorie[*k].clone()).collect::<Vec<_>>();
+            assert_eq!(di(&c, b), di(&tutto, tutto.boss(b.id).unwrap()));
+        }
+        for a in &c.armi {
+            assert!(armi.contains(&(a.id as i32)) && a.varianti.iter().all(|v| armi.contains(&(v.0 as i32))));
+            let prima = tutto.arma(a.id).unwrap();
+            assert!(c.tipi[a.tipo] == tutto.tipi[prima.tipo] && a.varianti.len() == prima.varianti.len());
+            // ogni posto per gli effetti ha ancora qualcosa da scegliere
+            assert!((0..a.effetti).all(|k| a.gruppo.iter().any(|e| c.va_nel_posto(k, c.effetto(*e).unwrap()))), "{}", a.nome);
+        }
+        assert!(c.effetti.iter().all(|e| effetti.contains(&(e.id as i32)) && c.categorie_effetti[e.categoria] == tutto.categorie_effetti[tutto.effetto(e.id).unwrap().categoria]));
+        assert!((0..c.categorie.len()).all(|k| !c.della(k).is_empty()) && (0..c.tipi.len()).all(|k| c.armi.iter().any(|a| a.tipo == k)));
+        // una scelta con cose che non ci sono piu' si apre lo stesso, e perde solo quelle
+        let (boss, arma) = (902190000, tutto.armi.iter().find(|a| c.arma(a.id).is_none()).unwrap().id);
+        let mut s = Scelta::vuota(&tutto);
+        s.boss = Some(boss);
+        s.armi[0] = Posto::Arma(arma);
+        s.armi[1] = Posto::Arma(c.armi[0].id);
+        let s = Scelta::da(&s.testo(&tutto), &c).unwrap();
+        assert!(s.boss.is_none() && s.armi[0] != Posto::Arma(arma) && s.armi[1] == Posto::Arma(c.armi[0].id));
     }
     #[test]
     fn scelta_va_e_torna() {
@@ -556,7 +622,7 @@ pub mod prove {
         s.effetti[0] = [Some(tre.gruppo[0]), None, Some(0)];
         s.poteri[0] = [Some(4170), None, Some(6420)];
         s.rarita[0] = Rarita::Piu(1);
-        (s.passive, s.conteggi[0], s.sei_reliquie, s.respawn) = (vec![8000000, 9000001], 3, true, true);
+        (s.passive, s.conteggi[0], s.sei_reliquie, s.respawn) = (vec![8000000, 8970000], 3, true, true);
         let t = s.testo(&c);
         assert_eq!(Scelta::da(&t, &c).unwrap(), s);
         assert_eq!(J::leggi(&t).unwrap().di("versione"), &J::Num(2.0));
@@ -582,9 +648,9 @@ pub mod prove {
         s.poteri[1] = [Some(4170), None, None];
         // rarita' di un'arma che non c'e' o troppo alta, passive doppie o che non stanno insieme, conteggi di troppo
         s.rarita[..3].copy_from_slice(&[Rarita::Piu(9), Rarita::Rossa, Rarita::Piu(1)]);
-        (s.passive, s.conteggi[0]) = (vec![8000000, 9000001, 8000000, 9000002, 9100010], 99);
+        (s.passive, s.conteggi[0]) = (vec![8000000, 8970000, 8000000, 9100010], 99);
         s.sistema(&c);
-        assert_eq!((&s.rarita[..], &s.passive[..], s.conteggi[0]), (&[Rarita::Sua; 6][..], &[8000000, 9000001][..], 3));
+        assert_eq!((&s.rarita[..], &s.passive[..], s.conteggi[0]), (&[Rarita::Sua; 6][..], &[8000000, 8970000][..], 7));
         assert_eq!(s.poteri[..2], [[Some(4170), None, Some(6420)], [None; 3]]);
         assert_eq!(s.effetti[..3], [[Some(tre.gruppo[0]), None, Some(0)], [None; 3], [None; 3]]);
     }

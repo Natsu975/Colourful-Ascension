@@ -1,4 +1,4 @@
-//! Le due dll entrano nell'installatore compresse: la release resta sotto i 10 MB.
+//! La dll entra nell'installatore compressa: la release resta sotto i 10 MB.
 include!("stretta.rs");
 #[link(name = "cabinet", kind = "raw-dylib")]
 extern "system" {
@@ -10,7 +10,7 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=stretta.rs");
     let fuori = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    for nome in ["pannello_reliquie", "skin_personalizzate"] {
+    for nome in ["skin_personalizzate"] {
         let p = format!("dati/{nome}.dll");
         println!("cargo::rerun-if-changed={p}");
         let d = std::fs::read(&p).unwrap_or_else(|e| panic!("{p}: {e}"));

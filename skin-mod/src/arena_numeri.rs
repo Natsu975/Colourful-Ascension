@@ -1,4 +1,4 @@
-//! Icona e statistiche delle armi dell'arena, lette dalle tabelle del gioco (cosi' valgono anche i ritocchi di Daybreak).
+//! Icona e statistiche delle armi dell'arena, lette dalle tabelle del gioco.
 use crate::{arena_dati::*, poteri::Poteri, tabelle::{Gioco, Tavole}};
 use std::collections::{HashMap, HashSet};
 

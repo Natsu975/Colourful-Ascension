@@ -101,6 +101,11 @@ pub fn posti(quale: usize, quali: impl Fn(i32) -> bool) -> HashMap<i32, usize> {
 pub fn per_tipo(tipo: &str) -> Option<usize> {
     (0x88..0x5000).step_by(0x48).find_map(|q| di_tipo(q, tipo)).map(|a| a + leggi(a + 0x48))
 }
+/// I numeri di tutte le righe della tabella di quel tipo; nessuno se non e' ancora caricata.
+#[cfg_attr(test, allow(dead_code))]
+pub fn numeri(tipo: &str) -> HashSet<i32> {
+    (0x88..0x5000).step_by(0x48).find(|q| di_tipo(*q, tipo).is_some()).map(|q| posti(q, |_| true).into_keys().collect()).unwrap_or_default()
+}
 /// Indirizzo della riga con quel numero, nella prima tabella di quel tipo che ce l'ha.
 pub fn riga_del_tipo(tipo: &str, cerca: i32) -> Option<usize> {
     (0x88..0x5000).step_by(0x48).filter(|q| di_tipo(*q, tipo).is_some()).find_map(|q| posto_riga(q, cerca))

@@ -158,15 +158,13 @@ fn chiudi() -> Option<(u8, usize)> {
 }
 
 // ---- simbolo ----
-/// Un'immagine di Daybreak che la mod carica e non usa da nessuna parte: in memoria, mai nel file, ci va il nostro simbolo.
-const POSTO: &str = "Z_UtilityIcons_Daybreak";
-/// Come si scrive nei testi del gioco.
-pub const IMMAGINE: &str = "Z_UtilityIcons_Daybreak.png";
-pub const MISURE: [u32; 2] = [256, 248];
-/// I sei simboli uno dopo l'altro, in BC3 (strumenti/crea_penombra.py).
-static SIMBOLI: &[u8] = include_bytes!("../dati/penombra.bin");
-fn simbolo(quale: u8) -> &'static [u8] {
-    uno_di(SIMBOLI, quale)
+/// Come si scrive nei testi del gioco l'emblema di una Profondita': finche' ci sono i nostri al posto dei suoi, e' il nostro simbolo.
+pub fn immagine(simbolo: u8) -> String {
+    format!("MENU_MenuIcon_{}.png", 40202 + simbolo.clamp(1, 5) as u32)
+}
+/// Ci sono i nostri? Senza, la finestra mostra solo le scritte.
+pub fn c_e_il_simbolo() -> bool {
+    cfg!(test) || TOLTI.try_lock().is_ok_and(|t| t.is_some())
 }
 fn uno_di(tutti: &'static [u8], quale: u8) -> &'static [u8] {
     tutti.chunks_exact(tutti.len() / 6).nth(quale.clamp(1, 6) as usize - 1).unwrap()
@@ -179,25 +177,6 @@ fn cerca(nome: &str) -> Option<usize> {
         }
     });
     tinta::risorsa(gx)
-}
-/// Texture in cui c'e' il simbolo, e quale. Senza, la finestra mostra solo le scritte.
-static FATTO: Mutex<Option<(usize, u8)>> = Mutex::new(None);
-pub fn c_e_il_simbolo() -> bool {
-    cfg!(test) || FATTO.lock().unwrap().is_some()
-}
-/// All'apertura della finestra: mette il simbolo che spetta, se non c'e' gia'.
-pub fn prepara(quale: u8) {
-    let mut fatto = FATTO.lock().unwrap();
-    let Some(r) = cerca(POSTO) else {
-        *fatto = None;
-        return scrivi("[penombra] posto per il simbolo non trovato: solo le scritte");
-    };
-    if *fatto == Some((r, quale)) {
-        return;
-    }
-    let esito = tinta::sostituisci(r, MISURE, simbolo(quale));
-    scrivi(&format!("[penombra] simbolo {quale}: {:?}", esito.as_ref().err()));
-    *fatto = esito.is_ok().then_some((r, quale));
 }
 
 // ---- schermata dei punti ----
@@ -235,7 +214,7 @@ pub fn nel_menu(si: bool) {
         });
     }
 }
-/// Alla Tavola Rotonda, e per sicurezza quando si apre la finestra dell'arena.
+/// Alla Tavola Rotonda, e chiusi la lista e la finestra.
 pub fn rimetti_emblemi() {
     if NEL_MENU.load(SeqCst) {
         return;
@@ -317,8 +296,9 @@ mod prove {
     }
     #[test]
     fn sei_simboli() {
-        assert_eq!((SIMBOLI.len(), EMBLEMI.len()), ((MISURE[0] * MISURE[1] * 6) as usize, (LATO * LATO * 6) as usize));
-        assert!((1..6).all(|g| simbolo(g) != simbolo(g + 1) && uno_di(EMBLEMI, g) != uno_di(EMBLEMI, g + 1)));
+        assert_eq!(EMBLEMI.len(), (LATO * LATO * 6) as usize);
+        assert!((1..6).all(|g| uno_di(EMBLEMI, g) != uno_di(EMBLEMI, g + 1)));
+        assert_eq!([1, 5, 6].map(immagine), ["MENU_MenuIcon_40203.png", "MENU_MenuIcon_40207.png", "MENU_MenuIcon_40207.png"]);
         assert!(da_mettere(9998)[4] == uno_di(EMBLEMI, 5) && da_mettere(9999)[4] == uno_di(EMBLEMI, 6) && da_mettere(0)[0] == uno_di(EMBLEMI, 1));
     }
 }

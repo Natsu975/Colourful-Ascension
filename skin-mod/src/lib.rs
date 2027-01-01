@@ -28,6 +28,7 @@ mod invasori;
 mod lista;
 mod mercante;
 mod misure;
+mod moto;
 mod motore;
 mod mouse;
 mod nuove;

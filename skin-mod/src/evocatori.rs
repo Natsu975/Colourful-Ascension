@@ -142,12 +142,17 @@ pub mod prove {
     fn serie(v: &[u32]) -> Vec<&'static Voce> {
         v.iter().map(|id| da_serie(*id).unwrap()).collect()
     }
+    /// Mente e scheda dei gregari di quel boss.
+    pub fn gregari(boss: u32) -> Vec<(i32, i32)> {
+        elenco().iter().filter(|b| b.id == boss).flat_map(|b| b.gregari.iter().map(|g| (g.chi.1, g.chi.2))).collect()
+    }
     pub fn tutti() -> Vec<&'static Voce> {
         elenco().iter().map(|b| da_serie(b.id).unwrap()).collect()
     }
     /// Tutti quelli dell'elenco, tre o quattro alla volta, in posti sempre diversi.
     pub fn serie_piene() -> Vec<Vec<&'static Voce>> {
-        let (t, altri) = (tutti(), serie(&[904965000, 904957000, 903471000, 905860000, 904979300, 904680603]));
+        let senza_eventi = |v: &&'static Voce| matches!(v.dove, Dove::Colosseo(m, ..) if !MODELLI.contains(&m)) && !elenco().iter().any(|b| b.id == v.id);
+        let (t, altri) = (tutti(), crate::boss::tabella().iter().filter(senza_eventi).step_by(7).take(6).collect::<Vec<_>>());
         (0..t.len()).map(|k| {
             let mut altri = altri.iter();
             (0..9).map(|j| if j % 3 == k % 3 { t[(k + j) % t.len()] } else { altri.next().unwrap() }).collect()
@@ -197,12 +202,11 @@ pub mod prove {
     /// Un piano pieno di gente che evoca ci sta; chi non ci sta resta senza e gli altri no.
     #[test]
     fn posti() {
-        let s = serie(&[904580600, 902190000, 903471000, 904130700, 905860000, 904979300, 904979200, 903050501, 904965000]);
+        let s = serie(&[904580600, 903471000, 904130700, 905860000, 903050500, 904680603]);
         let c = chi_c_e(&s);
-        assert_eq!(c.iter().map(|x| (elenco()[x.0].id, x.1, x.2)).collect::<Vec<_>>(),
-            [(902190000, 1, 0), (904979200, 6, 0), (904130700, 3, 5), (903050501, 7, 14), (904580600, 0, 15)]);
+        assert_eq!(c.iter().map(|x| (elenco()[x.0].id, x.1, x.2)).collect::<Vec<_>>(), [(903050500, 4, 0), (904130700, 2, 2), (904580600, 0, 11)]);
         let troppi = serie(&[905312000, 904130700, 903050600]);
         assert_eq!(chi_c_e(&troppi).len(), 2);
-        assert!(menti(&s).contains(&41000020) && !menti(&s).contains(&1) && menti(&serie(&[904965000])).is_empty());
+        assert!(menti(&s).contains(&41000020) && !menti(&s).contains(&1) && menti(&serie(&[903471000])).is_empty());
     }
 }

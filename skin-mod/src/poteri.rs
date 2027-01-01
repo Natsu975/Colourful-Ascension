@@ -1,5 +1,5 @@
 //! Cosa puo' avere ogni arma dell'arena: rarita', abilita', incantesimi, effetti di serie e i testi che li spiegano.
-//! Viene tutto dalle tabelle e dai testi del gioco: nella sua lingua, e coi ritocchi di Daybreak.
+//! Viene tutto dalle tabelle e dai testi del gioco: nella sua lingua.
 use crate::{arena_dati::{Catalogo, Rarita}, finestra::semplice, tabelle::{Tavole, ARMI_PRONTE}, trovare::Uscite};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 

@@ -35,12 +35,13 @@ pub struct Voce {
     pub numero: u8,
     pub dove: Dove,
 }
-fn tabella() -> &'static [Voce] {
+/// I boss che ci sono, tutti del gioco.
+pub(crate) fn tabella() -> &'static [Voce] {
     static T: OnceLock<Vec<Voce>> = OnceLock::new();
     T.get_or_init(|| {
         let (mut su, mut giu) = (0..=u8::MAX, (0..=u8::MAX).rev());
         include_str!("../../strumenti/boss_arena.txt").lines().filter_map(|r| {
-            let v: Vec<&'static str> = r.split_whitespace().collect();
+            let v: Vec<&'static str> = r.split('#').next()?.split_whitespace().collect();
             match v[..] {
                 ["nemico", id, modello, mente, scheda] => Some(Voce { id: id.parse().ok()?, numero: su.next()?, dove: Dove::Colosseo(modello, mente.parse().ok()?, scheda.parse().ok()?) }),
                 ["signore", id, riga] => Some(Voce { id: id.parse().ok()?, numero: giu.next()?, dove: Dove::SuaArena(riga.parse().ok()?) }),
@@ -390,8 +391,11 @@ fn arreda(m: &mut [u8], temi_piani: &[usize]) -> Option<usize> {
     Some(restano)
 }
 /// Le due chiese dove si prende un'ampolla (crea_torre.py), cento numeri l'una.
+#[cfg(test)]
 const PRIMO_ALTARE: u32 = 13203400;
+#[cfg(test)]
 const A_ALTARE: usize = 100;
+#[cfg(test)]
 const ALTARI: usize = 2;
 /// Gli eventi del Boss Rush coi nomi dei suoi boss, coi premi, e nella torre con gli invasori.
 fn eventi_rush(d: &mut [u8], serie: &[&Voce], invasioni: &[(u32, u32)]) -> Option<()> {
@@ -538,8 +542,9 @@ pub fn prepara(v: &Voce) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod prove {
+pub mod prove {
     use super::*;
+    use std::collections::HashSet;
     /// Quanti premi escono in ognuna delle pause (eventi dal 13202610), controllando che a saltarli sia solo un interruttore sempre spento.
     fn premi_nelle_pause(d: &[u8]) -> Vec<usize> {
         let testa = |k: usize| u64_(d, 16 + 8 * k).unwrap();
@@ -575,7 +580,7 @@ mod prove {
                 assert!(m.len() == 5 && m.starts_with('c') && m[1..].parse::<u32>().is_ok() && mente > 0 && scheda > 0);
             }
         }
-        assert_eq!((cerca(902500300).unwrap().numero < 215, cerca(907500000).unwrap().numero), (true, 255));
+        assert_eq!((cerca(902500300).unwrap().numero < 133, cerca(907500000).unwrap().numero), (true, 255));
         assert!(cerca(1).is_none() && a_caso(1) == 0 && (0..200).map(|_| a_caso(5)).max() == Some(4));
     }
     fn w16(d: &mut Vec<u8>, t: &str) {
@@ -681,7 +686,7 @@ mod prove {
         let cat = |x: &Candidato, quale: usize| c.boss.iter().find(|b| b.id == x.voce.id).unwrap().categorie.contains(&quale);
         for (posto, nome) in POSTI.iter().enumerate() {
             let v: Vec<_> = candidati().iter().filter(|x| x.posto == posto).collect();
-            assert!(v.len() >= 20, "{nome} {}", v.len());
+            assert!(v.len() >= 19, "{nome} {}", v.len());
             for x in &v {
                 // categorie del catalogo: 2 e 3 le notti, 4 minori, 5 luoghi
                 let giusto = match posto {
@@ -691,6 +696,49 @@ mod prove {
                 };
                 assert!(giusto && v.iter().filter(|y| y.voce.id == x.voce.id).count() == 1, "{nome} {}", x.voce.id);
             }
+        }
+    }
+    /// Numeri delle righe di una tabella vera, da PARAM/`versione`.
+    pub fn numeri(dove: &str, versione: &str, nome: &str) -> HashSet<i32> {
+        let d = std::fs::read(Path::new(dove).join(versione).join(nome).with_extension("param")).unwrap();
+        (0..u16::from_le_bytes([d[10], d[11]]) as usize).map(|i| i32::from_le_bytes(d[0x40 + 24 * i..][..4].try_into().unwrap())).collect()
+    }
+    /// Le righe intere di una di quelle tabelle.
+    pub fn righe(dove: &str, versione: &str, nome: &str) -> std::collections::HashMap<i32, Vec<u8>> {
+        let d = std::fs::read(Path::new(dove).join(versione).join(nome).with_extension("param")).unwrap();
+        let u = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap()) as usize;
+        let r: Vec<(i32, usize)> = (0..u16::from_le_bytes([d[10], d[11]]) as usize).map(|i| 0x40 + 24 * i).map(|o| (i32::from_le_bytes(d[o..o + 4].try_into().unwrap()), u(o + 8))).collect();
+        let mut posti: Vec<usize> = r.iter().map(|x| x.1).collect();
+        posti.sort();
+        posti.dedup();
+        let lunga = posti.windows(2).map(|w| w[1] - w[0]).min().unwrap();
+        r.into_iter().map(|(n, o)| (n, d[o..o + lunga].to_vec())).collect()
+    }
+    /// Solo schede e menti del gioco (PARAM), e Boss Rush e torre si riempiono.
+    #[test]
+    fn solo_quelli_del_gioco() {
+        assert_eq!((tabella().len(), candidati().len()), (133 + 18, 116));
+        assert!(candidati().iter().all(|c| tema(c.voce.id).is_some()), "senza tema: {:?}", candidati().iter().filter(|c| tema(c.voce.id).is_none()).map(|c| c.voce.id).collect::<Vec<_>>());
+        for grado in [0, 2, 3, 5] {
+            let mut viste = HashSet::new();
+            for _ in 0..400 {
+                let fine = signore(grado, |_| true).unwrap().numero;
+                let (a, b) = (sorteggia([None; 3], grado, &[]).unwrap(), sorteggia_di([None; 3], grado, &[], true).unwrap());
+                assert_eq!(rush(fine, a, grado).unwrap().len(), 6);
+                let t = torre(fine, b, grado, 0).unwrap();
+                assert_eq!(t.len(), NELLA_TORRE);
+                viste.insert(t.iter().map(|v| v.id).collect::<Vec<_>>());
+            }
+            assert!(viste.len() > 350, "poche torri diverse: {}", viste.len());
+        }
+        let Ok(dove) = std::env::var("PARAM") else { return };
+        let (schede, menti) = (numeri(&dove, "base", "NpcParam"), numeri(&dove, "base", "NpcThinkParam"));
+        for v in tabella() {
+            if let Dove::Colosseo(_, mente, scheda) = v.dove {
+                assert!(menti.contains(&mente) && schede.contains(&scheda), "{}", v.id);
+            }
+            let suoi = evocatori::prove::gregari(v.id);
+            assert!(suoi.iter().all(|(m, s)| schede.contains(s) && (*m <= 1 || menti.contains(m))), "{} {suoi:?}", v.id);
         }
     }
     /// Centinaia di sorteggi: ogni boss dal gruppo del suo posto, niente doppioni, niente boss della volta prima.
@@ -729,8 +777,9 @@ mod prove {
         assert_eq!(nomi[..], ["fuoco", "sacro", "cristallo", "morte", "natura", "guerra", "fulmine"]);
         assert!(include_str!("../../strumenti/crea_torre.py").contains("PRIMO_ARREDO, A_TEMA = 13204000, 100\n"));
         assert!(include_str!("../../strumenti/crea_torre.py").contains("\nPIANI = (0.0, 31.09, 62.09)\n") && include_str!("../../strumenti/crea_torre.py").contains("ENTRA = (120, -168, 120), (-60, 12, -60)\n"));
-        // ogni boss che puo' uscire ha un tema, uno solo
-        assert!(candidati().iter().all(|c| di.iter().filter(|t| t.0 == c.voce.id).count() == 1) && di.len() == candidati().iter().map(|c| c.voce.id).collect::<std::collections::HashSet<_>>().len());
+        // ogni boss che puo' uscire ha un tema, uno solo, e nessun tema e' di troppo
+        let usati: HashSet<u32> = candidati().iter().map(|c| c.voce.id).collect();
+        assert!(usati.iter().all(|u| di.iter().filter(|t| t.0 == *u).count() == 1) && di.len() == usati.len());
         let (mut a_tema, mut visti, mut per_posto) = (0usize, std::collections::HashSet::new(), vec![std::collections::HashMap::<u32, usize>::new(); NELLA_TORRE]);
         for k in 0..600u32 {
             let grado = (k % 6) as u8;
@@ -753,11 +802,11 @@ mod prove {
         // in ogni posto tanti boss diversi, e nessuno torna di continuo
         for (k, v) in per_posto.iter().enumerate() {
             let piu = v.values().max().unwrap();
-            assert!(v.len() >= 40 && *piu <= 45, "posto {k}: {} boss diversi, il piu' visto {piu} volte su 600", v.len());
+            assert!(v.len() >= 19 && *piu <= 65, "posto {k}: {} boss diversi, il piu' visto {piu} volte su 600", v.len());
         }
         // chi si sceglie a mano resta al suo posto
-        let t = nuova_serie([None, Some(904975000), None], 0, true).unwrap().map(|n| col_numero(n).unwrap().id);
-        assert!(t[1] == 904975000 && temi_dei_piani(&[cerca(904975000).unwrap(); 9]).len() == 3);
+        let t = nuova_serie([None, Some(903471000), None], 0, true).unwrap().map(|n| col_numero(n).unwrap().id);
+        assert!(t[1] == 903471000 && temi_dei_piani(&[cerca(903471000).unwrap(); 9]).len() == 3);
         assert!(torre(3, primo_qualsiasi(), 0, 0).is_none());
         // stesso giorno 1 e stesso Signore: da soli la sorte cambia i piani sopra, il primo no
         let (primo, fine) = (nuova_serie([Some(903320110), Some(904311000), Some(904311000)], 0, true).unwrap(), signore(0, |_| true).unwrap().numero);
@@ -840,7 +889,7 @@ mod prove {
         let prima = (leggi("map/mapstudio", MAPPA), leggi("event", EVENTI));
         // oltre a quelle a sorte, quelle fatte a mano: boss di casa, uguali fra loro, coi modelli dei segnaposto, e ognuno in ogni posto
         let col = |modello: &str| tabella().iter().find(|v| matches!(v.dove, Dove::Colosseo(m, ..) if m == modello));
-        let casa: Vec<_> = DI_CASA.iter().chain(&["c2130", "c2140", "c2190", "c2120", "c3010", "c3050"]).filter_map(|m| col(m)).collect();
+        let casa: Vec<_> = DI_CASA.iter().chain(&["c2130", "c2140", "c3250", "c3470", "c3010", "c3050"]).filter_map(|m| col(m)).collect();
         assert!(casa.len() >= 4, "{}", casa.len());
         let mut serie: Vec<Serie> = (0..20).map(|k| rush(238 + k, sorteggia([None; 3], k % 6, &[]).unwrap(), k % 6).unwrap()).take(18).collect();
         let altro = cerca(904290310).unwrap();

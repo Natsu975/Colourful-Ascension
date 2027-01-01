@@ -1,6 +1,6 @@
 """Crea la torre della Boss Rush: tre piani da tre boss, si sale a piedi, in cima il passaggio dal Signore della Notte.
 
-uso: python crea_torre.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA USCITA
+uso: python crea_torre.py CARTELLA_GIOCO FILE_DEL_GIOCO ORIGINALI ARENA_PROVA USCITA
   gli stessi di crea_boss_rush.py, da lanciare prima; in ORIGINALI servono anche, coi nomi data2_*, i file del gioco:
   - di m13_20_00_00: .nva.dcx, .nvmhktbnd.dcx, e i due indici h13_20_00_00.hkxbhd e l13_20_00_00.hkxbhd
   - di m60_45_36_40: .msb.dcx (i pezzi della torre vera), .nvmhktbnd.dcx (la sua rete di camminata) e _0000.btl.dcx (le sue luci)
@@ -12,7 +12,7 @@ quindi quelli di solo/ vanno anche in skin/mod/map/m13/m13_20_00_00 (il gparam i
 import math, os, struct, sys
 import crea_boss_rush as R
 import evocatori
-from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, fine_se, flag, i, qui, se_acceso_salta, se_spento_salta
+from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, colosseo_di_prova, fine_se, flag, i, qui, se_acceso_salta, se_spento_salta
 from crea_boss_rush import smonta, monta, cambia, comune, passaggio, SEMPRE_SPENTO, BASTA
 MAPPA, EVENTI, NVA, NVM, LUCI = (('m13_20_00_00' + x) for x in ('.msb.dcx', '.emevd.dcx', '.nva.dcx', '.nvmhktbnd.dcx', '_0000.btl.dcx'))
 OCCHI = 'm13_20_0000.gparam.dcx'
@@ -39,7 +39,7 @@ sezioni = lambda S: {n.decode('utf-16le')[:-1]: v for _, n, v in S}
 BOSS = tuple(range(13200810, 13200819))
 NOMI = tuple(range(990000001, 990000010))
 SENZA_PREMI = R.SENZA_PREMI
-SEGNAPOSTI = R.SEGNAPOSTI + ('c3100', 'c3150', 'c4720')
+SEGNAPOSTI = R.SEGNAPOSTI + ('c3100', 'c3150', 'c4650')
 CADUTI = (*range(7587, 7593), 7594, 7595, 7597)
 TREGUA = 7593
 GRAZIE, OGG_GRAZIE = (13200950, 13200951, 13200952), (13201950, 13201951, 13201952)
@@ -710,7 +710,7 @@ def eventi(d, func, m12):
                          i(2010, 2, 10000, 1, RINTOCCO), i(2006, 3, 2, c, 900, LUCE), i(1001, 0, 2.5),
                          i(2006, 3, 2, c, 900, FORMA), i(1001, 0, 4.0), *vivo, i(1001, 0, 2.0), barra], []]
     E[zero][1] = L + [i(2000, 0, 0, k, 0) for k in nuovi]
-    # istruzioni solo di forme gia' usate dal gioco o da Daybreak
+    # istruzioni solo di forme gia' usate dal gioco
     vere = {(b, x, len(v)) for e in (func, m12, d) for r, I, P in ((r, I, P) for k, (r, I, P) in e.E.items() if e is not d or k not in nuovi) for b, x, v, _ in I}
     for k in nuovi:
         for b, x, v, _ in E[k][1]:
@@ -880,20 +880,20 @@ def collisioni(b):
     return bytes(b)
 
 
-def crea(gioco, daybreak, orig, prova, uscita):
+def crea(gioco, file, orig, prova, uscita):
     OO = os.path.join(gioco, 'oo2core_9_win64.dll')
     van = lambda p: apri(os.path.join(orig, 'data2_' + p), OO)
     m12e = Eventi(apri(os.path.join(orig, 'm12_00_00_00.emevd.dcx'), OO))
-    func = Eventi(apri(os.path.join(daybreak, 'mod/event/common_func.emevd.dcx'), OO))
-    m = base(apri(os.path.join(prova, 'map/mapstudio', MAPPA), OO), apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO))
+    func = Eventi(apri(os.path.join(file, 'mod/event/common_func.emevd.dcx'), OO))
+    m = base(colosseo_di_prova(prova, OO), apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO))
     # solo per copiare le righe dei modelli degli arredi e della porta in cima
     altre = [van(f) for f in MODELLI_DA] + [apri(os.path.join(orig, 'data2_m12_00_00_00.msb.dcx'), OO)]
     m12m, del_colosseo = altre[-1], lambda: Eventi(apri(os.path.join(prova, 'event', EVENTI), OO))
-    coi_suoi = lambda d, boss, comincia: evocatori.eventi(d, boss, comincia, daybreak, OO).scrivi()
+    coi_suoi = lambda d, boss, comincia: evocatori.eventi(d, boss, comincia, file, OO).scrivi()
     fatti = {MAPPA: invasori(venditori(evocatori.mappa(mappa(m, van('m60_45_36_40.msb.dcx'), altre), m12m, [v[0] for v in CHI_VENDE.values()]))),
              EVENTI: coi_suoi(eventi(del_colosseo(), func, m12e), BOSS, (R.INIZIO, *CADUTI[:-1]))}
     # anche al Colosseo con un boss solo
-    solo = {MAPPA: evocatori.mappa(apri(os.path.join(prova, 'map/mapstudio', MAPPA), OO), m12m), EVENTI: coi_suoi(del_colosseo(), BOSS[:1], (R.INIZIO,))}
+    solo = {MAPPA: evocatori.mappa(colosseo_di_prova(prova, OO), m12m), EVENTI: coi_suoi(del_colosseo(), BOSS[:1], (R.INIZIO,))}
     fatti[NVA], fatti[NVM] = reti(van(NVA), van(NVM), van('m60_45_36_40.nvmhktbnd.dcx'))
     della_torre = van('m60_45_36_40_0000.btl.dcx')
     fatti[LUCI] = luci(della_torre, True)

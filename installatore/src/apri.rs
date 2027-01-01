@@ -1,4 +1,4 @@
-//! Riapre le dll compresse da build.rs.
+//! Riapre la dll compressa da build.rs.
 include!("../stretta.rs");
 #[link(name = "cabinet", kind = "raw-dylib")]
 extern "system" {
@@ -21,7 +21,6 @@ mod prove {
     #[test]
     fn dll_come_prima() {
         for (z, vera) in [
-            (&include_bytes!(concat!(env!("OUT_DIR"), "/pannello_reliquie.lzms"))[..], "dati/pannello_reliquie.dll"),
             (&include_bytes!(concat!(env!("OUT_DIR"), "/skin_personalizzate.lzms"))[..], "dati/skin_personalizzate.dll"),
         ] {
             assert!(super::apri(z).unwrap() == std::fs::read(vera).unwrap(), "{vera}");

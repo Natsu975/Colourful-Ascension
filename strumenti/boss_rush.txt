@@ -1,12 +1,11 @@
 # Boss fra cui si sorteggia la Boss Rush: posto, numero del catalogo.
 # Lo scrive crea_gruppi_rush.py, con le regole dentro. L'ordine non conta: nel gruppo viaggiano i numeri di boss_arena.txt.
 # posto: primo, secondo, terzo; notte_2 = giorno 2, e terzo posto dalla Profondita' 3 in su.
-primo 904311008 # Capi semiumani
 primo 903180000 # Arcieri albinauri
+primo 903330000 # Lacrima d'argento gigante
+primo 904311000 # Capitano vassallo
 primo 904311002 # Cavalieri del Cuculo
 primo 904311004 # Cavalieri Mantorosso
-primo 904311005 # Cavalieri del Sacro Albero
-primo 904311006 # Cavalieri del mausoleo
 primo 904352600 # Cavalieri del Cuculo
 primo 904353000 # Cavalieri esercito reale
 primo 904354000 # Cavalieri Mantorosso
@@ -15,185 +14,106 @@ primo 903550541 # Sanguigno nobiliare
 primo 903550600 # Sanguigni nobiliari
 primo 903700301 # Profumiere depravato
 primo 904140200 # Lumaca evoca-spiriti
-primo 903970314 # Bestie umane scheletriche di Azula
-primo 904311007 # Uomo-serpente
+primo 903901600 # Monaci della nera fiamma
 primo 903970313 # Bestie umane di Farum Azula
+primo 903704522 # Maghi guerrieri
 primo 903460500 # Progenie leonina
 primo 903471000 # Albinauri
 primo 905070010 # Cavaliere della morte
-primo 903704522 # Maghi guerrieri
-primo 904311000 # Capitano vassallo
-primo 903550542 # Messaggeri di Mohgwyn
-primo 904311001 # Cavalieri vassalli
-primo 904311003 # Cavalieri esercito reale
 primo 903900000 # Monaco del fuoco
 primo 904561000 # Corvi giganti sanguinari
 primo 904470000 # Vergine rapitrice (falcetto oscillante)
 primo 904470003 # Vergini rapitrici
 primo 903800600 # Cavaliere marcescente
-primo 904290310 # Cavalier limiere
 primo 903010001 # Cavalieri esuli
-primo 904311009 # Cavaliere esule
 primo 904421600 # Aragosta dei ghiacci
-primo 905081001 # Branco di sanguidemoni
-primo 903700302 # Carovana di profumieri
 primo 902100600 # Assassina dei Neri Coltelli
-primo 904260307 # Guardiano sepolcrale dell'Albero Madre
+primo 905250610 # Uccello guerriero divino
+primo 903600530 # Campioni pelle di pietra
 primo 904820700 # Ammazzapresagi
-primo 904978001 # Cavalieri della missione
-primo 904502601 # Drago di scintipietra
 primo 904505000 # Drago volante
 primo 905040000 # Lama di sventura
-primo 903900001 # Fattucchiere sanguidemone
-primo 903900002 # Sciamano ancestrale
 primo 904260306 # Guardiani sepolcrali Albero Madre
-primo 904340000 # Teste di zucca folli
 primo 902500301 # Cavaliere del Crogiolo
 primo 902500601 # Cavaliere del Crogiolo frenetico
-primo 903901600 # Monaci della nera fiamma
 primo 905081000 # Capo sanguidemone
 primo 905081100 # Capo demone viola
 primo 904560000 # Corvi giganti
-primo 903800710 # Cavaliere nero
 primo 903910600 # Prelati del fuoco
 primo 903181300 # Lupo rosso del re consorte
-primo 904976000 # Cavaliere corvide
-primo 905250610 # Uccello guerriero divino
+primo 904290310 # Cavalier limiere
 primo 904460000 # Carri di fuoco
-primo 903400301 # Duellante frenetico
 primo 903400600 # Guardie sepolcrali duellanti
 primo 904270600 # Leone anziano
-primo 904580620 # Gladiatore scheletrico
-primo 903600530 # Campioni pelle di pietra
-secondo 904978000 # Cavaliere della missione
 secondo 902500310 # Cavaliere del Crogiolo e altri
-secondo 904503600 # Drago delle vette ghiacciate
 secondo 905320000 # Inquisitrice
-secondo 903181400 # Lupo rosso del campione
-secondo 904630310 # Orso runico
 secondo 907100300 # Antico eroe di Zamor
 secondo 907100530 # Antichi eroi di Zamor
-secondo 903460600 # Crociato della progenie
-secondo 905320001 # Duo di inquisitrici
-secondo 904502600 # Drago del lago di scintipietra
 secondo 904500600 # Drago volante delle colline
-secondo 903330000 # Lacrima d'argento gigante
-secondo 903400302 # Duellante putrido
 secondo 904580601 # Facciadiverme
 secondo 904680320 # Belva meteoritica
-secondo 904130720 # Servitore vuoto (schiacciante)
-secondo 904130730 # Servitore vuoto (tagliente)
-secondo 904130740 # Servitore vuoto (devastante)
 secondo 904670030 # Spirito ancestrale
-secondo 904630320 # Orso runico bianco
 secondo 904660310 # Golem guardiano
-secondo 904601000 # Cavaliere troll
-secondo 903575000 # Duo Sacriderma
 secondo 904770001 # Seguace della Lama nera
+secondo 904480311 # Miranda bocciolo
 secondo 904690000 # Erede innestato
 secondo 904600600 # Troll della Fiamma della frenesia
 secondo 904670000 # Spirito ancestrale
-secondo 904975000 # Demone del fuoco
 secondo 903320110 # Lacrime riflesse
 secondo 904600200 # Troll acefalo
+secondo 904601000 # Cavaliere troll
 secondo 904602000 # Troll delle nevi
-secondo 904480311 # Miranda bocciolo
+secondo 904503600 # Drago delle vette ghiacciate
 secondo 903253500 # Cavaliere cariano reale
+secondo 904640100 # Spirito arboreo putrescente
+secondo 903575000 # Duo Sacriderma
 secondo 904810600 # Avatar dell'Albero Madre
 secondo 904811000 # Avatar putrescente
 secondo 904660320 # Golem guardiano
 secondo 904650601 # Soldato draconide
-secondo 904969020 # Scorpionessa della marcescenza
-secondo 904270602 # Il Senzascaglie
+secondo 904630310 # Orso runico
 secondo 904910320 # Drago di magma
 secondo 904620320 # Progenie del vuoto
-secondo 907020000 # Demone dell'odio
 terzo 903150608 # Cavaliere notturno (falcione)
 terzo 903150609 # Cavaliere notturno (flagello)
-terzo 903800700 # Capitano dei cavalieri del fuoco
-terzo 903800701 # Saggio dei cavalieri del fuoco
-terzo 903800702 # Anziano dei cavalieri del fuoco
-terzo 903010000 # Cavalieri esuli
 terzo 903150600 # Cavaliere notturno
 terzo 903150610 # Duo di cavalieri notturni (appiedati)
-terzo 903800711 # Cavaliere nero (granmartello)
-terzo 903800712 # Cavaliere nero (lama gemella)
+terzo 902500520 # Cavaliere del Crogiolo
 terzo 905250600 # Guerriero della belva divina
 terzo 907800000 # Freja, Amata del Duca
-terzo 905070000 # Cavaliere della morte
 terzo 904580600 # Facciadiverme
-terzo 903050503 # Cacciatore afflitto
-terzo 907100301 # Eroe di Zamor conquistatore di giganti
+terzo 905860000 # Drago della fiamma spettrale
 terzo 907930600 # Demone agonizzante
 terzo 907930605 # Demone degli abissi
 terzo 904130700 # Regina semiumana
-terzo 905860000 # Drago della fiamma spettrale
-terzo 904979300 # Peccatrice Perduta
 terzo 904770000 # Audace gargoyle
-terzo 907920001 # Guardiano della Valle Boreale
-terzo 904503700 # Drago di scintipietra lunare
-terzo 903050600 # Comandante da battaglia
-terzo 902500520 # Cavaliere del Crogiolo
-terzo 905250601 # Il divino traditore
-terzo 903100600 # Cacciatore di globi cinerei
-terzo 904973000 # Armatura dell'Ammazzadraghi
-terzo 904968000 # Regina del plenilunio
 terzo 905312000 # Luminare dell'inquisizione
-terzo 905011000 # Ippopotamo d'oro
-terzo 904979000 # Campione della Cenere
+terzo 903050600 # Comandante da battaglia
+terzo 903100600 # Cacciatore di globi cinerei
 terzo 905820600 # Grande orso rosso
 terzo 907710000 # Demone centipede
-terzo 904960000 # Spirito ancestrale regale
 terzo 904020540 # Spirito inquieto reale
-terzo 903251601 # Demone custode
-terzo 904975001 # Vecchio Re demone
 terzo 904750000 # Monarca innestato
-terzo 903050900 # Lord dell'antico ordine
 terzo 904640000 # Spirito arboreo ulcerato
 terzo 907700000 # Drago famelico
+terzo 905011000 # Ippopotamo d'oro
 terzo 907820000 # Demone fonditore
-notte_2 902500312 # Cavaliere del Crogiolo (spada)
-notte_2 902500313 # Cavaliere del Crogiolo (lancia)
-notte_2 904969000 # Valchiria invitta
-notte_2 904969010 # Dea della marcescenza
-notte_2 904970000 # Cavaliere schiavo
 notte_2 902500300 # Cavaliere del Crogiolo
-notte_2 902500314 # Cavaliere del Crogiolo (martello)
-notte_2 902190000 # Lord dell'Ordine aureo
-notte_2 904770002 # Gargoyle tonante
-notte_2 904770003 # Gargoyle infuocato
 notte_2 903560000 # Apostolo Sacriderma
 notte_2 903251600 # Sentinella dell'albero
 notte_2 903250600 # Sentinella draconica dell'albero
-notte_2 904971000 # Ricettacolo dell'anima oscura
-notte_2 904972000 # La Lama nera
+notte_2 907900000 # Re senza nome
+notte_2 907920000 # Danzatrice della valle boreale
 notte_2 905210600 # Leone danzante belva divina
-notte_2 903800800 # Santa del bocciolo
 notte_2 903570000 # Nobile Sacriderma
-notte_2 904964000 # Cavaliere di cinghiali
 notte_2 903050500 # Comandante forestiero
 notte_2 904980600 # Uccello del rito di morte
-notte_2 904967000 # Messmer
-notte_2 904965000 # Madre di Dita
-notte_2 904957000 # Cavaliera della Luna gemella
-notte_2 907900000 # Re senza nome
-notte_2 904956000 # Generale Flagello celeste
-notte_2 904510601 # Drago antico
-notte_2 907920000 # Danzatrice della valle boreale
-notte_2 904680603 # Belva meteoritica adulta
-notte_2 904959000 # Signore della Fiamma della frenesia
-notte_2 904974000 # Padre dell'Abisso
-notte_2 904979200 # Cacciatore Oscuro
-notte_2 903050505 # Samurai del Forte Ferreo
-notte_2 904800600 # Signore del sangue
 notte_2 902130002 # Presagio implacabile
-notte_2 903050504 # Re d'Avorio bruciato
+notte_2 904510601 # Drago antico
+notte_2 904800600 # Signore del sangue
+notte_2 904680603 # Belva meteoritica adulta
 notte_2 904650600 # Soldato draconide di Nox
-notte_2 903050501 # Martire insanguinato
-notte_2 904979100 # Presenza della luna
 notte_2 907720600 # Errante abissale
 notte_2 907930610 # Principe demone
 notte_2 907930615 # Principe demone
 notte_2 904911320 # Drago gigante
-notte_2 904510603 # Necrodrago
-notte_2 903050502 # Belva oscura

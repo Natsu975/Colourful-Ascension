@@ -1,7 +1,7 @@
 """Scrive boss_rush.txt: i boss fra cui si sorteggia la Boss Rush, un gruppo per ogni posto.
 
 uso: python crea_gruppi_rush.py NPCPARAM
-  NPCPARAM  NpcParam.param di Daybreak, estratto dal suo regulation.bin (si legge soltanto, e resta fuori dal progetto)
+  NPCPARAM  NpcParam.param del gioco, estratto dal suo regulation.bin (si legge soltanto, e resta fuori dal progetto)
 
 Regole: vanno al Colosseo, e la loro vita il gioco la adatta a 1, 2 o 3 giocatori (NpcParam 0x58). Primo e secondo posto sono
 boss della mappa che non escono anche di notte, dai piu' deboli ai piu' forti; il terzo e' un boss della notte 1. Dalla

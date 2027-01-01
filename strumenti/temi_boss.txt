@@ -2,190 +2,112 @@
 # che fra i suoi tre c'e' di piu' (gli oggetti sono in crea_torre.py, nello stesso ordine di temi).
 # tema numero # nome
 fuoco 903900000 # Monaco del fuoco
-fuoco 903700302 # Carovana di profumieri
 fuoco 904820700 # Ammazzapresagi
 fuoco 904505000 # Drago volante
-fuoco 903900001 # Fattucchiere sanguidemone
-fuoco 904340000 # Teste di zucca folli
 fuoco 903901600 # Monaci della nera fiamma
 fuoco 903910600 # Prelati del fuoco
 fuoco 904460000 # Carri di fuoco
 fuoco 904500600 # Drago volante delle colline
 fuoco 903575000 # Duo Sacriderma
 fuoco 904600600 # Troll della Fiamma della frenesia
-fuoco 904975000 # Demone del fuoco
 fuoco 907930600 # Demone agonizzante
 fuoco 907930605 # Demone degli abissi
-fuoco 904979000 # Campione della Cenere
 fuoco 907710000 # Demone centipede
-fuoco 904975001 # Vecchio Re demone
-fuoco 904770003 # Gargoyle infuocato
 fuoco 903560000 # Apostolo Sacriderma
 fuoco 903570000 # Nobile Sacriderma
-fuoco 904967000 # Messmer
-fuoco 904959000 # Signore della Fiamma della frenesia
-fuoco 903050504 # Re d'Avorio bruciato
 fuoco 907930610 # Principe demone
 fuoco 907930615 # Principe demone
 fuoco 903550541 # Sanguigno nobiliare
 fuoco 903550600 # Sanguigni nobiliari
-fuoco 904311007 # Uomo-serpente
 fuoco 904910320 # Drago di magma
-fuoco 907020000 # Demone dell'odio
-fuoco 903800700 # Capitano dei cavalieri del fuoco
-fuoco 903800701 # Saggio dei cavalieri del fuoco
-fuoco 903800702 # Anziano dei cavalieri del fuoco
 fuoco 907820000 # Demone fonditore
 sacro 903460500 # Progenie leonina
 sacro 904470000 # Vergine rapitrice (falcetto oscillante)
 sacro 904470003 # Vergini rapitrici
 sacro 904290310 # Cavalier limiere
-sacro 904260307 # Guardiano sepolcrale dell'Albero Madre
 sacro 905040000 # Lama di sventura
 sacro 904260306 # Guardiani sepolcrali Albero Madre
 sacro 902500301 # Cavaliere del Crogiolo
 sacro 902500601 # Cavaliere del Crogiolo frenetico
 sacro 902500310 # Cavaliere del Crogiolo e altri
 sacro 905320000 # Inquisitrice
-sacro 903460600 # Crociato della progenie
-sacro 905320001 # Duo di inquisitrici
 sacro 904660310 # Golem guardiano
 sacro 904810600 # Avatar dell'Albero Madre
 sacro 904660320 # Golem guardiano
 sacro 904770000 # Audace gargoyle
 sacro 902500520 # Cavaliere del Crogiolo
-sacro 905250601 # Il divino traditore
 sacro 905312000 # Luminare dell'inquisizione
 sacro 905011000 # Ippopotamo d'oro
-sacro 903251601 # Demone custode
-sacro 903050900 # Lord dell'antico ordine
-sacro 902190000 # Lord dell'Ordine aureo
 sacro 903251600 # Sentinella dell'albero
 sacro 902130002 # Presagio implacabile
-sacro 904311005 # Cavalieri del Sacro Albero
 sacro 904353000 # Cavalieri esercito reale
-sacro 902500312 # Cavaliere del Crogiolo (spada)
-sacro 902500313 # Cavaliere del Crogiolo (lancia)
 sacro 902500300 # Cavaliere del Crogiolo
-sacro 902500314 # Cavaliere del Crogiolo (martello)
 cristallo 903471000 # Albinauri
 cristallo 903704522 # Maghi guerrieri
 cristallo 904421600 # Aragosta dei ghiacci
-cristallo 904502601 # Drago di scintipietra
 cristallo 904503600 # Drago delle vette ghiacciate
-cristallo 903181400 # Lupo rosso del campione
 cristallo 907100300 # Antico eroe di Zamor
 cristallo 907100530 # Antichi eroi di Zamor
-cristallo 904502600 # Drago del lago di scintipietra
 cristallo 903330000 # Lacrima d'argento gigante
 cristallo 904680320 # Belva meteoritica
 cristallo 904601000 # Cavaliere troll
 cristallo 903320110 # Lacrime riflesse
 cristallo 904602000 # Troll delle nevi
 cristallo 903253500 # Cavaliere cariano reale
-cristallo 907100301 # Eroe di Zamor conquistatore di giganti
-cristallo 907920001 # Guardiano della Valle Boreale
-cristallo 904503700 # Drago di scintipietra lunare
-cristallo 904968000 # Regina del plenilunio
-cristallo 904965000 # Madre di Dita
-cristallo 904957000 # Cavaliera della Luna gemella
 cristallo 907920000 # Danzatrice della valle boreale
 cristallo 904680603 # Belva meteoritica adulta
 cristallo 904311002 # Cavalieri del Cuculo
 cristallo 904352600 # Cavalieri del Cuculo
-cristallo 904270602 # Il Senzascaglie
 cristallo 904620320 # Progenie del vuoto
 morte 905070010 # Cavaliere della morte
-morte 903550542 # Messaggeri di Mohgwyn
 morte 904561000 # Corvi giganti sanguinari
 morte 903800600 # Cavaliere marcescente
-morte 905081001 # Branco di sanguidemoni
 morte 902100600 # Assassina dei Neri Coltelli
 morte 905081000 # Capo sanguidemone
 morte 905081100 # Capo demone viola
 morte 903400600 # Guardie sepolcrali duellanti
-morte 904580620 # Gladiatore scheletrico
-morte 903400302 # Duellante putrido
 morte 904580601 # Facciadiverme
-morte 904130720 # Servitore vuoto (schiacciante)
-morte 904130730 # Servitore vuoto (tagliente)
-morte 904130740 # Servitore vuoto (devastante)
 morte 904770001 # Seguace della Lama nera
 morte 904690000 # Erede innestato
 morte 904600200 # Troll acefalo
 morte 904811000 # Avatar putrescente
 morte 903150600 # Cavaliere notturno
 morte 903150610 # Duo di cavalieri notturni (appiedati)
-morte 905070000 # Cavaliere della morte
 morte 904580600 # Facciadiverme
-morte 903050503 # Cacciatore afflitto
 morte 905860000 # Drago della fiamma spettrale
-morte 904979300 # Peccatrice Perduta
 morte 903100600 # Cacciatore di globi cinerei
 morte 904020540 # Spirito inquieto reale
 morte 904750000 # Monarca innestato
-morte 904971000 # Ricettacolo dell'anima oscura
-morte 904972000 # La Lama nera
 morte 904980600 # Uccello del rito di morte
-morte 904974000 # Padre dell'Abisso
-morte 904979200 # Cacciatore Oscuro
 morte 904800600 # Signore del sangue
-morte 903050501 # Martire insanguinato
-morte 904979100 # Presenza della luna
 morte 907720600 # Errante abissale
-morte 904510603 # Necrodrago
-morte 904311006 # Cavalieri del mausoleo
 morte 904355000 # Cavaliere del mausoleo
 morte 904140200 # Lumaca evoca-spiriti
-morte 903970314 # Bestie umane scheletriche di Azula
 morte 903150608 # Cavaliere notturno (falcione)
 morte 903150609 # Cavaliere notturno (flagello)
-morte 904970000 # Cavaliere schiavo
-natura 903900002 # Sciamano ancestrale
 natura 904560000 # Corvi giganti
 natura 903181300 # Lupo rosso del re consorte
 natura 904270600 # Leone anziano
 natura 904630310 # Orso runico
 natura 904670030 # Spirito ancestrale
-natura 904630320 # Orso runico bianco
 natura 904670000 # Spirito ancestrale
 natura 904480311 # Miranda bocciolo
-natura 904969020 # Scorpionessa della marcescenza
 natura 904130700 # Regina semiumana
 natura 905820600 # Grande orso rosso
-natura 904960000 # Spirito ancestrale regale
 natura 904640000 # Spirito arboreo ulcerato
+natura 904640100 # Spirito arboreo putrescente
 natura 907700000 # Drago famelico
-natura 903800800 # Santa del bocciolo
 natura 904911320 # Drago gigante
-natura 903050502 # Belva oscura
-natura 904311008 # Capi semiumani
 natura 903700301 # Profumiere depravato
-natura 904969000 # Valchiria invitta
-natura 904969010 # Dea della marcescenza
 guerra 904311000 # Capitano vassallo
-guerra 904311001 # Cavalieri vassalli
-guerra 904311003 # Cavalieri esercito reale
 guerra 903010001 # Cavalieri esuli
-guerra 904311009 # Cavaliere esule
-guerra 904978001 # Cavalieri della missione
-guerra 903800710 # Cavaliere nero
-guerra 904976000 # Cavaliere corvide
-guerra 903400301 # Duellante frenetico
 guerra 903600530 # Campioni pelle di pietra
-guerra 904978000 # Cavaliere della missione
-guerra 903800711 # Cavaliere nero (granmartello)
-guerra 903800712 # Cavaliere nero (lama gemella)
 guerra 907800000 # Freja, Amata del Duca
 guerra 903050600 # Comandante da battaglia
-guerra 904964000 # Cavaliere di cinghiali
 guerra 903050500 # Comandante forestiero
-guerra 904956000 # Generale Flagello celeste
-guerra 903050505 # Samurai del Forte Ferreo
 guerra 903180000 # Arcieri albinauri
 guerra 904311004 # Cavalieri Mantorosso
 guerra 904354000 # Cavalieri Mantorosso
-guerra 903010000 # Cavalieri esuli
 fulmine 905250610 # Uccello guerriero divino
 fulmine 905250600 # Guerriero della belva divina
 fulmine 903250600 # Sentinella draconica dell'albero
@@ -193,7 +115,5 @@ fulmine 904650601 # Soldato draconide
 fulmine 904650600 # Soldato draconide di Nox
 fulmine 905210600 # Leone danzante belva divina
 fulmine 904510601 # Drago antico
-fulmine 904973000 # Armatura dell'Ammazzadraghi
-fulmine 904770002 # Gargoyle tonante
 fulmine 907900000 # Re senza nome
 fulmine 903970313 # Bestie umane di Farum Azula

@@ -1,12 +1,12 @@
 """Crea gli eventi del salto al Colosseo comandato dal menu Arena.
 
-uso: python crea_salto_arena.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA USCITA
+uso: python crea_salto_arena.py CARTELLA_GIOCO FILE_DEL_GIOCO ORIGINALI ARENA_PROVA USCITA
   CARTELLA_GIOCO  quella con oo2core_9_win64.dll
-  DAYBREAK        cartella di Daybreak (si legge mod/event/common.emevd.dcx)
+  FILE_DEL_GIOCO  cartella coi file presi dagli archivi del gioco (si legge mod/event/common.emevd.dcx)
   ORIGINALI       m12_00_00_00.emevd.dcx preso dagli archivi del gioco
   ARENA_PROVA     cartella "arena" della prova di kyrei71 (Colosseo e boss)
   USCITA          cartella da caricare con me3
-Interruttori (nessun evento di Daybreak ne' il gioco li usa):
+Interruttori (nessun evento del gioco li usa):
   7560-7567 e 7576-7583  li scrive la mod, solo sul PC di chi ha premuto Avvia nell'arena: 7560 si parte con l'arena,
                          7561 si va al Colosseo, 7562-7564 la difficolta', 7565 il boss lo sceglie un compagno,
                          7576-7583 il numero del boss.
@@ -47,7 +47,7 @@ def apri(p, oodle):
 
 
 def chiudi(d, oodle):
-    """DCX Kraken, come gli eventi di Daybreak e del gioco."""
+    """DCX Kraken, come gli eventi del gioco."""
     o = C.WinDLL(oodle)
     o.OodleLZ_Compress.restype = C.c_int64
     b = C.create_string_buffer(len(d) + 0x10000)
@@ -193,15 +193,26 @@ def rimasto(rientro, colosseo):
     return [0, [fine_se(ARENA, 0), fine_se(COLOSSEO, 1 - colosseo), flag(FINE, 1), i(1001, 0, 6.0)] + rientro[da:], []]
 
 
-def crea(gioco, daybreak, originali, prova, uscita):
+def colosseo_di_prova(prova, oodle):
+    """La mappa del Colosseo col posto del boss. La mente e la scheda provvisorie erano di Daybreak: qui sono quelle dello stesso
+    cavaliere nel gioco. Chi combatte lo decide la mod, ma una partita normale non deve trovare una scheda che non c'e'."""
+    m = apri(os.path.join(prova, 'map/mapstudio/m13_20_00_00.msb.dcx'), oodle)
+    prima, dopo = struct.pack('<2i', 25000015, 25000050), struct.pack('<2i', 25000020, 25000020)
+    assert m.count(prima) == 1
+    return m.replace(prima, dopo)
+
+
+def crea(gioco, file, originali, prova, uscita):
     oo = os.path.join(gioco, 'oo2core_9_win64.dll')
     leggi = lambda p: Eventi(apri(p, oo))
-    com, base = leggi(os.path.join(daybreak, 'mod/event/common.emevd.dcx')), leggi(os.path.join(prova, 'event/common.emevd.dcx'))
+    com, base = leggi(os.path.join(file, 'mod/event/common.emevd.dcx')), leggi(os.path.join(prova, 'event/common.emevd.dcx'))
     m12, colosseo = leggi(os.path.join(originali, 'm12_00_00_00.emevd.dcx')), leggi(os.path.join(prova, 'event/m12_00_00_00.emevd.dcx'))
     # le istruzioni nuove devono essere scritte come quelle gia' viste funzionare
     usate = {(b, x, len(v)) for d in (base, m12) for r, L, P in d.E.values() for b, x, v, _ in L}
     assert all(any((b, x, v) == y[:3] for r, L, P in m12.E.values() for y in L) for b, x, v, _ in (NERO, NERO_VIA))
-    assert [y[:3] for y in com.E[1111][1][-4:-1]] == [y[:3] for y in A_TERRA]
+    # l'attesa e' la stessa di 1111; il gruppo di condizioni (il primo byte) puo' cambiare
+    senza_gruppo = lambda y: (y[0], y[1], y[2][1:] if y[0] == 4 else y[2][:2] + y[2][3:])
+    assert [senza_gruppo(y) for y in com.E[1111][1][-4:-1]] == [senza_gruppo(y) for y in A_TERRA]
     for k, L in COMUNI.items():
         assert k not in com.E
         for b, x, v, _ in L:
@@ -232,8 +243,8 @@ def crea(gioco, daybreak, originali, prova, uscita):
     for k in range(12002005, 12002010):
         m12.E[0][1].append(i(2000, 0, 0, k, 0))
     fuori = {'event/common.emevd.dcx': chiudi(com.scrivi(), oo), 'event/m12_00_00_00.emevd.dcx': chiudi(m12.scrivi(), oo)}
-    for f in ('event/m13_20_00_00.emevd.dcx', 'map/mapstudio/m13_20_00_00.msb.dcx'):
-        fuori[f] = open(os.path.join(prova, f), 'rb').read()
+    fuori['event/m13_20_00_00.emevd.dcx'] = open(os.path.join(prova, 'event/m13_20_00_00.emevd.dcx'), 'rb').read()
+    fuori['map/mapstudio/m13_20_00_00.msb.dcx'] = chiudi(colosseo_di_prova(prova, oo), oo)
     for f, d in fuori.items():
         p = os.path.join(uscita, f)
         os.makedirs(os.path.dirname(p), exist_ok=True)

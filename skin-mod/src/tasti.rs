@@ -232,7 +232,8 @@ fn riconosciuto(p: usize) -> bool {
 pub fn avvia() {
     std::thread::spawn(|| unsafe {
         let mut p = 0;
-        for _ in 0..180 {
+        // me3 carica le dll insieme al gioco: se dopo un po' non c'e', non c'e' proprio
+        for _ in 0..20 {
             if let Ok(m) = GetModuleHandleW(w!("pannello_reliquie.dll")) {
                 p = m.0 as usize;
                 break;

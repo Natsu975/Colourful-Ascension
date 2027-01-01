@@ -565,23 +565,34 @@ fn passo(fatto: &mut Fatto) {
 }
 /// Livello e armi scelti su questo PC. Chi non ha mai scelto sale al livello massimo e tiene le armi di partenza.
 fn la_mia() -> Option<consegna::Consegna> {
-    let c = Catalogo::da(&arena_dati::leggi_file("catalogo.json")?)?;
+    let c = Catalogo::del_gioco(&arena_dati::leggi_file("catalogo.json")?)?;
     let s = arena_dati::leggi_file("scelta.json").and_then(|t| Scelta::da(&t, &c)).unwrap_or_else(|| Scelta::vuota(&c));
     Some(consegna::Consegna::da(&s, &c))
 }
-/// Parte solo se ci sono gli eventi del salto e il codice del gioco e' quello previsto.
+fn menu() -> Result<(), String> {
+    crate::trucchi::installa().map_err(|e| format!("[F9] mod menu non disponibile: {e}"))
+}
+/// L'arena parte solo se ci sono gli eventi del salto e il codice del gioco e' quello previsto.
 pub fn avvia() -> Result<(), String> {
     let eventi = cartella_dll().and_then(|c| Some(c.parent()?.join("mod/event/m12_00_00_00.emevd.dcx")));
     if !eventi.is_some_and(|p| p.is_file()) {
-        return Err("eventi del salto non installati".into());
+        // senza l'arena il mod menu resta: gli basta sapere se si e' da soli, e lo dice `parte`
+        menu()?;
+        std::thread::spawn(|| loop {
+            crate::trucchi::metti(!SOLI.load(SeqCst));
+            online::guarda();
+            std::thread::sleep(Duration::from_millis(250));
+        });
+        scrivi("[motore] eventi dell'arena non installati: acceso solo il mod menu");
+        return Ok(());
     }
     controlla(0x60d335, &[0x44, 0x8b, 0x49, 0x1c, 0x44, 0x8b, 0xd2, 0x33])?;
     consegna::installa().map_err(|e| format!("consegna: {e}"))?;
     grado::installa().map_err(|e| format!("difficolta': {e}"))?;
     regole::installa().map_err(|e| format!("regole: {e}"))?;
     tregua::installa().map_err(|e| format!("grazia: {e}"))?;
-    if let Err(e) = crate::trucchi::installa() {
-        scrivi(&format!("[F9] mod menu non disponibile: {e}"));
+    if let Err(e) = menu() {
+        scrivi(&e);
     }
     std::thread::spawn(|| {
         let mut fatto = Fatto::default();

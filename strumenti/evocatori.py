@@ -31,22 +31,18 @@ def elenco():
     return r
 
 
-def risolvi(E, args=(), numeri={}, via=()):
-    """Un evento del gioco coi suoi argomenti gia' dentro e certi numeri cambiati, senza le istruzioni in `via`."""
+def risolvi(E, args=()):
+    """Un evento del gioco coi suoi argomenti gia' dentro."""
     dati = b''.join(struct.pack('<f' if isinstance(a, float) else '<i', a) for a in args)
     fuori = []
     for n, (b, x, v, l) in enumerate(E[1]):
         v = bytearray(v)
         for k, a, da, quanti in E[2]:
             if k == n:
+                quanti &= 0xffffffff  # il resto il gioco lo usa per altro
                 assert da + quanti <= len(dati)
                 v[a:a + quanti] = dati[da:da + quanti]
-        for o in range(0, len(v) - 3, 4):
-            q = struct.unpack_from('<i', v, o)[0]
-            if q in numeri:
-                struct.pack_into('<i', v, o, numeri[q])
-        if n not in via:
-            fuori.append((b, x, bytes(v), l))
+        fuori.append((b, x, bytes(v), l))
     return fuori
 
 
@@ -75,18 +71,9 @@ def se_ne_vanno(b, G):
     return [i(4, 2, 0, b, 5, 0.0, 0, 1.0), i(1001, 0, 1.0), *[muori(g) for g in G]]
 
 
-def suoi(mappe, func):
+def suoi(func):
     """Per ogni boss la lista dei suoi eventi, dati il suo segnaposto e quelli dei gregari."""
-    e = lambda m, n, *a, **k: risolvi(mappe(m).E[n], a, **k)
     vita = lambda g: risolvi(func.E[90015012], (g, INIZIO))
-
-    def radagon(b, G):
-        # a vita quasi zero e' un evento a farlo morire
-        return [e('m49_83', 49832820, b, 18594, 18592), e('m49_83', 49832830, b)]
-
-    def oscuro(b, G):
-        copie = [e('m49_87', 49872800, b, g, 951500005 + k) for k, g in enumerate(G)]
-        return [[i(2004, 5, g, 0) for g in G], *copie, e('m49_87', 49872820, b), e('m49_87', 49872830, b, *G)]
 
     def luminare(b, G):
         prima = [x for g in G for x in (*spento(g), i(2004, 39, g, 0), i(2004, 11, g, b), i(2004, 30, g, 0))]
@@ -110,27 +97,6 @@ def suoi(mappe, func):
         sola = [morto(onze), *e_func(90065041, b, onze, INIZIO, INIZIO)[4:]]
         return [con_lui(b, onze, 20026), vita(onze), sola, *[con_l_effetto(b, g, 10583, 20026) for g in altri], se_ne_vanno(b, G)]
 
-    def martire(b, G):
-        g, = G
-        return [[*spento(g), in_lotta(b), i(2004, 1, g, 1), *e('m49_79', 49792810, g)], e('m49_79', 49792800, b, g), e('m49_79', 49792820, b, g),
-                [i(4, 2, 0, b, 5, 0.0, 0, 1.0), i(1001, 0, 6.0), i(2004, 12, g, 0), muori(g)]]
-
-    def afflitto(b, G):
-        # la seconda fase e' un altro personaggio, con la vita sua. Via l'interruttore e la musica della sua mappa
-        g, = G
-        return [e('m49_88', 49882800, b, g, via=(0, 10, 11, 12, 13, 18)), vita(g), e('m49_88', 49882810, b, g)]
-
-    def flagello(b, G):
-        # i sei punti da cui ripiomba giu' quando prende il volo
-        chi = {49560800: b, **{49560802 + k: g for k, g in enumerate(G)}}
-        su = [x for g in G for x in (i(2004, 50, g, 220, 0), i(2004, 39, g, 0))]
-        return [[*[y for g in G for y in spento(g)], in_lotta(b), *[i(2004, 5, g, 1) for g in G], *su],
-                *[risolvi(func.E[n], numeri=chi) for n in (90065134, 90065135, 90065136)], se_ne_vanno(b, G)]
-
-    def avorio(b, G):
-        g, = G
-        return [e('m49_86', 49862830, numeri={49860800: b, 49860822: g}, via=(5, 6)), e('m49_86', 49862840, numeri={49860800: b, 49860822: g}, via=(2, 3))]
-
     def freja(b, G):
         return [con_lui(b, g) for g in G] + [se_ne_vanno(b, G)]
 
@@ -138,25 +104,15 @@ def suoi(mappe, func):
         return [con_l_effetto(b, g, 5030, 20022) for g in G] + [se_ne_vanno(b, G)]
 
     e_func = lambda n, *a: risolvi(func.E[n], a)
-    gargoyle = lambda n, k: lambda b, G: [e('m49_74', 49742820, b, *(n + j for j in range(3)), 960023, *(k + j for j in range(3)))]
-    luna = lambda b, G: [e('m49_85', 49852800, b, *a) for a in ((1, 1, 600, 20001, 46102), (2, 2, 600, 20003, 46103), (9, 31, 500, 20000, 46101))] + [
-        e('m49_85', 49852810, b), e('m49_85', 49852820, b)]
-    belva = lambda b, G: [e('m49_84', 49842820, b, *a) for a in ((1, 1, 550, 20000), (2, 2, 550, 20002))]
     sangue = lambda b, G: [e_func(90065235, b, *a) for a in ((10641, 10650, 0, 0), (10642, 10651, 0, 0), (10643, 10652, 0, 0), (10645, 10660, 10665, 0),
                                                              (10646, 10661, 10666, 0), (10647, 10662, 10667, 0), (10648, 10653, 0, 1))]
-    return {902190000: radagon, 904979200: oscuro, 905312000: luminare, 903050500: forestiero, 903050600: battaglia, 904130700: regina, 903050501: martire,
-            903050503: afflitto, 904956000: flagello, 903050504: avorio, 907800000: freja, 904580600: vermi, 904770002: gargoyle(11008000, 960017),
-            904770003: gargoyle(11008003, 960020), 904979100: luna, 903050502: belva, 904975001: lambda b, G: [e('m49_58', 495802800, b)], 904800600: sangue}
+    return {905312000: luminare, 903050500: forestiero, 903050600: battaglia, 904130700: regina, 907800000: freja, 904580600: vermi, 904800600: sangue}
 
 
-USATE = ('m49_83', 'm49_87', 'm49_79', 'm49_88', 'm49_86', 'm49_74', 'm49_85', 'm49_84', 'm49_58', 'm49_82', 'm49_26', 'm49_29')
-
-
-def eventi(d, boss, comincia, daybreak, oodle):
+def eventi(d, boss, comincia, originali, oodle):
     """Aggiunge a `d` gli eventi dei boss dell'elenco. `boss`: i posti dei boss, `comincia`: l'interruttore dopo cui ognuno e' in campo."""
-    aperte = {m: Eventi(apri(os.path.join(daybreak, f'mod/event/{m}_00_00.emevd.dcx'), oodle)) for m in USATE}
-    func = Eventi(apri(os.path.join(daybreak, 'mod/event/common_func.emevd.dcx'), oodle))
-    di_chi, E = suoi(aperte.__getitem__, func), d.E
+    func = Eventi(apri(os.path.join(originali, 'mod/event/common_func.emevd.dcx'), oodle))
+    di_chi, E = suoi(func), d.E
     assert [b for b, _ in elenco()] == list(di_chi)
     nuovi = {NIENTE: [NON_RINASCE]}
     # riposando i gregari dei boss caduti o che devono arrivare tornano spenti: con un boss in campo la grazia non c'e'
@@ -173,7 +129,7 @@ def eventi(d, boss, comincia, daybreak, oodle):
         nuovi[RISCUOTE + k] = [flag(f, 1), quasi(0), i(1001, 0, 10.0), quasi(1), i(1000, 1, (1, 1, 1, 0)), DA_CAPO, i(2004, 4, b, 1)]
     gia = {struct.unpack_from('<i', v, o)[0] for r, L, P in E.values() for _, _, v, _ in L for o in range(0, len(v) - 3, 4)}
     assert not (set(nuovi) | {SPEGNE}) & (set(E) | gia) and not {n for n in gia if n in range(PRIMO_POSTO, PRIMO_POSTO + POSTI)}
-    vere = {(b, x, len(v)) for e in (func, *aperte.values()) for r, I, P in e.E.values() for b, x, v, _ in I}
+    vere = {(b, x, len(v)) for r, I, P in func.E.values() for b, x, v, _ in I}
     for n, L in nuovi.items():
         for b, x, v, _ in L:
             assert (b, x, len(v)) in vere, (n, b, x, len(v))

@@ -144,13 +144,30 @@ unsafe fn xinput() -> bool {
     }
     fatti > 0
 }
+/// Senza il pannello: il gioco chiama xinput da un posto solo, `jmp [indirizzo]`, e l'indirizzo e' questo.
+const SALTO: usize = 0x27a9f95;
+const INDIRIZZO: usize = 0xd8fc9c;
+unsafe fn xinput_del_gioco() -> Result<(), String> {
+    let vera = GetModuleHandleW(w!("xinput1_4.dll")).ok().and_then(|m| GetProcAddress(m, s!("XInputGetState"))).ok_or("xinput non caricato")? as usize;
+    let mut atteso = vec![0xff, 0x25];
+    atteso.extend((INDIRIZZO as i32 - (SALTO as i32 + 6)).to_le_bytes());
+    controlla(SALTO, &atteso)?;
+    al_posto_di(rva(INDIRIZZO), vera)
+}
+unsafe fn al_posto_di(q: usize, vera: usize) -> Result<(), String> {
+    if leggi(q) != vera {
+        return Err("xinput gia' deviato da altri".into());
+    }
+    XINPUT[0].store(vera, SeqCst);
+    scrivi_memoria(q, &(stato as *const () as usize).to_le_bytes())
+}
 
 pub fn avvia() {
     std::thread::spawn(|| unsafe {
         // prima si preparano il gioco e il pannello
         std::thread::sleep(Duration::from_secs(25));
         let pannello = GetModuleHandleW(w!("pannello_reliquie.dll")).is_ok();
-        let x = pannello && xinput();
+        let x = if pannello { xinput() } else { xinput_del_gioco().map_err(|e| scrivi(&format!("[menu] controller: {e}"))).is_ok() };
         let mut s = false;
         for _ in 0..60 {
             match steam(pannello) {
@@ -214,6 +231,14 @@ mod prove {
             assert_eq!((prova(7), tasti()), ([1, 1], 0x3000));
             FINO.store(u64::MAX, SeqCst);
             assert_eq!((prova(7), prova(8), tasti()), ([0, 1], [1, 1], 0x1000));
+            // senza il pannello si cambia l'indirizzo che il gioco usa, e solo se e' quello vero
+            let vera = pad as *const () as usize;
+            let posto = Box::leak(Box::new(vera)) as *mut usize;
+            assert!(al_posto_di(posto as usize, vera + 1).is_err() && *posto == vera);
+            al_posto_di(posto as usize, vera).unwrap();
+            let mut p = [0u8; 16];
+            std::mem::transmute::<usize, Stato>(posto.read_volatile())(0, p.as_mut_ptr() as _);
+            assert_eq!(u16::from_le_bytes([p[4], p[5]]), 0x1000);
             FINO.store(0, SeqCst);
             // con l'arena aperta passa solo B
             crate::finestra::finta(true);

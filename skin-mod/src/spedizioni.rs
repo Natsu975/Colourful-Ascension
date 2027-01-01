@@ -126,9 +126,9 @@ unsafe extern "system" fn primati() -> usize {
 }
 /// L'ultima volta che la lista delle spedizioni si e' mossa: quando si ferma, e' stata chiusa.
 static MOSSA: Mutex<Option<Instant>> = Mutex::new(None);
-/// Quattro volte al secondo: chiusa la lista, gli emblemi tornano quelli del gioco.
+/// Quattro volte al secondo: chiuse la lista e la finestra dell'arena, che mostra il nostro, gli emblemi tornano quelli del gioco.
 pub fn guarda() {
-    if MOSSA.lock().unwrap().is_none_or(|t| t.elapsed().as_millis() > 700) {
+    if !crate::arena::aperta() && MOSSA.lock().unwrap().is_none_or(|t| t.elapsed().as_millis() > 700) {
         penombra::nel_menu(false);
     }
 }
@@ -312,7 +312,7 @@ unsafe fn parti(d: usize) {
 }
 /// Da alzare quando cambiano gli eventi, gli interruttori o i boss dell'arena: versioni diverse non si devono incontrare. Cercando
 /// ci pensa la password, in squadra `amici::versioni_diverse`.
-pub const VERSIONE: u8 = 14;
+pub const VERSIONE: u8 = 15;
 /// Password con cui l'arena cerca i compagni, ricavata da quella scritta dal giocatore: otto lettere, come le vuole il gioco.
 /// Chi fa il Boss Rush non incontra chi fa l'arena. Maiuscole e spazi ai lati non contano: due amici che la scrivono un po' diversa si trovano lo stesso.
 fn password_arena(p: &[u16], rush: bool) -> [u16; 9] {

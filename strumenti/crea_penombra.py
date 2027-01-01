@@ -1,11 +1,11 @@
 """Fa i simboli della Penombra pronti per la scheda video, dalle immagini in skin-mod/dati/penombra.
 
-uso: python crea_penombra.py CARTELLA_IMMAGINI PENOMBRA_BIN EMBLEMI_BIN
-  1.png ... 5.png i gradi, 6.png quello dei 9999 punti: 256x248, per la finestra dell'arena, uno dopo l'altro in BC3.
-  grande_1.png ... grande_6.png: 332x332, al posto degli emblemi della Profondita' a fine partita, in BC7.
+uso: python crea_penombra.py CARTELLA_IMMAGINI EMBLEMI_BIN
+  grande_1.png ... grande_5.png i gradi, grande_6.png quello dei 9999 punti: 332x332, al posto degli emblemi della Profondita'
+  nella finestra dell'arena, nella lista delle spedizioni e a fine partita, uno dopo l'altro in BC7.
 Sono PNG a 8 bit, colori e trasparenza."""
 import multiprocessing, struct, sys, zlib
-QUANTI, LARGA, ALTA, GRANDE = 6, 256, 248, 332
+QUANTI, GRANDE = 6, 332
 
 
 def leggi(p, LARGA, ALTA):
@@ -30,34 +30,11 @@ def leggi(p, LARGA, ALTA):
     return righe
 
 
-def corto(c): return round(c[0] * 31 / 255) << 11 | round(c[1] * 63 / 255) << 5 | round(c[2] * 31 / 255)
-def lungo(v): return (v >> 11) * 255 / 31, (v >> 5 & 63) * 255 / 63, (v & 31) * 255 / 31
-
-
-def blocco(px):
-    """Sedici punti (r, g, b, trasparenza) in sedici byte."""
-    A = [p[3] for p in px]; a, z = max(A), min(A)
-    scala = [a, z] + [((7 - i) * a + i * z) / 7 for i in range(1, 7)] if a > z else [a]
-    ia = sum(min(range(len(scala)), key=lambda k: abs(scala[k] - v)) << 3 * i for i, v in enumerate(A))
-    # i colori lungo la direzione in cui cambiano di piu'; quelli invisibili non contano
-    V = [p[:3] for p in px if p[3]] or [(0, 0, 0)]; m = [sum(v[c] for v in V) / len(V) for c in range(3)]
-    C = [[sum((v[i] - m[i]) * (v[j] - m[j]) for v in V) for j in range(3)] for i in range(3)]; d = [1.0, 1.0, 1.0]
-    for _ in range(8):
-        d = [sum(C[i][j] * d[j] for j in range(3)) for i in range(3)]; n = max(map(abs, d)) or 1.0; d = [x / n for x in d]
-    q = sum(x * x for x in d) or 1.0; t = [sum((v[c] - m[c]) * d[c] for c in range(3)) / q for v in V]
-    stretto = (max(t) - min(t)) / 16
-    capi = [corto([min(255, max(0, m[c] + k * d[c])) for c in range(3)]) for k in (max(t) - stretto, min(t) + stretto)]
-    capi.sort(reverse=True); x, y = map(lungo, capi)
-    tav = [x, y, *(tuple((x[c] * (2 - k) + y[c] * (1 + k)) / 3 for c in range(3)) for k in (0, 1))]
-    ic = 0 if capi[0] == capi[1] else sum(min(range(4), key=lambda k: sum((tav[k][c] - p[c]) ** 2 for c in range(3))) << 2 * i for i, p in enumerate(px))
-    return bytes((a, z)) + ia.to_bytes(6, 'little') + struct.pack('<HHI', *capi, ic)
-
-
 PESI = 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64
 
 
 def blocco7(px):
-    """Lo stesso in BC7, modo 6: due colori con trasparenza e sedici gradini in mezzo."""
+    """Sedici punti (r, g, b, trasparenza) in sedici byte, BC7 modo 6: due colori con trasparenza e sedici gradini in mezzo."""
     if not any(p[3] for p in px): px = [(0, 0, 0, 0)] * 16
     # il colore dei punti invisibili non conta: prende quello degli altri
     V = [p for p in px if p[3]] or px; m = [sum(v[c] for v in V) / len(V) for c in range(4)]
@@ -89,9 +66,8 @@ def immagine(cosa):
 
 
 if __name__ == '__main__':
-    da, piccoli, grandi = sys.argv[1:]
+    da, uscita = sys.argv[1:]
     with multiprocessing.Pool(6) as m:
-        for uscita, nome, l, a, fai in (piccoli, '{}', LARGA, ALTA, blocco), (grandi, 'grande_{}', GRANDE, GRANDE, blocco7):
-            fuori = b''.join(m.map(immagine, [(f'{da}/{nome.format(g + 1)}.png', l, a, fai) for g in range(QUANTI)]))
-            assert len(fuori) == l * a * QUANTI
-            open(uscita, 'wb').write(fuori); print(uscita, len(fuori), 'byte')
+        fuori = b''.join(m.map(immagine, [(f'{da}/grande_{g + 1}.png', GRANDE, GRANDE, blocco7) for g in range(QUANTI)]))
+    assert len(fuori) == GRANDE * GRANDE * QUANTI
+    open(uscita, 'wb').write(fuori); print(uscita, len(fuori), 'byte')

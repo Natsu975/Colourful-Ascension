@@ -1,9 +1,9 @@
 """Crea il Colosseo del Boss Rush: due giorni da tre boss nella stessa mappa, accesi uno dopo l'altro, poi si passa dal
 Signore della Notte.
 
-uso: python crea_boss_rush.py CARTELLA_GIOCO DAYBREAK ORIGINALI ARENA_PROVA USCITA
+uso: python crea_boss_rush.py CARTELLA_GIOCO FILE_DEL_GIOCO ORIGINALI ARENA_PROVA USCITA
   CARTELLA_GIOCO  quella con oo2core_9_win64.dll
-  DAYBREAK        cartella di Daybreak (si leggono mod/event/common_func.emevd.dcx e i dialoghi in mod/script/talk)
+  FILE_DEL_GIOCO  cartella coi file presi dagli archivi del gioco (mod/event/common_func.emevd.dcx e i dialoghi in mod/script/talk)
   ORIGINALI       cartella con data2_m12_00_00_00.msb.dcx del gioco (grazia e mercante si copiano da li') e
                   m12_00_00_00.emevd.dcx (il passaggio dal Signore della Notte)
   ARENA_PROVA     cartella "arena" della prova di kyrei71 (Colosseo con un boss solo)
@@ -21,11 +21,11 @@ Interruttori, per tutto il gruppo: 7587-7592 caduto il primo ... il sesto boss, 
 Dopo il sesto si passa nell'arena del Signore della spedizione, con lo stesso passaggio del giorno 3: la partita la chiude lui.
 """
 import os, re, struct, sys
-from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, fine_se, flag, i, se_acceso_salta, se_spento_salta
+from crea_salto_arena import NERO, SOLO_QUI, Eventi, accendi, apri, chiudi, colosseo_di_prova, fine_se, flag, i, se_acceso_salta, se_spento_salta
 
 BOSS = tuple(range(13200810, 13200816))
 AL_GIORNO = 3
-SEGNAPOSTI = ('c2130', 'c2140', 'c2190', 'c2120', 'c3010', 'c3050')
+SEGNAPOSTI = ('c2130', 'c2140', 'c3250', 'c3470', 'c3010', 'c3050')
 NOMI = tuple(range(990000001, 990000007))
 CADUTI = tuple(range(7587, 7593))
 TREGUA = 7593
@@ -42,9 +42,12 @@ MERCANTI, OGG_MERCANTE = (13200960, 13200961, 13200962), 13201960
 # schede dei personaggi invisibili che lasciano un premio
 ARMI, POTENZIAMENTI = 10000400, 10000410
 TAVOLO, OGG_TAVOLO = 13200980, 13201980
-# dialogo del mercante di Daybreak, copiato col nostro numero; gli scaffali sono intervalli di ShopLineupParam
+# dialogo del mercante, copiato col nostro numero; gli scaffali sono intervalli di ShopLineupParam
 DIALOGO, DIALOGHI = 800006000, (800001320, 800011320, 800021320)
-SCAFFALI = ((20000, 24999), (30000, 34999), (40000, 44999))
+# del gioco: poca roba, tutto, tutto con un talismano in piu'
+SCAFFALI = ((3000, 3499), (1000, 1499), (5000, 5499))
+# i due intervalli scritti nel dialogo del mercante
+NEL_DIALOGO = (3000, 3499, 3500, 3999)
 # il tavolo e' quello del gioco, col nostro numero
 DIALOGO_TAVOLO, DIALOGHI_TAVOLO = 602006000, 602001320
 # La grazia del gioco tace quando e' acceso 7525, che per noi vuol dire "arena": la nostra e' la stessa, ma guarda 6000, che
@@ -310,7 +313,7 @@ def eventi(d, func, m12):
                          i(2004, 5, c, 0), i(2004, 1, c, 0), *pausa,
                          i(2006, 3, 2, c, 900, 690050), i(1001, 0, 2.5), *vivo, i(1001, 0, 2.0), barra], []]
     E[zero][1] = L + [i(2000, 0, 0, k, 0) for k in nuovi]
-    # istruzioni solo di forme gia' usate dal gioco o da Daybreak
+    # istruzioni solo di forme gia' usate dal gioco
     vere = {(b, x, len(v)) for e in (func, m12) for r, I, P in e.E.values() for b, x, v, _ in I}
     for k in nuovi:
         for b, x, v, _ in E[k][1]:
@@ -369,7 +372,7 @@ def scrivi_bnd(b, voci):
 
 
 def dialoghi(m00, m60):
-    """I dialoghi sempre caricati, piu' i nostri: i mercanti (quello di Daybreak, ognuno col suo scaffale), il tavolo e la grazia."""
+    """I dialoghi sempre caricati, piu' i nostri: i mercanti (sempre lo stesso, ognuno col suo scaffale), il tavolo e la grazia."""
     voci = leggi_bnd(m00)
     prova = scrivi_bnd(m00, voci)
     assert leggi_bnd(prova) == voci and prova == m00, 'archivio rimontato diverso'
@@ -378,11 +381,10 @@ def dialoghi(m00, m60):
     base = quello(m60, DIALOGO)
     cartella = voci[0][1].rsplit('\\', 1)[0]
     numero = lambda v: b'\x82' + struct.pack('<i', v) + b'\xa1'
-    for k, (parla, (da, a)) in enumerate(zip(DIALOGHI, SCAFFALI)):
-        d = base
-        for prima, dopo in ((20000, da), (24999, a), (25000, da), (29999, a)):
-            assert base.count(numero(prima)) == 1
-        d = re.sub(b'\x82(....)\xa1', lambda m: numero({20000: da, 25000: da, 24999: a, 29999: a}.get(*struct.unpack('<i', m[1]) * 2)), base, flags=re.S)
+    assert all(base.count(numero(n)) == 1 for n in NEL_DIALOGO)
+    da1, a1, da2, a2 = NEL_DIALOGO
+    for parla, (da, a) in zip(DIALOGHI, SCAFFALI, strict=True):
+        d = re.sub(b'\x82(....)\xa1', lambda m: numero({da1: da, da2: da, a1: a, a2: a}.get(*struct.unpack('<i', m[1]) * 2)), base, flags=re.S)
         assert len(d) == len(base)
         voci.append((voci[-1][0] + 1, cartella + '\\t%09d.esd' % parla, d))
     grazia, guarda = quello(voci, DIALOGO_GRAZIA), lambda n: b'\x82' + struct.pack('<i', n)
@@ -395,15 +397,15 @@ def dialoghi(m00, m60):
     return r
 
 
-def crea(gioco, daybreak, originali, prova, uscita):
+def crea(gioco, file, originali, prova, uscita):
     oo = os.path.join(gioco, 'oo2core_9_win64.dll')
-    da = {MAPPA: os.path.join(prova, 'map/mapstudio', MAPPA), EVENTI: os.path.join(prova, 'event', EVENTI)}
-    func = Eventi(apri(os.path.join(daybreak, 'mod/event/common_func.emevd.dcx'), oo))
-    d = eventi(Eventi(apri(da[EVENTI], oo)), func, Eventi(apri(os.path.join(originali, 'm12_00_00_00.emevd.dcx'), oo)))
-    fatti = {'solo/' + k: open(p, 'rb').read() for k, p in da.items()}
-    fatti['rush/' + MAPPA] = chiudi(mappa(apri(da[MAPPA], oo), apri(os.path.join(originali, 'data2_m12_00_00_00.msb.dcx'), oo)), oo)
+    colosseo, da = colosseo_di_prova(prova, oo), os.path.join(prova, 'event', EVENTI)
+    func = Eventi(apri(os.path.join(file, 'mod/event/common_func.emevd.dcx'), oo))
+    d = eventi(Eventi(apri(da, oo)), func, Eventi(apri(os.path.join(originali, 'm12_00_00_00.emevd.dcx'), oo)))
+    fatti = {'solo/' + MAPPA: chiudi(colosseo, oo), 'solo/' + EVENTI: open(da, 'rb').read()}
+    fatti['rush/' + MAPPA] = chiudi(mappa(colosseo, apri(os.path.join(originali, 'data2_m12_00_00_00.msb.dcx'), oo)), oo)
     fatti['rush/' + EVENTI] = chiudi(d.scrivi(), oo)
-    parla = lambda n: apri(os.path.join(daybreak, 'mod/script/talk', n), oo)
+    parla = lambda n: apri(os.path.join(file, 'mod/script/talk', n), oo)
     fatti['m00_00_00_00.talkesdbnd.dcx'] = chiudi(dialoghi(parla('m00_00_00_00.talkesdbnd.dcx'), parla('m60_00_00_00.talkesdbnd.dcx')), oo)
     for f, x in fatti.items():
         p = os.path.join(uscita, f)

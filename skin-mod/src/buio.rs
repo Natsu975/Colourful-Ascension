@@ -61,7 +61,7 @@ mod prove {
     use super::*;
     #[test]
     fn toglie_solo_il_buio() {
-        // la riga vera di Daybreak 2.1.9 Hotfix-1
+        // una riga vera
         let vera: [u32; 16] = [500, 1200, 1700, 2000, 0.3f32.to_bits(), 14.8f32.to_bits(), 2.96f32.to_bits(), 1000, 20, 7f32.to_bits(), 3f32.to_bits(), 1, 2, 2000, 0, 0];
         let mut r = vera;
         let a = r.as_mut_ptr() as usize;

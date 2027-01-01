@@ -165,11 +165,6 @@ impl Gpu {
     }
 }
 
-/// Mette nella texture del gioco un'immagine nostra: stesse misure, BC3, senza copie rimpicciolite.
-pub fn sostituisci(r: usize, misure: [u32; 2], blocchi: &[u8]) -> std::result::Result<(), String> {
-    const BC3: [DXGI_FORMAT; 3] = [DXGI_FORMAT_BC3_TYPELESS, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB];
-    unsafe { posa(r, misure, &BC3, &[[0, 0]], misure, &[blocchi], false) }.map_err(|x| x.to_string())?.map(|_| ())
-}
 /// Quello che c'era in un foglio del gioco prima di `metti_pezzi`: tiene vivo il foglio, che cosi' non cambia indirizzo.
 pub struct Tolti {
     foglio: ID3D12Resource,
@@ -716,21 +711,6 @@ mod prove {
     }
     fn a_caso(n: u32, k: usize) -> Vec<u8> {
         (0..n as usize).map(|i| (i * k + i / 251) as u8).collect()
-    }
-    /// L'immagine nostra arriva identica nella texture; se le misure non tornano non si tocca niente.
-    #[test]
-    fn immagine_al_posto() {
-        unsafe {
-            let m = crate::penombra::MISURE;
-            let mut dev: Option<ID3D12Device> = None;
-            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
-            let dev = dev.unwrap();
-            let tex = texture(&dev, m, DXGI_FORMAT_BC3_UNORM);
-            let nostra = a_caso(m[0] * m[1], 7);
-            assert!(sostituisci(tex.as_raw() as usize, [m[1], m[0]], &nostra).is_err());
-            sostituisci(tex.as_raw() as usize, m, &nostra).unwrap();
-            assert!(rileggi(&crea_gpu(dev).unwrap(), &tex) == nostra);
-        }
     }
     /// Un foglio tutto blu: diventa rosso, tranne nei rettangoli da salvare, dal primo al quinto.
     #[test]

@@ -1,6 +1,6 @@
 //! Sottosezione del tasto 2: una finestra del gioco (la sua lista di comandi) con la nostra schermata 01_071_SkinEditor.
 //! A sinistra le parti della skin, accanto il selettore di colore.
-use crate::{azione, colore::*, comando, effetti, fuoco, gioco::*, icone, indietro, misure::*, mouse, parti, preset, scena::Pezzo, scrivi, suoni::{self, Suono}, tasti, topo, ui, vesti};
+use crate::{azione, colore::*, comando, effetti, fuoco, gioco::*, icone, indietro, misure::*, moto::{Modo, Moto}, mouse, parti, preset, scena::Pezzo, scrivi, suoni::{self, Suono}, tasti, topo, ui, vesti};
 use crate::finestra::RB;
 use std::{collections::HashMap, ffi::c_void, sync::Mutex, time::Instant};
 
@@ -81,6 +81,9 @@ struct Stato {
     vista: usize,
     da: usize,
     mosso: Option<Instant>,
+    /// Le animazioni, e quando e' passato l'ultimo fotogramma.
+    moto: Moto,
+    passato: Option<Instant>,
     posa: Posa,
     /// Ultima palette usata, con la categoria a cui era destinata.
     usata: Option<(char, usize)>,
@@ -127,6 +130,8 @@ static STATO: Mutex<Stato> = Mutex::new(Stato {
     vista: BASE,
     da: BASE,
     mosso: None,
+    moto: Moto::nuovo(),
+    passato: None,
     posa: FERMA[BASE],
     usata: None,
     zona: Zona::Niente,
@@ -330,6 +335,10 @@ impl Stato {
             self.sotto = None;
         }
         scrivi(&format!("[menu] vista {}", ["di sempre", "selettore", "palette"][self.vista]));
+    }
+    /// Quello che serve alle animazioni: trascinando o cambiando vista tutto segue subito.
+    fn modo(&self) -> Modo {
+        Modo { subito: self.mosso.is_some() || matches!(self.presa, Zona::Quadrato | Zona::Barra | Zona::Lucida), pad: self.pad, scorri: self.scorri, gruppo: self.dentro }
     }
     fn anima(&mut self, passati: f32) {
         let k = (passati / DURATA).clamp(0.0, 1.0);
@@ -1298,6 +1307,7 @@ pub unsafe fn apri_con(d: usize, skin: String, v: Vec<parti::Parte>) {
         (s.tasti, s.lettere) = (fuoco::Tasti::nuovi(), fuoco::Tasti::nuovi());
         // si riparte sempre dalla vista di sempre
         (s.vista, s.da, s.mosso, s.posa, s.zona, s.usata) = (BASE, BASE, None, FERMA[BASE], Zona::Niente, None);
+        (s.moto, s.passato) = (Moto::nuovo(), None);
         s.avviso.clear();
         s.codice = None;
         (s.dentro, s.scorri, s.sotto, s.clic) = ('T', 0, None, None);
@@ -1473,8 +1483,11 @@ azione!(FOTOGRAMMA, fotogramma, (_i: *mut c_void, _dt: *const f32, dialogo: usiz
     if let Some(q) = s.mosso {
         s.anima(q.elapsed().as_secs_f32());
     }
-    if s.ridisegna {
-        let mancanti = porta(dialogo + 0x120, "Skin", s.quadro());
+    let dt = s.passato.replace(Instant::now()).map_or(0.0, |q| q.elapsed().as_secs_f32());
+    if s.ridisegna || s.moto.vivo() {
+        let nuovo = s.ridisegna.then(|| (s.quadro(), s.modo()));
+        let q = s.moto.passa(nuovo, dt);
+        let mancanti = porta(dialogo + 0x120, "Skin", q);
         if std::mem::replace(&mut s.primo, false) {
             scrivi(&format!("[menu] finestra aperta, elementi non trovati {mancanti}, mouse {:?}", mouse::leggi()));
         }
@@ -2307,5 +2320,43 @@ mod prove {
             let righe: Vec<String> = s.quadro().0.iter().map(|e| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", e.nome, e.x, e.y, e.sx, e.sy, e.colore.map_or(String::new(), hex), e.testo.clone().unwrap_or("\u{1}".into()))).collect();
             std::fs::write(format!("{dove}/quadro_{nome}.txt"), righe.join("\n")).unwrap();
         }
+    }
+    /// ANTEPRIMA = cartella: un fotogramma dopo l'altro, per guardare le animazioni fuori dal gioco.
+    #[test]
+    fn anteprima_moto() {
+        let Ok(dove) = std::env::var("ANTEPRIMA") else { return };
+        let mut s = STATO.lock().unwrap();
+        let foglie = ["Cappuccio", "Gonna di stoffa", "Maniche di stoffa", "Mantello", "Busto", "Cintura", "Colletto", "Maniche di cuoio", "Guanti", "Stivali", "Volto", "Sopracciglia"];
+        let foglie = foglie.iter().enumerate().map(|(i, n)| parti::Parte { gruppo: if i < 6 { 'V' } else { 'C' }, ..parti::Parte::nuova(n, n) }).collect();
+        (s.skin, s.parti) = ("anteprima moto".into(), parti::con_gruppi("Tutta la skin", &[('V', "Vestiti"), ('C', "Cuoio")], foglie));
+        (s.vista, s.posa, s.mosso, s.scorri, s.dentro, s.pad, s.sotto, s.zona, s.presa) = (BASE, FERMA[BASE], None, 0, 'T', false, None, Zona::Niente, Zona::Niente);
+        s.avviso.clear();
+        let voci = s.voci();
+        s.apri_parte(voci[0]);
+        s.metti(Some(palette()[0]));
+        s.avviso.clear();
+        let mut moto = Moto::nuovo();
+        for n in 0..240 {
+            match n {
+                72 => {
+                    s.apri_parte(voci[4]);
+                    s.metti(Some(palette()[8]));
+                }
+                120 => s.metti(Some(palette()[3])),
+                168 => {
+                    s.dentro = 'V';
+                    let v = s.voci();
+                    s.apri_parte(v[1]);
+                }
+                _ => {}
+            }
+            s.avviso.clear();
+            let nuovo = [0, 72, 120, 168].contains(&n).then(|| (s.quadro(), s.modo()));
+            let q = moto.passa(nuovo, 1.0 / 60.0);
+            let righe: Vec<String> = q.0.iter().map(|e| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", e.nome, e.x, e.y, e.sx, e.sy, e.colore.map_or(String::new(), hex), e.testo.clone().unwrap_or("\u{1}".into()))).collect();
+            std::fs::write(format!("{dove}/moto_{n:03}.txt"), righe.join("\n")).unwrap();
+        }
+        parti::sostituisci("anteprima moto", &Default::default());
+        s.parti.clear();
     }
 }

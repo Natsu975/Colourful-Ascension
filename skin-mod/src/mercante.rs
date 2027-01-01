@@ -6,12 +6,12 @@ use crate::{boss::dado, gioco::*, scrivi, tabelle};
 use std::sync::Mutex;
 
 /// Una riga di ShopLineupParam: 1 cosa, 2 prezzo, 4 interruttore di quante ne restano, 5 quando si vede (il gioco accende uno
-/// solo dei cento da 90000, e con quello sceglie la merce), 6 quante e di che tipo, 14 ordine, 15 titolo.
+/// solo dei ventuno da 90000, e con quello sceglie la merce), 6 quante e di che tipo, 14 ordine, 15 titolo.
 type Riga = [i32; 16];
 const LUNGA: usize = 64;
 /// Dove cominciano gli scaffali dei tre piani (SCAFFALI in strumenti/crea_boss_rush.py), e quanto sono lunghi.
-const SCAFFALI: [i32; 3] = [20000, 30000, 40000];
-const LUNGO: i32 = 5000;
+const SCAFFALI: [i32; 3] = [3000, 1000, 5000];
+const LUNGO: i32 = 500;
 const OGGETTO: i32 = 3;
 const TALISMANO: i32 = 2;
 const ARMA: i32 = 6;
@@ -36,12 +36,14 @@ fn tipo(r: &Riga) -> i32 {
 fn si_consuma(r: &Riga) -> bool {
     tipo(r) == OGGETTO && r[5] != 203 && !(8000..11000).contains(&r[1])
 }
-/// In quale dei quattro posti dei talismani sta questa riga. Il primo scaffale non ne ha: si usano le righe degli oggetti da
-/// lancio, che gli altri due hanno comunque; al secondo ne manca uno.
+/// In quale dei quattro posti dei talismani sta questa riga. Il primo scaffale non ne ha: si usano le righe del vaso incendiario, dei
+/// pugnali da lancio e delle due lacrime di cristallo, che gli altri due hanno comunque. Al secondo ne manca uno: i pugnali.
 fn posto_talismano(piano: usize, n: i32) -> Option<usize> {
     let p = match piano {
-        0 if (4500..4900).contains(&n) => (n - 4500) / 100,
-        1 if (4800..4900).contains(&n) => 3,
+        0 if n == 4 || n == 5 => n - 4,
+        // sette righe per lacrima, tre volte: a ogni giro se ne vede una per tipo
+        0 if (22..92).contains(&n) && (n - 22) % 28 < 14 => 2 + (n - 22) % 28 / 7,
+        1 if n == 5 => 3,
         1 if (95..98).contains(&n) => n - 95,
         2 if (95..99).contains(&n) => n - 95,
         _ => return None,
@@ -55,7 +57,7 @@ fn mescola<T>(v: &mut [T], caso: &mut impl FnMut(usize) -> usize) {
 fn merce(righe: &[(i32, Riga)], classe: impl Fn(i32) -> Option<i32>, mut caso: impl FnMut(usize) -> usize) -> Vec<(i32, Riga)> {
     let mut talismani = TALISMANI;
     mescola(&mut talismani, &mut caso);
-    // le armi del terzo piano, le stesse per tutti e cento i giri: se ne accende uno solo
+    // le armi del terzo piano, le stesse per tutti e ventuno i giri: se ne accende uno solo
     let mut buone: Vec<(i32, i32)> = righe.iter().filter(|(n, r)| (SCAFFALI[2]..SCAFFALI[2] + LUNGO).contains(n) && tipo(r) == ARMA && r[2] == LE_MIGLIORI).filter_map(|(_, r)| Some((r[1], classe(r[1])?))).collect();
     mescola(&mut buone, &mut caso);
     let mut viste = std::collections::HashSet::new();
@@ -99,7 +101,7 @@ fn cambia(seme: u64) -> Result<Cambiate, String> {
     righe.sort_by_key(|r| r.0);
     // se gli scaffali non sono quelli che conosciamo non si tocca niente
     let quante = |t: i32| righe.iter().filter(|r| tipo(&r.1) == t).count();
-    if righe.len() != posti.len() || (quante(ARMA), quante(TALISMANO)) != (4000, 7) {
+    if righe.len() != posti.len() || (quante(ARMA), quante(TALISMANO)) != (735, 7) {
         return Err(format!("scaffali diversi dal previsto: {} righe, {} armi, {} talismani", righe.len(), quante(ARMA), quante(TALISMANO)));
     }
     let pronte = tabelle::righe(tabelle::ARMI_PRONTE, &righe.iter().filter(|r| tipo(&r.1) == ARMA).map(|r| r.1[1]).collect(), 8);
@@ -152,11 +154,13 @@ mod prove {
             v.push((s, riga(1100, 1000, 0, 0, 0xffff, OGGETTO)));
             v.push((s + 3, riga(700, 10000, 90100, 203, 1, OGGETTO)));
             v.push((s + 7, riga(10100, 6500, 90110, 0, 2, OGGETTO)));
+            (0..2).for_each(|k| v.push((s + 4 + k, riga(340, 600, 90670 + 10 * k, 0, 50, OGGETTO))));
             (0..[0, 3, 4][p]).for_each(|k| v.push((s + 95 + k, riga(1040, 20000, 90190 + 10 * k, 0, 1, TALISMANO))));
             for g in 0..2 {
-                v.push((s + 11 + g, riga(3510, 2500, 90150, 90000 + g, 2, OGGETTO)));
+                v.push((s + [8, 11, 11][p] + g, riga(3510, 2500, 90150, 90000 + g, 2, OGGETTO)));
+                // le lacrime: nel primo scaffale sono due posti dei talismani
+                (0..2).for_each(|k| v.push((s + [22, 25, 25][p] + 7 * k + g, riga(11000 + k, 5000, 90500 + 10 * k, 90000 + g, 1, OGGETTO))));
                 (0..16).for_each(|k| v.push((s + 100 + 16 * g + k, riga(1000 * g + k, if k < 9 { 10000 } else { LE_MIGLIORI }, 90220 + k, 90000 + g, 1, ARMA))));
-                (0..4).for_each(|k| v.push((s + 4500 + 100 * k + g, riga(340, 600, 90670 + 10 * k, 90000 + g, 50, OGGETTO))));
             }
         }
         v.sort_by_key(|r| r.0);
@@ -202,6 +206,38 @@ mod prove {
         assert_eq!(TALISMANI.iter().collect::<HashSet<_>>().len(), 60);
         assert_eq!(da_byte(&a_byte(&v[0].1)), v[0].1);
         let py = include_str!("../../strumenti/crea_boss_rush.py");
-        assert!(py.contains("SCAFFALI = ((20000, 24999), (30000, 34999), (40000, 44999))"));
+        assert!(py.contains("SCAFFALI = ((3000, 3499), (1000, 1499), (5000, 5499))"));
+    }
+    /// PARAM: gli scaffali veri del gioco. A ogni giro ogni mercante ha quattro talismani e le sue armi, il terzo solo armi buone.
+    #[test]
+    fn scaffali_del_gioco() {
+        let Ok(dove) = std::env::var("PARAM") else { return };
+        let (negozio, pronte) = (crate::boss::prove::righe(&dove, "base", "ShopLineupParam"), crate::boss::prove::righe(&dove, "base", "EquipParamCustomWeapon"));
+        let mut v: Vec<(i32, Riga)> = negozio.iter().filter(|(n, _)| SCAFFALI.iter().any(|s| (*s..s + LUNGO).contains(n))).map(|(n, b)| (*n, da_byte(b))).collect();
+        v.sort_by_key(|r| r.0);
+        let quante = |t| v.iter().filter(|r| tipo(&r.1) == t).count();
+        assert_eq!((quante(ARMA), quante(TALISMANO)), (735, 7));
+        // gli interruttori che usiamo in piu' non li usa nessuno
+        assert!(negozio.values().map(|b| da_byte(b)).all(|r| ![r[4], r[5]].iter().any(|f| (LIBERI..LIBERI + 100).contains(f))));
+        let classe = |n: i32| pronte.get(&n).map(|b| i32::from_le_bytes(b[4..8].try_into().unwrap()) / 1_000_000);
+        for prova in 0..200 {
+            let tutte: std::collections::BTreeMap<i32, Riga> = v.iter().copied().chain(merce(&v, classe, dado(prova))).collect();
+            for (p, s) in SCAFFALI.into_iter().enumerate() {
+                for g in 0..21 {
+                    let si_vede: Vec<&Riga> = tutte.range(s..s + LUNGO).map(|x| x.1).filter(|r| r[5] < 90000 || r[5] == 90000 + g).collect();
+                    let t: Vec<i32> = si_vede.iter().filter(|r| tipo(r) == TALISMANO).map(|r| r[14]).collect();
+                    assert_eq!((t.len(), t.iter().collect::<HashSet<_>>().len()), (4, 4), "piano {p} giro {g}");
+                    let armi: Vec<_> = si_vede.iter().filter(|r| tipo(r) == ARMA).collect();
+                    assert_eq!(armi.len(), [7, 14, 14][p]);
+                    if p == 2 {
+                        assert!(armi.iter().all(|r| r[2] == PREZZO_ARMI));
+                        assert_eq!(armi.iter().map(|r| classe(r[1])).collect::<HashSet<_>>().len(), 14, "una per tipo");
+                    }
+                    // ogni cosa che finisce ha il suo interruttore
+                    let finiscono: Vec<i32> = si_vede.iter().map(|r| r[4]).filter(|f| *f > 0).collect();
+                    assert_eq!(finiscono.iter().collect::<HashSet<_>>().len(), finiscono.len(), "piano {p} giro {g}");
+                }
+            }
+        }
     }
 }

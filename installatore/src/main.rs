@@ -17,7 +17,7 @@ const FILE: [(&str, &[u8], bool); 7] = [
     ("arena/catalogo.json", include_bytes!("../../arena/catalogo.json"), true),
 ];
 /// Arena, Boss Rush e Torre: fatti dai file originali del gioco (strumenti/crea_salto_arena.py, crea_boss_rush.py, crea_torre.py).
-const SALTO: [(&str, &[u8]); 37] = [
+const SALTO: [(&str, &[u8]); 43] = [
     ("skin/mod/event/common.emevd.dcx", include_bytes!("../dati/salto/common.emevd.dcx")),
     ("skin/mod/event/m13_20_00_00.emevd.dcx", include_bytes!("../dati/salto/m13_20_00_00.emevd.dcx")),
     ("skin/mod/map/mapstudio/m13_20_00_00.msb.dcx", include_bytes!("../dati/salto/m13_20_00_00.msb.dcx")),
@@ -59,6 +59,13 @@ const SALTO: [(&str, &[u8]); 37] = [
     ("skin/mod/asset/aet/aet574/aet574_653_l.tpf.dcx", include_bytes!("../dati/statua/aet574_653_l.tpf.dcx")),
     ("skin/mod/asset/aet/aet574/aet574_654.tpf.dcx", include_bytes!("../dati/statua/aet574_654.tpf.dcx")),
     ("skin/mod/asset/aet/aet574/aet574_654_l.tpf.dcx", include_bytes!("../dati/statua/aet574_654_l.tpf.dcx")),
+    // il cielo della Tavola Rotonda: le tre immagini di quello del gioco rifatte al tramonto (strumenti/statua/cielo.py)
+    ("skin/mod/asset/aet/aet596/aet596_530.tpf.dcx", include_bytes!("../dati/cielo/aet596_530.tpf.dcx")),
+    ("skin/mod/asset/aet/aet596/aet596_530_l.tpf.dcx", include_bytes!("../dati/cielo/aet596_530_l.tpf.dcx")),
+    ("skin/mod/asset/aet/aet596/aet596_531.tpf.dcx", include_bytes!("../dati/cielo/aet596_531.tpf.dcx")),
+    ("skin/mod/asset/aet/aet596/aet596_531_l.tpf.dcx", include_bytes!("../dati/cielo/aet596_531_l.tpf.dcx")),
+    ("skin/mod/asset/aet/aet596/aet596_533.tpf.dcx", include_bytes!("../dati/cielo/aet596_533.tpf.dcx")),
+    ("skin/mod/asset/aet/aet596/aet596_533_l.tpf.dcx", include_bytes!("../dati/cielo/aet596_533_l.tpf.dcx")),
     // per ultimo: la mod accende il motore solo se trova questo
     ("skin/mod/event/m12_00_00_00.emevd.dcx", include_bytes!("../dati/salto/m12_00_00_00.emevd.dcx")),
 ];

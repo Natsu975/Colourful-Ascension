@@ -4,6 +4,7 @@ python di ComfyUI, -X utf8:
  cielo.py panorama USCITA.npy FOTO                                 al posto di immagine, se la foto e' gia' a 360 gradi
  cielo.py tramonto USCITA.npy FOTO.npy A.png B.png ZENIT.png [sole=0]   foto a 360 gradi con tinte da tramonto e sopra le nuvole generate
  cielo.py modello IMMAGINE.npy MOD [luce=.16] [giro=0] [raggio=3000]   scrive AEG596_350 e la sua texture
+ cielo.py vero IMMAGINE.npy MOD [giro=0]                          CONSIGLIATO: cambia le immagini del cielo vero (AET596_530/531/533, usate solo alla Tavola Rotonda), stessa luminosita' media
  cielo.py mappa MAPPA.msb.dcx USCITA.msb.dcx                       mette la cupola in m10_00_00_00 (si puo' rilanciare)
 luce: luminosita' media del cielo in valori di scena (esposizione della Tavola Rotonda 4,3). Il materiale M[A]_NoLight non prende luce e non ne da'.
 AEG596_350 non esiste nel gioco ma ha gia' la sua riga, uguale a quella dei cieli veri (AEG596_305)."""
@@ -80,6 +81,30 @@ def modello(f,MOD,luce=.16,giro=0.,raggio=3000.):
     semplice=next(x[3] for x in bnd.Bnd(archivi.leggi('/asset/aeg/aeg571/aeg571_128.geombnd.dcx')).f if x[2].lower().endswith('.flver'))
     x=B.f[0];x[2]=x[2].replace('AEG596_305',N);x[3]=oggetto.flver(N,P,semplice);x[4]=len(x[3]);r=B.scrivi();assert [y[3] for y in bnd.Bnd(r).f]==[y[3] for y in B.f]
     R=oggetto.triangoli(x[3]);v=np.concatenate([p for _,p,_ in R]);assert sum(len(t) for *_,t in R)==len(cupola(raggio)['i'])-128;z=bnd.chiudi(r);open(f'{MOD}/asset/aeg/aeg596/{N.lower()}.geombnd.dcx','wb').write(z);print(x[2].split('\\')[-1],'da',v.min(0).round(),'a',v.max(0).round(),len(z))
+def originale(n):
+    import io;from PIL import Image
+    d=archivi.leggi(f'/asset/aet/aet596/aet596_{n}.tpf.dcx');o,z=struct.unpack_from('<2I',d,16);return lin(np.asarray(Image.open(io.BytesIO(d[o:o+z])).convert('RGB'),'f4')/255)
+def scrivi(nome,o,MOD,lato_basso):
+    """o = colore lineare; testata TPF come quelle del gioco, in alta (BC7) e bassa (BC1)"""
+    os.makedirs(f'{MOD}/asset/aet/aet596',exist_ok=True);rng=np.random.default_rng(1)
+    for l in('','_l'):
+        c=o
+        while l and c.shape[0]>lato_basso:c=tx.meta(c)
+        h,w=c.shape[:2];s=np.clip(tx.srgb(c)+rng.uniform(-.5,.5,(h,w,1)),0,255);x,mi=tx.dds(s,72 if l else 99);t=bytearray(36)+f'{nome}_a{l}\0'.encode('utf-16le');t+=bytes(-len(t)%16)
+        struct.pack_into('<II4BI',t,16,len(t),len(x),1 if l else 102,0,mi,0,36);t[:16]=b'TPF\0'+struct.pack('<II4B',len(x),1,0,3,1,0);b=bytes(t+x);z=bnd.chiudi(b);assert archivi.apri(z)==b
+        open(f'{MOD}/asset/aet/aet596/{nome.lower()}{l}.tpf.dcx','wb').write(z);print(nome+l,w,h,len(z),flush=True)
+def luminoso(o,meta_):
+    """porta la luminosita' media a quella voluta senza bruciare le parti chiare"""
+    W=np.array([.2126,.7152,.0722],'f4');g=1.;f=lambda g:(lambda x:np.where(x<.6,x,.6+.4*(1-np.exp(-(x-.6)/.4))))(o*g)
+    for _ in range(12):g*=meta_/float((f(g)[::4,::4]@W).mean())
+    return f(g).astype('f4')
+def vero(f,MOD,giro=0.):
+    """sulla cupola del gioco (AEG596_403) la riga v e' l'altezza 90*(1-v) e la colonna u gira al contrario"""
+    W=np.array([.2126,.7152,.0722]);o=np.load(f);H=2048;el=90*(1-(np.arange(H)+.5)/H);X=((-(np.arange(2*A*2)+.5)/(4*A)*360+giro)%360)/360
+    c=prendi(o,X[None]*np.ones((H,1)),((SU-el)/(SU-GIU))[:,None]*np.ones(len(X)),True).astype('f4')
+    scrivi('AET596_531',luminoso(c,(originale(531)@W).mean()),MOD,128);scrivi('AET596_530',luminoso(tx.meta(c),(originale(530)@W).mean()),MOD,128)
+    v=originale(533);n=2048;fr=np.hypot(*np.meshgrid(np.fft.fftfreq(n)*n,np.fft.fftfreq(n)*n));R=np.random.default_rng(5);z=np.fft.ifft2(np.fft.fft2(R.standard_normal((n,n)))*np.where(fr>0,np.maximum(fr,2.)**-1.75,0)).real;z/=z.std()
+    y=(v@W);l=np.clip(y.mean()+z*y.std(),y.min(),y.max())[...,None];k=morbido((z+1.5)/3)[...,None];tinta=np.array([.62,.50,.95])*(1-k)+np.array([1.25,.72,.80])*k;scrivi('AET596_533',np.clip(l*tinta/(tinta@W)[...,None],0,1).astype('f4'),MOD,256)
 def mappa(b,centro=(32.,0.,112.)):
     te,S=smonta(b);assert monta(te,S)==b;T={n.decode('utf-16le')[:-1]:x for _,n,x in S};M,P=T['MODEL_PARAM_ST'],T['PARTS_PARAM_ST'];P[:]=[x for x in P if not nome(x).startswith(N)];M[:]=[x for x in M if nome(x)!=N]
     p0,m0=list(P),list(M);assert i_(M[-1],8)==10 and i_(P[-1],12)==13;D=COME[:10];x=bytearray(cambia(cambia(next(x for x in M if nome(x)==D),D,N),D[:6],N[:6]));struct.pack_into('<i',x,12,i_(M[-1],12)+1);struct.pack_into('<i',x,24,1);M.append(bytes(x))
@@ -93,4 +118,5 @@ if __name__=='__main__':
     elif sys.argv[1]=='tramonto':np.save(a[0],tramonto(*a[1:5],**K))
     elif sys.argv[1]=='panorama':np.save(a[0],panorama(a[1]))
     elif sys.argv[1]=='modello':modello(a[0],a[1],**K)
+    elif sys.argv[1]=='vero':vero(a[0],a[1],**K)
     else:r,t=mappa(archivi.apri(open(a[0],'rb').read()));z=bnd.chiudi(r);open(a[1],'wb').write(z);print(t,len(z))

@@ -30,6 +30,7 @@ Incorpora dei file che qui non ci sono, perché derivano dal gioco o sono di alt
 - `salto/`: i quattro file dell'arena, creati con `strumenti/crea_salto_arena.py` (all'inizio dello script c'è come si usa)
 - `colosseo/`: i modelli dell'arena (`solo/`) e del Boss Rush (`rush/`), e i dialoghi col mercante, creati con `strumenti/crea_boss_rush.py`; poi la torre (`torre/`, e quattro file in più in `solo/`), creata con `strumenti/crea_torre.py`
 - `statua/`: la statua del drago nel campo di prova (oggetto, texture, urti e mappa della Tavola Rotonda), creata con `strumenti/statua/porta.py`; le impostazioni sono in `strumenti/statua/impostazioni/`
+- `cielo/`: il cielo della Tavola Rotonda, creato con `strumenti/statua/cielo.py` (modo `vero`) da [Qwantani Dusk 2](https://polyhaven.com/a/qwantani_dusk_2_puresky) di Poly Haven (CC0) e nuvole generate in locale
 
 `strumenti/boss_rush.txt` è già nel progetto: si rifà con `strumenti/crea_gruppi_rush.py` solo se cambia il catalogo.
 

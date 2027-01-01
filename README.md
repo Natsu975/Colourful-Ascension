@@ -2,7 +2,7 @@
 
 Mod per **Elden Ring Nightreign**, sul gioco originale. Tutto si usa dentro il gioco. *(Prima si chiamava Daybreak-Qol.)*
 
-Dalla **2.0.0** non serve più Daybreak: boss, armi, effetti e reliquie sono quelli del gioco. Chi vuole restare con Daybreak tenga la 1.17.0. *(La 2.0.2 è stata provata in gioco da soli; in gruppo ancora no.)*
+Dalla **2.0.0** non serve più Daybreak: boss, armi, effetti e reliquie sono quelli del gioco. Chi vuole restare con Daybreak tenga la 1.17.0. *(La 2.0.2 è stata provata in gioco da soli; la schermata del titolo della 2.0.3 ancora no, e in gruppo nessuna delle due.)*
 
 ![Cinque personaggi con le skin ricolorate](immagini/personaggi.jpg)
 
@@ -25,6 +25,10 @@ Allo specchio, in **Cambia aspetto**, premi **2**.
 Con il selettore aperto:
 
 ![Selettore di colore aperto](immagini/selettore-colore.jpg)
+
+### Schermata del titolo
+- **COLORFULL ASCENSION** incisa nella pietra, con la runa che pulsa: parte in bianco e nero e prende colore quando premi un tasto
+- In basso a destra, sotto le versioni del gioco, c'è quella della mod
 
 ### Tavola Rotonda
 - **Statua del drago** nel campo di prova: da lì si parte per una spedizione, come dal tavolo
@@ -121,7 +125,7 @@ Il codice è in questo archivio: [COMPILARE.md](COMPILARE.md) spiega come compil
 
 - Se due giocatori usano la stessa skin, i colori possono coincidere
 - Alcune parti possono avere un nome poco preciso o restare del colore originale
-- La 2.0.2 è stata provata in gioco da soli, non ancora in gruppo
+- La 2.0.2 è stata provata in gioco da soli, non ancora in gruppo; la schermata del titolo della 2.0.3 non è ancora stata provata
 - Non va usata insieme a Daybreak
 - Al Colosseo dell'Arena compare un mostro solo: dei boss in coppia o in gruppo se ne vede uno
 

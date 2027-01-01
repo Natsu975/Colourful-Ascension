@@ -54,6 +54,7 @@ mod tregua;
 mod trovare;
 mod trucchi;
 mod tinta;
+mod titolo;
 mod ui;
 mod vesti;
 mod zone;
@@ -249,6 +250,9 @@ pub extern "C" fn skin_init() -> bool {
                     }
                     if let Err(x) = ui::installa() {
                         scrivi(&format!("[interfaccia] voce non aggiunta: {x}"));
+                    }
+                    if let Err(x) = titolo::installa() {
+                        scrivi(&format!("[titolo] resta quello del gioco: {x}"));
                     }
                     if let Err(x) = spedizioni::installa() {
                         scrivi(&format!("[arena] bottone non aggiunto: {x}"));

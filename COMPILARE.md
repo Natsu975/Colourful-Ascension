@@ -27,6 +27,7 @@ Incorpora dei file che qui non ci sono, perché derivano dal gioco o sono di alt
 - `skin_personalizzate.dll`: compilata qui sopra
 - `avvio.dll` e `gioca.exe`: `cargo build --release` in `avvio/` e in `gioca/`
 - `01_071_SkinEditor.gfx`: generata con `strumenti/crea_gfx.py` dal file `01_070_CommandList.gfx` del gioco
+- `intro/`: la schermata del titolo. `intro.bin` esce dalla pagina "Prova intro.html" (Esporta per il gioco), gli altri quattro da `strumenti/crea_intro.py`
 - `salto/`: i quattro file dell'arena, creati con `strumenti/crea_salto_arena.py` (all'inizio dello script c'è come si usa)
 - `colosseo/`: i modelli dell'arena (`solo/`) e del Boss Rush (`rush/`), e i dialoghi col mercante, creati con `strumenti/crea_boss_rush.py`; poi la torre (`torre/`, e quattro file in più in `solo/`), creata con `strumenti/crea_torre.py`
 - `statua/`: la statua del drago nel campo di prova (oggetto, texture, urti e mappa della Tavola Rotonda), creata con `strumenti/statua/porta.py`; le impostazioni sono in `strumenti/statua/impostazioni/`

@@ -4,8 +4,8 @@ mod apri;
 mod novita;
 use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
 
-/// (dove, dati, si sostituisce se c'e' gia'). Le .dll e l'.exe sono compressi da build.rs.
-const FILE: [(&str, &[u8], bool); 7] = [
+/// (dove, dati, si sostituisce se c'e' gia'). Le .dll, l'.exe e il .bin sono compressi da build.rs.
+const FILE: [(&str, &[u8], bool); 12] = [
     ("skin/dll/skin_personalizzate.dll", include_bytes!(concat!(env!("OUT_DIR"), "/skin_personalizzate.lzms")), true),
     // il programma che avvia il gioco (gioca/) e la libreria che ci mette dentro (avvio/)
     ("skin/dll/avvio.dll", include_bytes!(concat!(env!("OUT_DIR"), "/avvio.lzms")), true),
@@ -13,6 +13,12 @@ const FILE: [(&str, &[u8], bool); 7] = [
     ("skin/dll/skin_nuove.txt", include_bytes!("../dati/skin_nuove.txt"), false),
     ("skin/mod/menu/01_071_SkinEditor.gfx", include_bytes!("../dati/01_071_SkinEditor.gfx"), true),
     ("skin/mod/parts/METTI QUI LE SKIN.txt", include_bytes!("../dati/METTI QUI LE SKIN.txt"), false),
+    // la schermata del titolo (strumenti/crea_intro.py)
+    ("skin/dll/intro.bin", include_bytes!(concat!(env!("OUT_DIR"), "/intro.lzms")), true),
+    ("skin/mod/menu/05_000_title.gfx", include_bytes!("../dati/intro/05_000_title.gfx"), true),
+    ("skin/mod/menu/05_001_title_logo.gfx", include_bytes!("../dati/intro/05_001_title_logo.gfx"), true),
+    ("skin/mod/menu/01_common_h.sblytbnd.dcx", include_bytes!("../dati/intro/01_common_h.sblytbnd.dcx"), true),
+    ("skin/mod/menu/01_common_l.sblytbnd.dcx", include_bytes!("../dati/intro/01_common_l.sblytbnd.dcx"), true),
     // senza questo il bottone Arena non compare
     ("arena/catalogo.json", include_bytes!("../../arena/catalogo.json"), true),
 ];
@@ -195,7 +201,7 @@ fn installa(d: &Path) -> Result<bool, String> {
     // prima la libreria: se il gioco e' aperto ci si ferma qui
     for (dove, dati, sopra) in FILE {
         if sopra || !d.join(dove).exists() {
-            if dove.ends_with(".dll") || dove == GIOCA {
+            if dove.ends_with(".dll") || dove.ends_with(".bin") || dove == GIOCA {
                 metti(dove, &apri::apri(dati).ok_or("questo installatore e' rovinato: riscaricalo")?)?;
             } else {
                 metti(dove, dati)?;
@@ -360,7 +366,7 @@ mod prove {
         assert!(!installa(&d).unwrap());
         for (dove, _, _) in FILE {
             let vero = Path::new("dati").join(if dove == GIOCA { "gioca.exe".as_ref() } else { Path::new(dove).file_name().unwrap() });
-            assert!(fs::read(d.join(dove)).unwrap() == fs::read(&vero).unwrap_or_else(|_| fs::read("../arena/catalogo.json").unwrap()), "{dove}");
+            assert!(fs::read(d.join(dove)).unwrap() == [vero.clone(), Path::new("dati/intro").join(vero.file_name().unwrap()), Path::new("../arena").join(vero.file_name().unwrap())].iter().find_map(|p| fs::read(p).ok()).unwrap(), "{dove}");
         }
         assert!(SALTO.iter().all(|(dove, dati)| fs::read(d.join(dove)).unwrap() == *dati));
         // le cose fatte con la versione di prima arrivano, e quelle che ci sono gia' restano

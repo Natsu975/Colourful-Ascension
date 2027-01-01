@@ -1,4 +1,4 @@
-//! Le dll e il programma di avvio entrano nell'installatore compressi: la release resta sotto i 10 MB.
+//! Le dll, il programma di avvio e le immagini del titolo entrano nell'installatore compressi: la release resta sotto i 10 MB.
 include!("stretta.rs");
 #[link(name = "cabinet", kind = "raw-dylib")]
 extern "system" {
@@ -10,8 +10,8 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=stretta.rs");
     let fuori = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    for file in ["skin_personalizzate.dll", "avvio.dll", "gioca.exe"] {
-        let (p, nome) = (format!("dati/{file}"), file.split('.').next().unwrap());
+    for file in ["skin_personalizzate.dll", "avvio.dll", "gioca.exe", "intro/intro.bin"] {
+        let (p, nome) = (format!("dati/{file}"), file.rsplit('/').next().unwrap().split('.').next().unwrap());
         println!("cargo::rerun-if-changed={p}");
         let d = std::fs::read(&p).unwrap_or_else(|e| panic!("{p}: {e}"));
         let mut h = null_mut();

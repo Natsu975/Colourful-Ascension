@@ -194,7 +194,7 @@ impl Tutto {
         let i = self.scelto.and_then(|q| v.iter().position(|x| *x == q));
         self.scelto = Some(v[i.map_or(0, |i| (i + if avanti { 1 } else { v.len() - 1 }) % v.len())]);
     }
-    /// Frecce e croce: i pulsanti sono uno sopra e due sotto, poi il log in basso e i comandi della finestra in alto.
+    /// Frecce e croce: i pulsanti sono uno sopra, due sotto e i passaggi al centro, poi il log in basso e i comandi della finestra in alto.
     fn vai(&mut self, x: i32, y: i32) {
         use Cosa::*;
         self.scelto = Some(match (self.scelto, x, y) {
@@ -203,13 +203,13 @@ impl Tutto {
             (None, ..) => Gioca,
             (Some(Gioca), _, 1) => Aggiorna,
             (Some(Gioca), _, -1) => Chiudi,
-            (Some(Aggiorna | Boss | Aiuto), _, 1) => Log,
-            (Some(Log), _, -1) => Boss,
+            (Some(Aggiorna | Boss), _, 1) => Aiuto,
+            (Some(Aiuto), _, 1) => Log,
+            (Some(Log), _, -1) => Aiuto,
+            (Some(Aiuto), _, -1) => Boss,
             (Some(Aggiorna), 1, _) => Boss,
             (Some(Boss), -1, _) => Aggiorna,
-            (Some(Boss), 1, _) => Aiuto,
-            (Some(Aiuto), -1, _) => Boss,
-            (Some(Aggiorna | Boss | Aiuto), _, -1) => Gioca,
+            (Some(Aggiorna | Boss), _, -1) => Gioca,
             (Some(Riduci | Ingrandisci | Chiudi), _, 1) => Gioca,
             (Some(Riduci), 1, _) => Ingrandisci,
             (Some(Ingrandisci), 1, _) => Chiudi,
@@ -550,13 +550,11 @@ mod prove {
         t.vai(0, 1);
         t.vai(1, 0);
         assert_eq!(t.scelto, Some(Boss));
-        t.vai(0, 1);
-        assert_eq!(t.scelto, Some(Log));
-        t.vai(0, -1);
-        assert_eq!(t.scelto, Some(Boss));
-        // i passaggi: si aprono, si resta dentro, si chiudono e il segno torna sul «?»
-        t.vai(1, 0);
-        assert_eq!(t.scelto, Some(Aiuto));
+        for (y, q) in [(1, Aiuto), (1, Log), (-1, Aiuto)] {
+            t.vai(0, y);
+            assert_eq!(t.scelto, Some(q));
+        }
+        // i passaggi: si aprono, si resta dentro, si chiudono e il segno torna sul loro pulsante
         t.conferma();
         assert!(t.aiuto && t.scelto == Some(Capito));
         for q in [Riduci, Ingrandisci, Chiudi, Capito] {
@@ -576,7 +574,7 @@ mod prove {
         t.conferma();
         assert!(!t.aiuto && t.scelto.is_none());
         t.scelto = Some(Aiuto);
-        t.vai(-1, 0);
+        t.vai(0, -1);
         assert_eq!(t.scelto, Some(Boss));
         // mentre si prepara si puo' solo fermare
         t.lavoro = Some(Lavoro::Boss);

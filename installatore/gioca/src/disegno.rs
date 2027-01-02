@@ -16,7 +16,7 @@ pub enum Cosa {
     Ingrandisci,
     Chiudi,
     Log,
-    /// il «?» coi passaggi per aggiungere boss e armi, e il pulsante che li chiude
+    /// i passaggi per aggiungere boss e armi, e il pulsante che li chiude
     Aiuto,
     Capito,
 }
@@ -69,7 +69,7 @@ pub fn posto(q: Cosa, l: f32, a: f32) -> D2D_RECT_F {
         Ingrandisci => r(l - 36. - 88., 15.5, 44., 44.),
         Chiudi => r(l - 36. - 44., 15.5, 44., 44.),
         Log => r(l - 36. - 76., a - 48., 76., 34.),
-        Aiuto => r(x + 438., y + 79., 44., 44.),
+        Aiuto => r(l / 2. - 128., y + 148., 256., 38.),
         Capito => { let p = foglio(l, a); r(l / 2. - 90., p.bottom - 72., 180., 46.) }
     }
 }
@@ -81,9 +81,9 @@ pub fn foglio(l: f32, a: f32) -> D2D_RECT_F {
 fn cima(l: f32, a: f32) -> (f32, D2D_RECT_F, f32, f32) {
     let largo = (l.max(a * 1344. / 756.) * 0.45).round().min(l - 40.);
     let alto = largo * TITOLO.1 / TITOLO.0;
-    let tutto = 250. + 14. + alto + 18. + 20. + 34. + 130.;
+    let tutto = 250. + 14. + alto + 18. + 20. + 34. + 186.;
     let y = 76. + ((a - 76. - 61.) - tutto) / 2.;
-    (y, r((l - largo) / 2., y + 264., largo, alto), y + 264. + alto + 18., y + tutto - 130.)
+    (y, r((l - largo) / 2., y + 264., largo, alto), y + 264. + alto + 18., y + tutto - 186.)
 }
 
 enum P {
@@ -365,12 +365,17 @@ impl Quadro<'_> {
         self.pulsante(Aggiorna, self.v.aggiorna.0, &self.v.aggiorna.1, n)?;
         self.pulsante(Boss, self.v.boss.0, &self.v.boss.1, m)?;
         let (p, su) = (posto(Aiuto, l, a), self.v.sopra == Some(Aiuto));
-        unsafe { t.FillRoundedRectangle(&Self::tondo(p, 0., 22.), &self.pieno(if su { 0x3e3020ff } else { 0x211c14ed })?) };
-        self.bordo(p, 0.5, 21.5, 1., 0xa58956ff)?;
-        let (s, lt, h) = self.testo("?", Stile { grande: 19., peso: DWRITE_FONT_WEIGHT_BOLD, spazio: 0., titoli: true }, 40.)?;
-        self.scrivi(&s, (p.left + p.right - lt) / 2., (p.top + p.bottom - h) / 2., 0xf2dfb8ff)?;
+        unsafe { t.FillRoundedRectangle(&Self::tondo(p, 0., 19.), &self.pieno(if su { 0x3e3020ff } else { 0x211c14b0 })?) };
+        self.bordo(p, 0.5, 18.5, 1., if su { 0xa58956ff } else { 0xa5895690 })?;
+        let piccolo = Stile { grande: 12.5, peso: DWRITE_FONT_WEIGHT_SEMI_BOLD, spazio: 0.2, titoli: false };
+        let (s, lt, h) = self.testo("Come aggiungere boss e armi", piccolo, 240.)?;
+        let (x, y) = ((p.left + p.right - lt - 26.) / 2., (p.top + p.bottom) / 2.);
+        self.scrivi(&s, x + 26., y - h / 2., 0xebcf99ff)?;
+        unsafe { t.DrawEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x + 9., Y: y }, radiusX: 8.5, radiusY: 8.5 }, &self.pieno(0xebcf99ff)?, 1.2, None) };
+        let (s, lt, h) = self.testo("?", Stile { grande: 11.5, peso: DWRITE_FONT_WEIGHT_BOLD, spazio: 0., titoli: false }, 20.)?;
+        self.scrivi(&s, x + 9. - lt / 2., y - h / 2., 0xebcf99ff)?;
         if self.v.scelto == Some(Aiuto) {
-            self.bordo(p, -5., 27., 2., 0xfff0ceff)?;
+            self.bordo(p, -5., 24., 2., 0xfff0ceff)?;
         }
 
         // piede

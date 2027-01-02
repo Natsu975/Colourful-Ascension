@@ -34,6 +34,16 @@ pub enum Icona {
     Si,
     Ferma,
 }
+/// Il liquido verde che riempie un pulsante mentre lavora.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Liquido {
+    pub dove: Cosa,
+    /// da 0 (vuoto) a 1 (pieno)
+    pub quanto: f32,
+    pub forte: f32,
+    /// secondi da quando si muove
+    pub tempo: f32,
+}
 /// Quello che si vede adesso.
 pub struct Vista {
     pub grande: bool,
@@ -49,6 +59,7 @@ pub struct Vista {
     pub versione: String,
     /// i passaggi per aggiungere boss e armi sono aperti
     pub aiuto: bool,
+    pub liquido: Option<Liquido>,
 }
 
 pub fn r(x: f32, y: f32, l: f32, a: f32) -> D2D_RECT_F {
@@ -246,6 +257,57 @@ impl Quadro<'_> {
         };
         self.segno(v, x, y, 20. / 24., 1.6, true, col)
     }
+    /// Il pelo dell'acqua a `y`, chiuso fino al fondo di `p`.
+    fn onda(&self, p: D2D_RECT_F, y: f32, alta: f32, lunga: f32, fase: f32) -> Result<ID2D1PathGeometry> {
+        unsafe {
+            let g = self.d.d2d.CreatePathGeometry()?;
+            let s = g.Open()?;
+            s.BeginFigure(Vector2 { X: p.left, Y: p.bottom }, D2D1_FIGURE_BEGIN_FILLED);
+            let n = ((p.right - p.left) / 3.).ceil() as i32;
+            for i in 0..=n {
+                let x = (p.right - p.left) * i as f32 / n as f32;
+                let su = (x / lunga * std::f32::consts::TAU + fase).sin() + 0.35 * (x / lunga * 11. - fase * 1.7).sin();
+                s.AddLine(Vector2 { X: p.left + x, Y: y + alta * su });
+            }
+            s.AddLine(Vector2 { X: p.right, Y: p.bottom });
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            s.Close()?;
+            Ok(g)
+        }
+    }
+    fn liquido(&self, p: D2D_RECT_F, v: Liquido) -> Result<()> {
+        let (q, t) = (v.quanto.clamp(0., 1.), v.tempo);
+        // vicino al fondo e all'orlo si calma: vuoto e' vuoto, pieno e' pieno
+        let alta = 2.6 * (q * 8.).min((1. - q) * 8.).clamp(0., 1.);
+        let y = p.bottom - (p.bottom - p.top) * q;
+        let dietro = self.onda(p, y - 1.5 * alta / 2.6, alta * 1.15, 96., -t * 2.3 + 1.4)?;
+        let davanti = self.onda(p, y, alta, 74., t * 3.1)?;
+        let scuro = self.pieno(0x58c77a70)?;
+        let verde = self.sfuma((0., y), (0., p.bottom.max(y + 1.)), &[(0., 0x37a45cff), (0.35, 0x23803fff), (1., 0x125029ff)])?;
+        let (orlo, bolla) = (self.pieno(0xa8f0b8b0)?, self.pieno(0xc9ffd4ff)?);
+        let maschera: ID2D1Geometry = unsafe { self.d.d2d.CreateRoundedRectangleGeometry(&Self::tondo(p, 0., 10.))? }.cast()?;
+        let mut strato = D2D1_LAYER_PARAMETERS { contentBounds: p, geometricMask: std::mem::ManuallyDrop::new(Some(maschera)), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: Matrix3x2::identity(), opacity: v.forte.clamp(0., 1.), ..Default::default() };
+        unsafe {
+            self.t.PushLayer(&strato, None);
+            self.t.FillGeometry(&dietro, &scuro, None);
+            self.t.FillGeometry(&davanti, &verde, None);
+            if alta > 0. {
+                self.t.DrawGeometry(&davanti, &orlo, 1.2, None);
+            }
+            for i in 0..9 {
+                let i = i as f32;
+                let su = (t * (0.28 + 0.11 * (i * 0.7).sin().abs()) + i * 0.37).fract();
+                let bx = p.left + (p.right - p.left) * (i * 0.381 + 0.07).fract() + 1.6 * (t * 2. + i).sin();
+                let raggio = 1. + 1.3 * (i * 0.618).fract();
+                bolla.SetOpacity(0.34 * (su * 6.).min((1. - su) * 4.).clamp(0., 1.) * (q * 4.).min(1.));
+                let centro = Vector2 { X: bx, Y: p.bottom - (p.bottom - y - 2.).max(0.) * su };
+                self.t.FillEllipse(&D2D1_ELLIPSE { point: centro, radiusX: raggio, radiusY: raggio }, &bolla);
+            }
+            self.t.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut strato.geometricMask);
+        }
+        Ok(())
+    }
     fn pulsante(&self, q: Cosa, i: Icona, t: &str, spento: bool) -> Result<()> {
         let p = posto(q, self.l, self.a);
         let (oro, su) = (matches!(q, Gioca | Capito), self.v.sopra == Some(q) && !spento);
@@ -260,9 +322,13 @@ impl Quadro<'_> {
                 self.t.FillRoundedRectangle(&Self::tondo(p, 0., 10.), &self.pieno(if su { 0x3e3020ff } else { 0x211c14ed })?);
             }
         }
+        let pieno = self.v.liquido.filter(|x| x.dove == q);
+        if let Some(x) = pieno {
+            self.liquido(p, x)?;
+        }
         self.bordo(p, 2.5, 7.5, 3., if oro { 0xfae5b333 } else { 0xdfc68f0b })?;
         self.bordo(p, 0.5, 9.5, 1., if oro { 0xead2a1ff } else { 0xa58956ff })?;
-        let col = if oro { 0x251a0dff } else { 0xf2dfb8ff } & if spento { 0xffffff80 } else { !0 };
+        let col = if oro { 0x251a0dff } else { 0xf2dfb8ff } & if spento && pieno.is_none() { 0xffffff80 } else { !0 };
         let (l, lt, at) = self.testo(t, Stile { grande: if oro { 16. } else { 13.5 }, peso: DWRITE_FONT_WEIGHT_BOLD, spazio: 0.2, titoli: false }, 400.)?;
         let x = (p.left + p.right - lt - 30.) / 2.;
         let y = (p.top + p.bottom) / 2.;

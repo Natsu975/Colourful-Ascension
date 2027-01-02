@@ -3,7 +3,7 @@
 //!
 //! Per funzionare con le versioni future, a ogni release su GitHub servono: l'etichetta uguale alla versione
 //! in `installatore/Cargo.toml` (es. v1.8.0) e uno zip con dentro l'exe dell'installatore.
-use std::{env, ffi::c_void, fs, path::{Path, PathBuf}, process::Command, time::Duration, os::windows::process::CommandExt};
+use std::{env, ffi::c_void, fs, path::{Path, PathBuf}, process::{Child, Command}, time::Duration, os::windows::process::CommandExt};
 
 pub const SITO: &str = "https://github.com/Natsu975/Colourful-Ascension";
 const ULTIMA: &str = "https://api.github.com/repos/Natsu975/Colourful-Ascension/releases/latest";
@@ -15,6 +15,8 @@ pub const FATTO: &str = "--aggiornato";
 struct Nuova {
     versione: String,
     zip: String,
+    /// quanti byte sono; 0 se GitHub non lo dice
+    grande: u64,
     /// SHA-256 calcolato da GitHub, in esadecimale.
     impronta: String,
 }
@@ -50,7 +52,8 @@ fn leggi(t: &str) -> Option<Nuova> {
     pezzi.windows(2).find_map(|p| {
         let zip = fra_virgolette(p[1])?;
         let impronta = fra_virgolette(p[0].rsplit_once("\"digest\":")?.1)?.strip_prefix("sha256:")?;
-        (zip.starts_with("https://github.com/") && zip.to_lowercase().ends_with(".zip") && impronta.len() == 64).then(|| Nuova { versione: versione.clone(), zip: zip.into(), impronta: impronta.to_lowercase() })
+        let grande = p[0].rsplit_once("\"size\":").and_then(|x| x.1.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).unwrap_or(0);
+        (zip.starts_with("https://github.com/") && zip.to_lowercase().ends_with(".zip") && impronta.len() == 64).then(|| Nuova { versione: versione.clone(), zip: zip.into(), grande, impronta: impronta.to_lowercase() })
     })
 }
 /// Programmi di Windows, presi dalla sua cartella e non da dove capita.
@@ -91,13 +94,27 @@ pub fn pulisci() {
         std::thread::sleep(Duration::from_millis(150));
     }
 }
-/// Scarica lo zip, controlla che sia quello di GitHub e ne tira fuori l'exe.
-fn scarica(n: &Nuova) -> Result<PathBuf, String> {
+/// Aspetta che `p` finisca di scrivere `f`, lungo `grande`, e intanto dice a che punto e'.
+fn segui(mut p: Child, f: &Path, grande: u64, avanti: &mut dyn FnMut(f32)) -> bool {
+    loop {
+        match p.try_wait() {
+            Ok(Some(s)) => return s.success(),
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        if let (1.., Ok(m)) = (grande, fs::metadata(f)) {
+            avanti((m.len() as f32 / grande as f32).min(1.));
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+/// Scarica lo zip, controlla che sia quello di GitHub e ne tira fuori l'exe. `avanti`: quanto ne e' arrivato, da 0 a 1.
+fn scarica(n: &Nuova, avanti: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
     let d = appoggio();
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let zip = d.join("nuova.zip");
-    let ok = curl().args(["-#", "--retry", "2", "--speed-limit", "1000", "--speed-time", "30", "-o"]).arg(&zip).arg(&n.zip).status().is_ok_and(|s| s.success());
+    let ok = curl().args(["-#", "--retry", "2", "--speed-limit", "1000", "--speed-time", "30", "-o"]).arg(&zip).arg(&n.zip).spawn().is_ok_and(|p| segui(p, &zip, n.grande, avanti));
     if !ok {
         return Err("il collegamento si e' interrotto".into());
     }
@@ -118,8 +135,8 @@ pub fn piu_nuova() -> Result<Option<String>, ()> {
 }
 /// Per il launcher: scarica l'ultima e dice dov'e' l'installatore.
 #[allow(dead_code)]
-pub fn prendi() -> Result<PathBuf, String> {
-    scarica(&ultima().ok_or("Impossibile leggere la release. Riprova.")?).map_err(|e| {
+pub fn prendi(avanti: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
+    scarica(&ultima().ok_or("Impossibile leggere la release. Riprova.")?, avanti).map_err(|e| {
         let _ = fs::remove_dir_all(appoggio());
         format!("Non ci sono riuscito: {e}.")
     })
@@ -161,7 +178,7 @@ pub fn cerca(cartella: Option<&str>) -> bool {
         return false;
     }
     println!("C'e' la {}: la scarico.", n.versione);
-    let (io, nuovo) = match env::current_exe().map_err(|e| e.to_string()).and_then(|io| Ok((io, scarica(&n)?))) {
+    let (io, nuovo) = match env::current_exe().map_err(|e| e.to_string()).and_then(|io| Ok((io, scarica(&n, &mut |_| ())?))) {
         Ok(x) => x,
         Err(e) => {
             let _ = fs::remove_dir_all(appoggio());
@@ -207,11 +224,35 @@ mod prove {
         let t = format!(r#"{{"tag_name": "v9.1.0", "body": "finto \"tag_name\": \"v0\" e \"assets\": []", "assets": [
             {{"name": "note.txt", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/note.txt"}},
             {{"name": "vecchio.zip", "digest": null, "browser_download_url": "https://github.com/x/vecchio.zip"}},
-            {{"name": "Colourfull.Ascension.zip", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/Colourfull.Ascension.zip"}}]}}"#);
-        assert_eq!(leggi(&t), Some(Nuova { versione: "v9.1.0".into(), zip: "https://github.com/x/Colourfull.Ascension.zip".into(), impronta: sha }));
+            {{"name": "Colourfull.Ascension.zip", "size": 39106240, "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/Colourfull.Ascension.zip"}}]}}"#);
+        assert_eq!(leggi(&t), Some(Nuova { versione: "v9.1.0".into(), zip: "https://github.com/x/Colourfull.Ascension.zip".into(), grande: 39106240, impronta: sha }));
+        assert_eq!(leggi(&t.replace("\"size\": 39106240, ", "")).unwrap().grande, 0);
         assert_eq!(leggi(&t.replace("https://github.com/x/Colourful", "https://altrove.example/Colourful")), None);
         assert_eq!(leggi(&t.replace("sha256:", "md5:")), None);
         assert!(leggi("{\"message\":\"Not Found\"}").is_none() && leggi("").is_none());
+    }
+    #[test]
+    fn percentuale() {
+        let f = env::temp_dir().join(format!("prova-percentuale-{}", std::process::id()));
+        let _ = fs::remove_file(&f);
+        let g = f.clone();
+        let scrive = std::thread::spawn(move || {
+            let mut t = fs::File::create(&g).unwrap();
+            for _ in 0..8 {
+                std::io::Write::write_all(&mut t, &[7; 1000]).unwrap();
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        });
+        // un programma che dura un secondo, al posto di curl
+        let aspetta = || di_windows("ping.exe").args(["-n", "2", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut visti = vec![];
+        assert!(segui(aspetta(), &f, 8000, &mut |q| visti.push(q)));
+        scrive.join().unwrap();
+        fs::remove_file(&f).unwrap();
+        assert!(visti.windows(2).all(|x| x[0] <= x[1]) && visti.last() == Some(&1.), "{visti:?}");
+        assert!(visti.iter().filter(|x| (0.1..0.9).contains(*x)).count() > 3, "{visti:?}");
+        // senza la grandezza non si inventa niente
+        assert!(segui(aspetta(), &f, 0, &mut |_| panic!()));
     }
     #[test]
     fn impronta_giusta() {

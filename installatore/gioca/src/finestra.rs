@@ -1,10 +1,13 @@
 //! La finestra del launcher: mouse, tastiera, rotella e controller. I lavori lunghi girano a parte e mandano qui il loro stato.
-use crate::{boss, disegno::{foglio, posto, Cosa, Disegno, Icona, Vista, ALTA, COI_PASSI, LARGA, TUTTI}, novita, Modo};
-use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc::{channel, Receiver, Sender}, Arc}};
+use crate::{boss, disegno::{foglio, posto, Cosa, Disegno, Icona, Liquido, Vista, ALTA, COI_PASSI, LARGA, TUTTI}, novita, Modo};
+use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc::{channel, Receiver, Sender}, Arc}, time::Instant};
 use windows::{core::{w, Result, HSTRING, PCWSTR}, Win32::{Foundation::*, Graphics::Gdi::*, System::{Com::*, LibraryLoader::GetModuleHandleW}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, XboxController::*}, Shell::*, WindowsAndMessaging::*}}};
 
 const SVEGLIA: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x2a3;
+/// I due orologi: uno guarda il controller, l'altro muove il liquido e gira solo quando c'e'.
+const OROLOGIO: usize = 1;
+const ONDE: usize = 2;
 /// Scelta di chi gioca: pacchetto pronto ma spento.
 const SPENTO: &str = "boss e armi/spento.txt";
 
@@ -55,6 +58,10 @@ struct Tutto {
     segue: bool,
     /// i passaggi per aggiungere boss e armi sono aperti
     aiuto: bool,
+    liquido: Option<Liquido>,
+    /// quando il lavoro e' finito: `true` il liquido arriva all'orlo e svanisce, `false` si svuota
+    riuscito: Option<bool>,
+    prima: Instant,
 }
 thread_local!(static T: RefCell<Option<Tutto>> = const { RefCell::new(None) });
 fn con<R>(f: impl FnOnce(&mut Tutto) -> R) -> Option<R> {
@@ -79,7 +86,41 @@ impl Tutto {
             fatto: self.fatto,
             versione: format!("Versione {}", novita::QUESTA),
             aiuto: self.aiuto,
+            liquido: self.liquido,
         }
+    }
+    /// Il liquido comincia a muoversi in un pulsante.
+    fn versa(&mut self, dove: Cosa, quanto: f32, riuscito: Option<bool>) {
+        self.liquido = Some(Liquido { dove, quanto, forte: 1., tempo: 0. });
+        (self.riuscito, self.prima) = (riuscito, Instant::now());
+        if self.voce.1 != 0 {
+            unsafe { SetTimer(Some(HWND(self.voce.1 as _)), ONDE, 33, None) };
+        }
+    }
+    /// Un passo del liquido, lungo `dt` secondi. `false`: non c'e' piu'.
+    fn scorri(&mut self, dt: f32) -> bool {
+        let Some(x) = &mut self.liquido else { return false };
+        x.tempo += dt;
+        let (meta, svelto) = match (self.riuscito, self.fatto, x.dove) {
+            (Some(si), ..) => (si as u8 as f32, 9.),
+            (None, Some(q), _) => (q, 6.),
+            // senza una percentuale: la risposta di GitHub arriva in un attimo, la cartella la sceglie chi gioca
+            (None, None, Cosa::Aggiorna) => (0.9 * (1. - (-x.tempo / 1.2).exp()), 6.),
+            _ => (0.16, 3.),
+        };
+        x.quanto += (meta - x.quanto) * (1. - (-dt * svelto).exp());
+        match self.riuscito {
+            Some(true) if x.quanto > 0.985 => {
+                x.quanto = 1.;
+                x.forte -= dt / 0.5;
+            }
+            Some(false) if x.quanto < 0.01 => x.forte = 0.,
+            _ => {}
+        }
+        if x.forte <= 0. {
+            self.liquido = None;
+        }
+        self.liquido.is_some()
     }
     /// I pulsanti che adesso si possono raggiungere.
     fn attivi(&self) -> &'static [Cosa] {
@@ -171,16 +212,21 @@ impl Tutto {
             }
             Cosa::Aggiorna => {
                 let (d, da_prendere) = (self.d.clone(), self.nuova.is_some());
+                self.versa(q, 0., None);
                 self.lavora(Lavoro::Aggiorna, move |v| aggiorna(&d, da_prendere, v));
             }
             Cosa::Boss if !boss::pronto(&self.d) => {
                 let d = self.d.clone();
+                self.versa(q, 0., None);
                 self.lavora(Lavoro::Boss, move |v| aggiungi(&d, v));
             }
             Cosa::Boss => {
                 let p = self.d.join(SPENTO);
                 let spegni = acceso(&self.d);
                 let r = if spegni { fs::write(&p, "Boss e armi spenti dal launcher.\n") } else { fs::remove_file(&p) };
+                if r.is_ok() {
+                    self.versa(q, spegni as u8 as f32, Some(!spegni));
+                }
                 self.stato = match r {
                     Ok(()) if spegni => "Spenti: si gioca con i boss e le armi normali.".into(),
                     Ok(()) => "Accesi. Per giocare insieme li devono avere accesi tutti.".into(),
@@ -266,6 +312,7 @@ impl Tutto {
                 Nota::Fine(l, r, via) => {
                     self.lavoro = None;
                     self.fatto = None;
+                    self.riuscito = Some(if l == Lavoro::Boss { boss::pronto(&self.d) } else { r.is_ok() });
                     self.stato = r.unwrap_or_else(|e| e.split_whitespace().collect::<Vec<_>>().join(" "));
                     if l == Lavoro::Boss && boss::pronto(&self.d) {
                         let _ = fs::remove_file(self.d.join(SPENTO));
@@ -294,7 +341,16 @@ fn aggiorna(d: &Path, prendi: bool, v: &Voce) -> std::result::Result<(String, bo
         return Err("Prima chiudi il gioco.".into());
     }
     v.stato("Scarico la versione nuova…");
-    let exe = novita::prendi()?;
+    v.manda(Nota::Fatto(0.));
+    let mut prima = -1;
+    let exe = novita::prendi(&mut |q| {
+        let ora = (q * 100.) as i32;
+        if ora != prima {
+            prima = ora;
+            v.manda(Nota::Fatto(q));
+            v.stato(&format!("Scarico la versione nuova… {ora}%"));
+        }
+    })?;
     crate::registro::chiudi();
     std::process::Command::new(&exe).arg(d).arg(novita::FATTO).spawn().map_err(|e| format!("L'installatore non parte: {e}"))?;
     Ok(("Continua l'installatore.".into(), true))
@@ -433,6 +489,16 @@ unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             });
             rifai()
         }
+        WM_TIMER if w.0 == ONDE => {
+            let si = con(|t| {
+                let dt = std::mem::replace(&mut t.prima, Instant::now()).elapsed().as_secs_f32().min(0.1);
+                t.scorri(dt)
+            });
+            if si == Some(false) {
+                let _ = KillTimer(Some(h), ONDE);
+            }
+            rifai()
+        }
         WM_TIMER => if con(|t| t.controller()) == Some(true) { rifai() } else { LRESULT(0) },
         SVEGLIA => {
             if con(|t| t.leggi()) == Some(true) {
@@ -486,11 +552,11 @@ pub fn apri(d: &Path) -> Result<()> {
         let voce = Voce(da, h.0 as isize, Arc::default());
         let v = voce.clone();
         sistema(h, k, false);
-        T.with(|t| *t.borrow_mut() = Some(Tutto { d: d.into(), disegno, k, grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: "Pronto".into(), fatto: None, nuova: None, voce, note, tasti: !0, segue: false, aiuto: false }));
+        T.with(|t| *t.borrow_mut() = Some(Tutto { d: d.into(), disegno, k, grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: "Pronto".into(), fatto: None, nuova: None, voce, note, tasti: !0, segue: false, aiuto: false, liquido: None, riuscito: None, prima: Instant::now() }));
         con(|t| t.disegna());
         let _ = ShowWindow(h, SW_SHOW);
         let _ = SetForegroundWindow(h);
-        SetTimer(Some(h), 1, 50, None);
+        SetTimer(Some(h), OROLOGIO, 50, None);
         std::thread::spawn(move || {
             novita::pulisci_scaricato();
             if let Ok(Some(n)) = novita::piu_nuova() {
@@ -516,14 +582,24 @@ mod prove {
     fn foto() {
         let d = PathBuf::from(std::env::var("CA_FOTO").unwrap());
         let mut q = Disegno::nuovo().unwrap();
-        let v = |b: (Icona, &str), stato: &str, fatto| Vista { grande: false, sopra: None, scelto: None, aggiorna: (Icona::Aggiorna, "Aggiorna".into()), boss: (b.0, b.1.into()), gioca: "Gioca".into(), spenti: [fatto != None, fatto != None, false], stato: stato.into(), fatto, versione: format!("Versione {}", novita::QUESTA), aiuto: false };
+        let v = |b: (Icona, &str), stato: &str, fatto| Vista { grande: false, sopra: None, scelto: None, aggiorna: (Icona::Aggiorna, "Aggiorna".into()), boss: (b.0, b.1.into()), gioca: "Gioca".into(), spenti: [fatto != None, fatto != None, false], stato: stato.into(), fatto, versione: format!("Versione {}", novita::QUESTA), aiuto: false, liquido: None };
         let mut grande = v((Icona::Si, "Boss e armi: sì"), "Questa copia di Daybreak e' diversa da quella che serve: 2.1.9 Hotfix-1. Il primo file diverso e' material/allmaterial.matbinbnd.dcx. Riprova con un'altra cartella, o scaricala di nuovo dal sito di chi la fa.", None);
         (grande.grande, grande.scelto, grande.sopra, grande.aggiorna) = (true, Some(Cosa::Boss), Some(Cosa::Gioca), (Icona::Scarica, "Scarica / Installa".into()));
         let mut passi = v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None);
         (passi.aiuto, passi.scelto) = (true, Some(Cosa::Capito));
-        for (n, l, a, k, v) in [("1", 1080, 760, 1., v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None)), ("2", 1620, 1140, 1.5, v((Icona::Ferma, "Ferma"), "Preparo boss e armi… 42%", Some(0.42))), ("3", 2560, 1392, 1., grande), ("4", 1080, 760, 1., passi)] {
+        let versa = |dove, quanto, tempo| Some(Liquido { dove, quanto, forte: 1., tempo });
+        let mut meta = v((Icona::Ferma, "Ferma"), "Preparo boss e armi… 42%", Some(0.42));
+        meta.liquido = versa(Cosa::Boss, 0.42, 3.);
+        let mut quasi = v((Icona::Piu, "Aggiungi boss e armi"), "Scarico la versione nuova… 80%", Some(0.8));
+        (quasi.liquido, quasi.aggiorna.1, quasi.spenti) = (versa(Cosa::Aggiorna, 0.8, 5.), "Un momento…".into(), [true; 3]);
+        for (n, l, a, k, v) in [("5", 1080, 760, 1., quasi), ("1", 1080, 760, 1., v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None)), ("2", 1620, 1140, 1.5, meta), ("3", 2560, 1392, 1., grande), ("4", 1080, 760, 1., passi)] {
             tela(l, a, |dc, p| {
                 q.fai(dc, l, a, k, &v)?;
+                let da = Instant::now();
+                for _ in 0..20 {
+                    q.fai(dc, l, a, k, &v)?;
+                }
+                println!("{n}: {:.1} ms a disegno", da.elapsed().as_secs_f32() * 50.);
                 let b = unsafe { std::slice::from_raw_parts(p, (l * a * 4) as usize) };
                 fs::write(d.join(format!("{n}_{l}x{a}.bgra")), b).unwrap();
                 // gli angoli sono trasparenti, tranne a tutto schermo
@@ -535,7 +611,7 @@ mod prove {
     #[test]
     fn si_arriva_dappertutto() {
         let (da, note) = channel();
-        let mut t = Tutto { d: "manca".into(), disegno: Disegno::nuovo().unwrap(), k: 1., grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: String::new(), fatto: None, nuova: None, voce: Voce(da, 0, Arc::default()), note, tasti: 0, segue: false, aiuto: false };
+        let mut t = Tutto { d: "manca".into(), disegno: Disegno::nuovo().unwrap(), k: 1., grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: String::new(), fatto: None, nuova: None, voce: Voce(da, 0, Arc::default()), note, tasti: 0, segue: false, aiuto: false, liquido: None, riuscito: None, prima: Instant::now() };
         for q in TUTTI {
             t.sposta(true);
             assert_eq!(t.scelto, Some(q));
@@ -584,6 +660,22 @@ mod prove {
         t.premi(Boss);
         assert!(t.voce.fermo());
         t.voce.0.send(Nota::Fine(Lavoro::Boss, Err("a\nb".into()), false)).unwrap();
+        // il liquido segue la percentuale vera; se il lavoro non riesce si svuota
+        t.versa(Boss, 0., None);
+        t.fatto = Some(0.5);
+        for _ in 0..60 {
+            assert!(t.scorri(0.033));
+        }
+        assert!((t.liquido.unwrap().quanto - 0.5).abs() < 0.01);
         assert!(!t.leggi() && t.lavoro.is_none() && t.stato == "a b");
+        let passi = |t: &mut Tutto| (0..200).take_while(|_| t.scorri(0.033)).count();
+        assert!(passi(&mut t) < 30 && t.liquido.is_none());
+        // se riesce arriva all'orlo e svanisce
+        t.versa(Aggiorna, 0., None);
+        assert_eq!(passi(&mut t), 200);
+        assert!(t.liquido.unwrap().quanto < 0.9);
+        t.riuscito = Some(true);
+        let n = passi(&mut t);
+        assert!((15..40).contains(&n) && t.liquido.is_none(), "{n}");
     }
 }

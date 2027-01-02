@@ -239,6 +239,28 @@ mod prove {
         let b = fs::read(&l).unwrap();
         let due: Vec<u8> = "--boss".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert!(b.windows(due.len()).any(|x| x == due));
+        // rifatto uguale non si tocca; cambiato resta lo stesso file, cosi' l'icona non si sposta
+        let chi = || unsafe {
+            use std::os::windows::io::AsRawHandle;
+            use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
+            let f = fs::File::open(&l).unwrap();
+            let mut i = BY_HANDLE_FILE_INFORMATION::default();
+            GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut i).unwrap();
+            (i.nFileIndexHigh, i.nFileIndexLow)
+        };
+        let quando = || fs::metadata(&l).unwrap().modified().unwrap();
+        let (file, ora) = (chi(), quando());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(collegamento::uno(&l, &d.join("gioco/x.exe"), "--boss", &d.join("gioco/x.exe")));
+        assert!(chi() == file && quando() == ora && fs::read(&l).unwrap() == b);
+        fs::write(d.join("gioco/nuovo.exe"), b"").unwrap();
+        assert!(collegamento::uno(&l, &d.join("gioco/nuovo.exe"), "", &d.join("gioco/nuovo.exe")));
+        let c = fs::read(&l).unwrap();
+        assert!(chi() == file && quando() > ora && c.windows(9).any(|x| x == b"nuovo.exe") && !c.windows(due.len()).any(|x| x == due));
+        // rovinato si rifa', sempre sul posto
+        fs::write(&l, b"rotto").unwrap();
+        assert!(collegamento::uno(&l, &d.join("gioco/nuovo.exe"), "", &d.join("gioco/nuovo.exe")));
+        assert!(chi() == file && fs::read(&l).unwrap().len() > 100);
         fs::remove_dir_all(d).unwrap();
     }
 }

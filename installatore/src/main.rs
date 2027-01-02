@@ -4,12 +4,14 @@ mod apri;
 mod novita;
 use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
 
-/// (dove, dati, si sostituisce se c'e' gia'). Le .dll, l'.exe e il .bin sono compressi da build.rs.
-const FILE: [(&str, &[u8], bool); 12] = [
+/// (dove, dati, si sostituisce se c'e' gia'). Le .dll, il .dat, il .bin e l'.exe sono compressi da build.rs.
+const FILE: [(&str, &[u8], bool); 13] = [
     ("skin/dll/skin_personalizzate.dll", include_bytes!(concat!(env!("OUT_DIR"), "/skin_personalizzate.lzms")), true),
     // il programma che avvia il gioco (gioca/) e la libreria che ci mette dentro (avvio/)
     ("skin/dll/avvio.dll", include_bytes!(concat!(env!("OUT_DIR"), "/avvio.lzms")), true),
     (GIOCA, include_bytes!(concat!(env!("OUT_DIR"), "/gioca.lzms")), true),
+    // da questo il launcher prepara boss e armi in piu' con la copia di Daybreak di chi gioca: differenze e impronte, non i file
+    ("skin/boss_e_armi.dat", include_bytes!(concat!(env!("OUT_DIR"), "/boss_e_armi.lzms")), true),
     ("skin/dll/skin_nuove.txt", include_bytes!("../dati/skin_nuove.txt"), false),
     ("skin/mod/menu/01_071_SkinEditor.gfx", include_bytes!("../dati/01_071_SkinEditor.gfx"), true),
     ("skin/mod/parts/METTI QUI LE SKIN.txt", include_bytes!("../dati/METTI QUI LE SKIN.txt"), false),
@@ -76,7 +78,9 @@ const SALTO: [(&str, &[u8]); 43] = [
     ("skin/mod/event/m12_00_00_00.emevd.dcx", include_bytes!("../dati/salto/m12_00_00_00.emevd.dcx")),
 ];
 /// Server di Church Guard (https://www.nexusmods.com/eldenringnightreign/mods/505): il suo file non e' nostro, quindi non e' qui dentro.
-const GIOCA: &str = "Gioca.exe";
+const GIOCA: &str = "Colourful Ascension.exe";
+/// Il nome fino alla 2.0.2.
+const GIOCA_PRIMA: &str = "Gioca.exe";
 const SERVER: &str = "server/cl_server_redirector.dll";
 const SERVER_INI: &str = "[cl_server_redirector]
 CL_SERVER_URL=https://nightreign.fs-emu.net
@@ -87,18 +91,21 @@ CL_USE_ALT_SAVE=false
 ";
 const SALVATAGGIO: &str = "NR0000.ca2";
 /// La riserva, per chi vuole Seamless: il resto parte dal collegamento.
-const SEAMLESS: &str = "@echo off\nstart \"\" \"%~dp0Gioca.exe\" --seamless\n";
+const SEAMLESS: &str = "@echo off\nstart \"\" \"%~dp0Colourful Ascension.exe\" --seamless\n";
 const LEGGIMI: &str = "COLOURFUL ASCENSION
 
-Per giocare: il collegamento \"Colourful Ascension\" sul desktop, oppure Gioca.exe in questa cartella.
+Per giocare: il collegamento \"Colourful Ascension\" sul desktop, oppure Colourful Ascension.exe in questa cartella.
+Si apre il launcher: Gioca, Aggiorna, Aggiungi boss e armi, Log. Si usa con mouse, rotella, tastiera e controller.
 Avvia con Seamless.bat e' la riserva, se il server va giu': serve Seamless Co-op, con la cartella SeamlessCoop dentro \"seamless\".
 
 - Serve solo il gioco su Steam.
 - Per giocare con gli altri serve il file di Church Guard, cl_server_redirector.dll, in \"server\":
   https://www.nexusmods.com/eldenringnightreign/mods/505
   Senza, si gioca da soli.
+- \"Aggiungi boss e armi\" mette i boss e le armi di Elden Ring. I file li prende dalla tua copia di Daybreak 2.1.9 Hotfix-1,
+  una volta sola: dopo Daybreak si puo' cancellare. Servono 2,5 GB liberi. Per giocare insieme li devono avere accesi tutti.
 - Il salvataggio e' a parte (NR0000.ca2): quello del gioco e quello di Daybreak non vengono toccati.
-- Se non parte, in avvio.log c'e' scritto perche'. Se sparisce un file, guarda se l'ha tolto l'antivirus.
+- Se non parte, premi Log: c'e' scritto perche'. Se sparisce un file, guarda se l'ha tolto l'antivirus.
 - Per toglierla basta cancellare questa cartella e i collegamenti.
 
 avvio.dll usa parti di me3 di garyttierney (https://github.com/garyttierney/me3), licenza MIT: skin/dll/LICENZA-me3-MIT.txt
@@ -191,6 +198,24 @@ fn porta(da: &Path, a: &Path) -> io::Result<usize> {
     }
     Ok(n)
 }
+/// L'installatore ha lo stesso nome del programma: se e' stato messo proprio nella cartella della mod, si sposta e gli lascia il posto.
+fn fatti_da_parte(p: &Path) {
+    let vero = |x: &Path| x.canonicalize().ok();
+    if let (Some(io), Some(li)) = (std::env::current_exe().ok().as_deref().and_then(vero), vero(p)) {
+        if io == li {
+            let _ = fs::rename(p, p.with_file_name("Installa Colourful Ascension.exe"));
+        }
+    }
+}
+/// Il launcher o la sua console possono essere aperti: un exe in uso non si sovrascrive, ma si puo' rinominare. Quello vecchio se ne
+/// va alla volta dopo.
+fn via_dal_posto(p: &Path) {
+    let prima = p.with_extension("prima");
+    let _ = fs::remove_file(&prima);
+    if p.is_file() && fs::rename(p, &prima).is_ok() {
+        let _ = fs::remove_file(&prima);
+    }
+}
 /// Mette tutto nella cartella. `true`: c'e' anche il server.
 fn installa(d: &Path) -> Result<bool, String> {
     let male = |p: &Path, e: io::Error| format!("non riesco a scrivere {}: {e}", p.display());
@@ -198,11 +223,16 @@ fn installa(d: &Path) -> Result<bool, String> {
         let p = d.join(dove);
         scrivi(&p, dati).map_err(|e| male(&p, e))
     };
+    fatti_da_parte(&d.join(GIOCA));
     // prima la libreria: se il gioco e' aperto ci si ferma qui
     for (dove, dati, sopra) in FILE {
         if sopra || !d.join(dove).exists() {
-            if dove.ends_with(".dll") || dove.ends_with(".bin") || dove == GIOCA {
-                metti(dove, &apri::apri(dati).ok_or("questo installatore e' rovinato: riscaricalo")?)?;
+            if [".dll", ".dat", ".bin"].iter().any(|x| dove.ends_with(x)) || dove == GIOCA {
+                let dati = apri::apri(dati).ok_or("questo installatore e' rovinato: riscaricalo")?;
+                if dove == GIOCA {
+                    via_dal_posto(&d.join(dove));
+                }
+                metti(dove, &dati)?;
             } else {
                 metti(dove, dati)?;
             }
@@ -221,13 +251,14 @@ fn installa(d: &Path) -> Result<bool, String> {
         metti("server/cl_server_redirector.ini", &testo(SERVER_INI))?;
     }
     togli_vecchi(d);
+    let _ = fs::remove_file(d.join(GIOCA_PRIMA));
     Ok(server)
 }
 /// Cartelle dei salvataggi del gioco, una per account, dove il nostro non c'e' ancora e quello del gioco si'.
 fn senza_salvataggio(nightreign: &Path) -> Vec<PathBuf> {
     fs::read_dir(nightreign).into_iter().flatten().flatten().map(|x| x.path()).filter(|p| p.join("NR0000.sl2").is_file() && !p.join(SALVATAGGIO).exists()).collect()
 }
-/// Collegamenti sul desktop e nel menu Start: li fa il programma della mod, che mette l'icona del gioco e controlla che ci siano.
+/// Collegamenti sul desktop e nel menu Start: li fa il programma della mod, che controlla che ci siano.
 fn collegamento(d: &Path) -> bool {
     std::process::Command::new(d.join(GIOCA)).arg("--collegamento").status().is_ok_and(|r| r.success())
 }
@@ -323,7 +354,7 @@ fn main() {
                 if collegamento(&d) {
                     println!("\nFATTO. Per giocare: il collegamento \"Colourful Ascension\" sul desktop.");
                 } else {
-                    println!("\nFATTO, ma Windows non mi fa creare il collegamento. Ti apro la cartella: per giocare c'e' Gioca.exe.");
+                    println!("\nFATTO, ma Windows non mi fa creare il collegamento. Ti apro la cartella: per giocare c'e' Colourful Ascension.exe.");
                     let _ = std::process::Command::new("explorer").arg(&d).spawn();
                 }
                 if !server {
@@ -359,6 +390,12 @@ mod prove {
         let d: Vec<u8> = [7u8].into_iter().chain(t.encode_utf16().flat_map(|x| x.to_le_bytes())).collect();
         assert!(dal_collegamento(&d).contains(&PathBuf::from("C:\\Giochi\\Città\\Daybreak.me3")));
     }
+    /// Fa da launcher aperto in `installazione`.
+    #[test]
+    #[ignore]
+    fn aspetta_un_po() {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+    }
     #[test]
     fn installazione() {
         let (d, day) = (cartella("nuova"), cartella("daybreak"));
@@ -368,6 +405,17 @@ mod prove {
             let vero = Path::new("dati").join(if dove == GIOCA { "gioca.exe".as_ref() } else { Path::new(dove).file_name().unwrap() });
             assert!(fs::read(d.join(dove)).unwrap() == [vero.clone(), Path::new("dati/intro").join(vero.file_name().unwrap()), Path::new("../arena").join(vero.file_name().unwrap())].iter().find_map(|p| fs::read(p).ok()).unwrap(), "{dove}");
         }
+        // con il launcher aperto si aggiorna lo stesso
+        fs::copy(std::env::current_exe().unwrap(), d.join(GIOCA)).unwrap();
+        let mut aperto = std::process::Command::new(d.join(GIOCA)).args(["aspetta_un_po", "--ignored"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(fs::write(d.join(GIOCA), b"x").is_err() && aperto.try_wait().unwrap().is_none());
+        installa(&d).unwrap();
+        assert!(fs::read(d.join(GIOCA)).unwrap() == fs::read("dati/gioca.exe").unwrap());
+        aperto.kill().unwrap();
+        aperto.wait().unwrap();
+        installa(&d).unwrap();
+        assert!(!d.join("Colourful Ascension.prima").exists());
         assert!(SALTO.iter().all(|(dove, dati)| fs::read(d.join(dove)).unwrap() == *dati));
         // le cose fatte con la versione di prima arrivano, e quelle che ci sono gia' restano
         for (f, t) in [("skin/dll/skin_colori.txt", "colori"), ("skin/dll/skin_nuove.txt", "vecchie"), ("skin/mod/parts/bd_m_1.partsbnd.dcx", "skin"), ("skin/mod/parts/note.txt", "no")] {
@@ -382,10 +430,12 @@ mod prove {
         for (f, x) in [("Colourful Ascension.me3", "# Colourful Ascension. Lo riscrive l'installatore."), ("Avvia.bat", "%LOCALAPPDATA%\\Programs\\garyttierney\\me3\\bin"), ("Colourful Ascension + Seamless.me3", "mio")] {
             scrivi(&d.join(f), x.as_bytes()).unwrap();
         }
+        scrivi(&d.join(GIOCA_PRIMA), b"vecchio").unwrap();
         assert!(installa(&d).unwrap());
+        assert!(!d.join(GIOCA_PRIMA).exists() && d.join(GIOCA).is_file());
         assert!(!d.join("Colourful Ascension.me3").exists() && !d.join("Avvia.bat").exists() && d.join("Colourful Ascension + Seamless.me3").exists());
         assert!(fs::read(d.join("server/cl_server_redirector.ini")).unwrap() == b"mio" && fs::read(d.join("skin/dll/skin_colori.txt")).unwrap() == b"colori");
-        assert!(fs::read_to_string(d.join("Avvia con Seamless.bat")).unwrap().contains("Gioca.exe\" --seamless\r\n"));
+        assert!(fs::read_to_string(d.join("Avvia con Seamless.bat")).unwrap().contains("Colourful Ascension.exe\" --seamless\r\n"));
         [d, day].iter().for_each(|x| fs::remove_dir_all(x).unwrap());
     }
     #[test]

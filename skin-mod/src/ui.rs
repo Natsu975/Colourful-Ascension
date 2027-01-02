@@ -279,6 +279,9 @@ type Leggi = unsafe extern "system" fn(usize, *mut [f32; 8]) -> usize;
 unsafe fn cambia_tinta(t: *mut [f32; 8]) {
     // prima la tinta che moltiplica, poi quella che si somma (freccette, bagliori)
     for (i, v) in (*t).chunks_exact_mut(4).enumerate() {
+        if v[..3] == crate::titolo::MURO_GRIGIO {
+            continue;
+        }
         // sopra 1 la tinta schiarisce, e la somma puo' essere in ottavi di byte
         let piena = v[0].max(v[1]).max(v[2]);
         let scritta = [v[0], v[1], v[2]].map(|x| (x * 255.0).round().clamp(0.0, 255.0) as u8);
@@ -606,6 +609,22 @@ mod prove {
             unsafe { cambia_tinta(&mut t) };
             assert_eq!(t, prima);
         }
+    }
+    /// La schermata del titolo resta com'e' con qualunque interfaccia, e la tinta esclusa e' proprio quella scritta nel file.
+    #[test]
+    fn titolo_mai_ricolorato() {
+        let [r, g, b] = crate::titolo::MURO_GRIGIO.map(|x| (x * 256.0) as u32);
+        assert!(include_str!("../../strumenti/crea_intro.py").contains(&format!("murog=('muro', ({r}, {g}, {b}))")));
+        let prima = PRONTO.swap(0xffd91f1a, SeqCst);
+        let [m0, m1, m2] = crate::titolo::MURO_GRIGIO;
+        let (mut muro, mut altra) = ([m0, m1, m2, 1.0, 0.0, 0.0, 0.0, 0.0], [0.6, 0.8, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
+        unsafe {
+            cambia_tinta(&mut muro);
+            cambia_tinta(&mut altra);
+        }
+        PRONTO.store(prima, SeqCst);
+        assert_eq!(muro, [m0, m1, m2, 1.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!(altra[0] > altra[2], "le altre tinte blu prendono ancora il colore: {altra:?}");
     }
     /// Le cinque rarita' delle armi restano del colore del gioco, qualunque sia quello dell'interfaccia.
     #[test]

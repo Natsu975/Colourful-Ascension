@@ -30,11 +30,11 @@ pub fn uno(dove: &Path, exe: &Path, argomenti: &str, icona: &Path) -> bool {
 
 /// Quello del desktop conta, quello del menu Start e' un di piu'.
 pub fn fai(d: &Path) -> bool {
-    let exe = d.join("Gioca.exe");
-    let icona = crate::gioco::trova(d).unwrap_or_else(|| exe.clone());
+    let exe = std::env::current_exe().unwrap_or_else(|_| d.join("Colourful Ascension.exe"));
     let metti = |id: &GUID| nota(id).is_some_and(|c| {
-        let uno_in = |nome: &str, arg: &str| uno(&c.join(nome), &exe, arg, &icona);
-        if d.join("boss e armi/mod").is_dir() {
+        let uno_in = |nome: &str, arg: &str| uno(&c.join(nome), &exe, arg, &exe);
+        // ora si sceglie nella finestra: si rifa' solo a chi ce l'ha gia', che punta al vecchio programma
+        if c.join("Colourful Ascension + boss e armi.lnk").is_file() {
             uno_in("Colourful Ascension + boss e armi.lnk", "--boss");
         }
         uno_in("Colourful Ascension.lnk", "")

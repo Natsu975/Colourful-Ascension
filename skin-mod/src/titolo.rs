@@ -18,6 +18,9 @@ const LOGO: usize = 0xe58 + 0x78;
 const TESTI: usize = 0xdf8;
 /// Il foglio del gioco dove sta solo il suo logo, in alta e bassa risoluzione.
 const FOGLIO: &str = "SB_Provisional_0";
+/// Tinta che spegne il muro nella parte grigia (`murog` in strumenti/crea_intro.py). Non e' un blu dei menu: il colore
+/// dell'interfaccia non la deve cambiare, se no il muro esce colorato attorno alla scritta. Nessun menu del gioco la usa.
+pub const MURO_GRIGIO: [f32; 3] = [172.0 / 256.0, 194.0 / 256.0, 246.0 / 256.0];
 const MISURE: [[u32; 2]; 2] = [[4096, 1024], [2048, 512]];
 /// intro.bin: i numeri in testo, i due fogli in BC7, poi le vene in testo, un punto per riga: x, y, strada dall'inizio, forza.
 const TESTA: usize = 1024;
@@ -388,7 +391,7 @@ unsafe fn fotogramma(d: usize, dt: f32) {
     if !a.versione {
         if let Some(p) = Pezzo::trova(d + TESTI, "Info/ModVersion") {
             a.versione = true;
-            p.scrivi(&format!("Colorfull Ascension Ver. {}", versione()));
+            p.scrivi(&format!("Colourfull Ascension Ver. {}", versione()));
             scrivi("[titolo] versione scritta");
         }
     }

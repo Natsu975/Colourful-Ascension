@@ -8,3 +8,5 @@ __pycache__/
 *.dds
 *.hkxbhd
 installatore/dati/intro/intro.bin
+# ricavato da quei file
+boss_e_armi.dat

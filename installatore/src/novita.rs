@@ -3,7 +3,7 @@
 //!
 //! Per funzionare con le versioni future, a ogni release su GitHub servono: l'etichetta uguale alla versione
 //! in `installatore/Cargo.toml` (es. v1.8.0) e uno zip con dentro l'exe dell'installatore.
-use std::{env, ffi::c_void, fs, path::{Path, PathBuf}, process::Command, time::Duration};
+use std::{env, ffi::c_void, fs, path::{Path, PathBuf}, process::Command, time::Duration, os::windows::process::CommandExt};
 
 pub const SITO: &str = "https://github.com/Natsu975/Colourful-Ascension";
 const ULTIMA: &str = "https://api.github.com/repos/Natsu975/Colourful-Ascension/releases/latest";
@@ -55,7 +55,12 @@ fn leggi(t: &str) -> Option<Nuova> {
 }
 /// Programmi di Windows, presi dalla sua cartella e non da dove capita.
 pub fn di_windows(nome: &str) -> Command {
-    Command::new(PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(nome))
+    let mut c = Command::new(PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(nome));
+    // dal launcher, che non ha la finestra nera, non deve comparirne una
+    if unsafe { GetConsoleProcessList([0u32; 1].as_mut_ptr(), 1) } == 0 {
+        c.creation_flags(0x0800_0000);
+    }
+    c
 }
 fn curl() -> Command {
     let mut c = di_windows("curl.exe");
@@ -104,6 +109,24 @@ fn scarica(n: &Nuova) -> Result<PathBuf, String> {
     }
     let _ = fs::remove_file(&zip);
     fs::read_dir(&d).into_iter().flatten().flatten().map(|x| x.path()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).ok_or("nello zip non c'e' l'installatore".into())
+}
+/// Per il launcher: il numero della versione nuova, se c'e'. `Err`: GitHub non risponde.
+#[allow(dead_code)]
+pub fn piu_nuova() -> Result<Option<String>, ()> {
+    let n = ultima().ok_or(())?;
+    Ok((numeri(&n.versione) > numeri(QUESTA)).then(|| n.versione.trim_start_matches(['v', 'V']).to_string()))
+}
+/// Per il launcher: scarica l'ultima e dice dov'e' l'installatore.
+#[allow(dead_code)]
+pub fn prendi() -> Result<PathBuf, String> {
+    scarica(&ultima().ok_or("Impossibile leggere la release. Riprova.")?).map_err(|e| {
+        let _ = fs::remove_dir_all(appoggio());
+        format!("Non ci sono riuscito: {e}.")
+    })
+}
+#[allow(dead_code)]
+pub fn pulisci_scaricato() {
+    let _ = fs::remove_dir_all(appoggio());
 }
 /// Mette `nuovo` al posto di `io`, che e' in uso: un exe aperto si puo' rinominare, non sovrascrivere.
 fn scambia(io: &Path, nuovo: &Path) -> bool {
@@ -184,8 +207,8 @@ mod prove {
         let t = format!(r#"{{"tag_name": "v9.1.0", "body": "finto \"tag_name\": \"v0\" e \"assets\": []", "assets": [
             {{"name": "note.txt", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/note.txt"}},
             {{"name": "vecchio.zip", "digest": null, "browser_download_url": "https://github.com/x/vecchio.zip"}},
-            {{"name": "Colourful.Ascension.zip", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/Colourful.Ascension.zip"}}]}}"#);
-        assert_eq!(leggi(&t), Some(Nuova { versione: "v9.1.0".into(), zip: "https://github.com/x/Colourful.Ascension.zip".into(), impronta: sha }));
+            {{"name": "Colourfull.Ascension.zip", "digest": "sha256:{sha}", "browser_download_url": "https://github.com/x/Colourfull.Ascension.zip"}}]}}"#);
+        assert_eq!(leggi(&t), Some(Nuova { versione: "v9.1.0".into(), zip: "https://github.com/x/Colourfull.Ascension.zip".into(), impronta: sha }));
         assert_eq!(leggi(&t.replace("https://github.com/x/Colourful", "https://altrove.example/Colourful")), None);
         assert_eq!(leggi(&t.replace("sha256:", "md5:")), None);
         assert!(leggi("{\"message\":\"Not Found\"}").is_none() && leggi("").is_none());

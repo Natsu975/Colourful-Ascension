@@ -184,6 +184,10 @@ void estremi(float4 p[16], out float4 a, out float4 b) {
 void quanto(float4 e, out uint4 q, out uint pb) {
     uint4 q0 = (uint4)clamp(round(e / 2), 0, 127), q1 = (uint4)clamp(round((e - 1) / 2), 0, 127);
     float4 d0 = e - (float4)(q0 * 2), d1 = e - (float4)(q1 * 2 + 1);
+    // nell'interfaccia il colore conta quanto si vede: dove il foglio e' trasparente deve restarlo, perche' sugli sfondi quasi neri
+    // anche 1 su 255 di opacita' disegna un riquadro (l'aquila dei caricamenti)
+    float4 conta = float4((blu == 1 ? e.a / 255 : 1).xxx, 1);
+    d0 *= conta; d1 *= conta;
     if (dot(d0, d0) <= dot(d1, d1)) { q = q0; pb = 0; } else { q = q1; pb = 1; }
 }
 uint4 bc7(float4 p[16]) {

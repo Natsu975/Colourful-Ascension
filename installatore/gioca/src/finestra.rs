@@ -1,0 +1,523 @@
+//! La finestra del launcher: mouse, tastiera, rotella e controller. I lavori lunghi girano a parte e mandano qui il loro stato.
+use crate::{boss, disegno::{posto, Cosa, Disegno, Icona, Vista, ALTA, LARGA, TUTTI}, novita, Modo};
+use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc::{channel, Receiver, Sender}, Arc}};
+use windows::{core::{w, Result, HSTRING, PCWSTR}, Win32::{Foundation::*, Graphics::Gdi::*, System::{Com::*, LibraryLoader::GetModuleHandleW}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, XboxController::*}, Shell::*, WindowsAndMessaging::*}}};
+
+const SVEGLIA: u32 = WM_APP + 1;
+const WM_MOUSELEAVE: u32 = 0x2a3;
+/// Scelta di chi gioca: pacchetto pronto ma spento.
+const SPENTO: &str = "boss e armi/spento.txt";
+
+enum Nota {
+    Stato(String),
+    Fatto(f32),
+    /// finito; `true`: il launcher si chiude
+    Fine(Lavoro, std::result::Result<String, String>, bool),
+    Nuova(String),
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Lavoro {
+    Gioca,
+    Aggiorna,
+    Boss,
+}
+/// Come un lavoro parla con la finestra.
+#[derive(Clone)]
+pub struct Voce(Sender<Nota>, isize, Arc<AtomicBool>);
+impl Voce {
+    fn manda(&self, n: Nota) {
+        let _ = self.0.send(n);
+        let _ = unsafe { PostMessageW(Some(HWND(self.1 as _)), SVEGLIA, WPARAM(0), LPARAM(0)) };
+    }
+    pub fn stato(&self, t: &str) {
+        self.manda(Nota::Stato(t.into()));
+    }
+    pub fn fermo(&self) -> bool {
+        self.2.load(SeqCst)
+    }
+}
+
+struct Tutto {
+    d: PathBuf,
+    disegno: Disegno,
+    k: f32,
+    grande: bool,
+    sopra: Option<Cosa>,
+    scelto: Option<Cosa>,
+    premuto: Option<Cosa>,
+    lavoro: Option<Lavoro>,
+    stato: String,
+    fatto: Option<f32>,
+    nuova: Option<String>,
+    voce: Voce,
+    note: Receiver<Nota>,
+    tasti: u16,
+    segue: bool,
+}
+thread_local!(static T: RefCell<Option<Tutto>> = const { RefCell::new(None) });
+fn con<R>(f: impl FnOnce(&mut Tutto) -> R) -> Option<R> {
+    T.with(|t| t.try_borrow_mut().ok().and_then(|mut t| t.as_mut().map(f)))
+}
+
+fn acceso(d: &Path) -> bool {
+    boss::pronto(d) && !d.join(SPENTO).exists()
+}
+impl Tutto {
+    fn vista(&self) -> Vista {
+        let fa = |l| self.lavoro == Some(l);
+        Vista {
+            grande: self.grande,
+            sopra: self.sopra,
+            scelto: self.scelto,
+            gioca: if fa(Lavoro::Gioca) { "Annulla" } else { "Gioca" }.into(),
+            aggiorna: if fa(Lavoro::Aggiorna) { (Icona::Aggiorna, "Un momento…".into()) } else if self.nuova.is_some() { (Icona::Scarica, "Scarica / Installa".into()) } else { (Icona::Aggiorna, "Aggiorna".into()) },
+            boss: if fa(Lavoro::Boss) { (Icona::Ferma, "Ferma".into()) } else if !boss::pronto(&self.d) { (Icona::Piu, "Aggiungi boss e armi".into()) } else if acceso(&self.d) { (Icona::Si, "Boss e armi: sì".into()) } else { (Icona::Piu, "Boss e armi: no".into()) },
+            spenti: [!self.libero(Cosa::Gioca), !self.libero(Cosa::Aggiorna), !self.libero(Cosa::Boss)],
+            stato: self.stato.clone(),
+            fatto: self.fatto,
+            versione: format!("Versione {}", novita::QUESTA),
+        }
+    }
+    /// Con un lavoro in corso si puo' solo fermare quello.
+    fn libero(&self, q: Cosa) -> bool {
+        match (self.lavoro, q) {
+            (None, _) | (_, Cosa::Riduci | Cosa::Ingrandisci | Cosa::Chiudi | Cosa::Log) => true,
+            (Some(Lavoro::Gioca), Cosa::Gioca) | (Some(Lavoro::Boss), Cosa::Boss) => true,
+            _ => false,
+        }
+    }
+    fn misura(&self) -> (i32, i32) {
+        let mut q = RECT::default();
+        let _ = unsafe { GetWindowRect(HWND(self.voce.1 as _), &mut q) };
+        (q.right - q.left, q.bottom - q.top)
+    }
+    fn sotto(&self, p: LPARAM) -> Option<Cosa> {
+        let (l, a) = self.misura();
+        let (x, y) = ((p.0 & 0xffff) as i16 as f32 / self.k, (p.0 >> 16 & 0xffff) as i16 as f32 / self.k);
+        TUTTI.into_iter().find(|q| { let r = posto(*q, l as f32 / self.k, a as f32 / self.k); x >= r.left && x < r.right && y >= r.top && y < r.bottom })
+    }
+    fn disegna(&mut self) {
+        // ridotta a icona ha un'altra misura, e disegnarla gliela lascerebbe
+        if unsafe { IsIconic(HWND(self.voce.1 as _)) }.as_bool() {
+            return;
+        }
+        let (l, a) = self.misura();
+        let v = self.vista();
+        let _ = tela(l, a, |dc, _| {
+            self.disegno.fai(dc, l, a, self.k, &v)?;
+            let m = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            unsafe { UpdateLayeredWindow(HWND(self.voce.1 as _), None, None, Some(&SIZE { cx: l, cy: a }), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&m), ULW_ALPHA) }
+        });
+    }
+    fn lavora(&mut self, l: Lavoro, f: impl FnOnce(&Voce) -> std::result::Result<(String, bool), String> + Send + 'static) {
+        self.lavoro = Some(l);
+        self.voce.2.store(false, SeqCst);
+        let v = self.voce.clone();
+        std::thread::spawn(move || {
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let r = f(&v);
+            let chiudi = matches!(&r, Ok((_, true)));
+            v.manda(Nota::Fine(l, r.map(|x| x.0), chiudi));
+        });
+    }
+    fn premi(&mut self, q: Cosa) {
+        let h = HWND(self.voce.1 as _);
+        if !self.libero(q) {
+            return;
+        }
+        match q {
+            Cosa::Riduci => { let _ = unsafe { ShowWindow(h, SW_MINIMIZE) }; }
+            Cosa::Ingrandisci => {
+                self.grande ^= true;
+                sistema(h, self.k, self.grande);
+            }
+            Cosa::Chiudi => { let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }; }
+            Cosa::Log => if let Err(e) = crate::registro::apri() { self.stato = e },
+            _ if self.lavoro.is_some() => {
+                self.voce.2.store(true, SeqCst);
+                self.stato = "Mi fermo…".into();
+            }
+            Cosa::Gioca => {
+                let d = self.d.clone();
+                let modo = if acceso(&d) { Modo::Boss } else { Modo::Normale };
+                self.lavora(Lavoro::Gioca, move |v| crate::gioca(&d, modo, v).map(|si| if si { ("Buon viaggio!".into(), true) } else { ("Pronto".into(), false) }));
+            }
+            Cosa::Aggiorna => {
+                let (d, da_prendere) = (self.d.clone(), self.nuova.is_some());
+                self.lavora(Lavoro::Aggiorna, move |v| aggiorna(&d, da_prendere, v));
+            }
+            Cosa::Boss if !boss::pronto(&self.d) => {
+                let d = self.d.clone();
+                self.lavora(Lavoro::Boss, move |v| aggiungi(&d, v));
+            }
+            Cosa::Boss => {
+                let p = self.d.join(SPENTO);
+                let spegni = acceso(&self.d);
+                let r = if spegni { fs::write(&p, "Boss e armi spenti dal launcher.\n") } else { fs::remove_file(&p) };
+                self.stato = match r {
+                    Ok(()) if spegni => "Spenti: si gioca con i boss e le armi normali.".into(),
+                    Ok(()) => "Accesi. Per giocare insieme li devono avere accesi tutti.".into(),
+                    Err(e) => format!("Non riesco a cambiare: {e}"),
+                };
+            }
+        }
+    }
+    fn sposta(&mut self, avanti: bool) {
+        let i = self.scelto.and_then(|q| TUTTI.iter().position(|x| *x == q));
+        self.scelto = Some(TUTTI[i.map_or(0, |i| (i + if avanti { 1 } else { TUTTI.len() - 1 }) % TUTTI.len())]);
+    }
+    /// Frecce e croce: i pulsanti sono uno sopra e due sotto, poi il log in basso e i comandi della finestra in alto.
+    fn vai(&mut self, x: i32, y: i32) {
+        use Cosa::*;
+        self.scelto = Some(match (self.scelto, x, y) {
+            (None, ..) => Gioca,
+            (Some(Gioca), _, 1) => Aggiorna,
+            (Some(Gioca), _, -1) => Chiudi,
+            (Some(Aggiorna | Boss), _, 1) => Log,
+            (Some(Log), _, -1) => Boss,
+            (Some(Aggiorna), 1, _) => Boss,
+            (Some(Boss), -1, _) => Aggiorna,
+            (Some(Aggiorna | Boss), _, -1) => Gioca,
+            (Some(Riduci | Ingrandisci | Chiudi), _, 1) => Gioca,
+            (Some(Riduci), 1, _) => Ingrandisci,
+            (Some(Ingrandisci), 1, _) => Chiudi,
+            (Some(Chiudi), -1, _) => Ingrandisci,
+            (Some(Ingrandisci), -1, _) => Riduci,
+            (Some(q), ..) => q,
+        });
+    }
+    fn controller(&mut self) -> bool {
+        let mut tasti = 0;
+        for i in 0..4 {
+            let mut s = XINPUT_STATE::default();
+            if unsafe { XInputGetState(i, &mut s) } == 0 {
+                let (g, leva) = (s.Gamepad, 16000);
+                tasti |= g.wButtons.0;
+                for (si, t) in [(g.sThumbLY > leva, XINPUT_GAMEPAD_DPAD_UP), (g.sThumbLY < -leva, XINPUT_GAMEPAD_DPAD_DOWN), (g.sThumbLX < -leva, XINPUT_GAMEPAD_DPAD_LEFT), (g.sThumbLX > leva, XINPUT_GAMEPAD_DPAD_RIGHT)] {
+                    if si {
+                        tasti |= t.0;
+                    }
+                }
+            }
+        }
+        let (nuovi, davanti) = (tasti & !self.tasti, unsafe { GetForegroundWindow() }.0 as isize == self.voce.1);
+        self.tasti = tasti;
+        if nuovi == 0 || !davanti {
+            return false;
+        }
+        let c = |t: XINPUT_GAMEPAD_BUTTON_FLAGS| nuovi & t.0 != 0;
+        if c(XINPUT_GAMEPAD_A) {
+            match self.scelto { Some(q) => self.premi(q), None => self.scelto = Some(Cosa::Gioca) }
+        } else {
+            self.vai(c(XINPUT_GAMEPAD_DPAD_RIGHT) as i32 - c(XINPUT_GAMEPAD_DPAD_LEFT) as i32, c(XINPUT_GAMEPAD_DPAD_DOWN) as i32 - c(XINPUT_GAMEPAD_DPAD_UP) as i32);
+        }
+        true
+    }
+    /// `true`: si chiude.
+    fn leggi(&mut self) -> bool {
+        let mut chiudi = false;
+        while let Ok(n) = self.note.try_recv() {
+            match n {
+                Nota::Stato(t) if !self.voce.fermo() => self.stato = t,
+                Nota::Stato(_) => {}
+                Nota::Fatto(q) => self.fatto = Some(q),
+                Nota::Nuova(v) => {
+                    if self.lavoro.is_none() {
+                        self.stato = format!("C'è la versione {v}: premi «Scarica / Installa».");
+                    }
+                    self.nuova = Some(v);
+                }
+                Nota::Fine(l, r, via) => {
+                    self.lavoro = None;
+                    self.fatto = None;
+                    self.stato = r.unwrap_or_else(|e| e.split_whitespace().collect::<Vec<_>>().join(" "));
+                    if l == Lavoro::Boss && boss::pronto(&self.d) {
+                        let _ = fs::remove_file(self.d.join(SPENTO));
+                    }
+                    chiudi |= via;
+                }
+            }
+        }
+        chiudi
+    }
+}
+
+fn aggiorna(d: &Path, prendi: bool, v: &Voce) -> std::result::Result<(String, bool), String> {
+    if !prendi {
+        v.stato("Verifica della release…");
+        return match novita::piu_nuova() {
+            Err(()) => Err("Impossibile leggere la release. Riprova.".into()),
+            Ok(None) => Ok(("Hai già l'ultima versione.".into(), false)),
+            Ok(Some(n)) => {
+                v.manda(Nota::Nuova(n.clone()));
+                Ok((format!("C'è la versione {n}: premi «Scarica / Installa»."), false))
+            }
+        };
+    }
+    if crate::gioco::gia_aperto() {
+        return Err("Prima chiudi il gioco.".into());
+    }
+    v.stato("Scarico la versione nuova…");
+    let exe = novita::prendi()?;
+    crate::registro::chiudi();
+    std::process::Command::new(&exe).arg(d).arg(novita::FATTO).spawn().map_err(|e| format!("L'installatore non parte: {e}"))?;
+    Ok(("Continua l'installatore.".into(), true))
+}
+
+fn aggiungi(d: &Path, v: &Voce) -> std::result::Result<(String, bool), String> {
+    let gioco = crate::gioco::trova(d).ok_or("Prima premi «Gioca» e indicami dov'è il gioco.")?;
+    let da = match boss::vicine(d) {
+        Some(x) => x,
+        None => {
+            v.stato(&format!("Indicami la cartella di Daybreak {}.", boss::VERSIONE_DAYBREAK));
+            let Some(p) = scegli(v.1) else { return Ok(("Pronto".into(), false)) };
+            boss::daybreak(&p).ok_or(format!("Lì non c'è Daybreak. Serve la {}: la si legge solo adesso, poi si può cancellare.", boss::VERSIONE_DAYBREAK))?
+        }
+    };
+    let mut prima = -1;
+    boss::prepara(d, &gioco, &da, &mut |q, _| {
+        let ora = (q * 100.) as i32;
+        if ora != prima {
+            prima = ora;
+            v.manda(Nota::Fatto(q));
+            v.stato(&format!("Preparo boss e armi… {ora}%"));
+        }
+        !v.fermo()
+    })?;
+    Ok(("Boss e armi pronti. Daybreak non serve più: puoi anche cancellarlo.".into(), false))
+}
+fn scegli(h: isize) -> Option<PathBuf> {
+    unsafe {
+        let f: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        f.SetOptions(f.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        f.SetTitle(&HSTRING::from(format!("Dov'è la cartella di Daybreak {}?", boss::VERSIONE_DAYBREAK))).ok()?;
+        f.Show(Some(HWND(h as _))).ok()?;
+        let p = f.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let r = PathBuf::from(p.to_string().ok()?);
+        CoTaskMemFree(Some(p.0 as _));
+        Some(r)
+    }
+}
+
+/// Una tela in memoria con la trasparenza.
+fn tela(l: i32, a: i32, f: impl FnOnce(HDC, *mut u8) -> Result<()>) -> Result<()> {
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let i = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: l, biHeight: -a, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut p = std::ptr::null_mut();
+        let r = CreateDIBSection(Some(dc), &i, DIB_RGB_COLORS, &mut p, None, 0).and_then(|b| {
+            let prima = SelectObject(dc, b.into());
+            let r = f(dc, p as *mut u8);
+            SelectObject(dc, prima);
+            let _ = DeleteObject(b.into());
+            r
+        });
+        let _ = DeleteDC(dc);
+        r
+    }
+}
+
+/// Al centro dello schermo dove si trova, o grande quanto lui. Negli schermi bassi si rimpicciolisce tutto.
+fn sistema(h: HWND, k: f32, grande: bool) {
+    unsafe {
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mut m);
+        let q = m.rcWork;
+        let (x, y, l, a) = if grande { (q.left, q.top, q.right - q.left, q.bottom - q.top) } else {
+            let (l, a) = ((LARGA * k) as i32, (ALTA * k) as i32);
+            ((q.left + q.right - l) / 2, (q.top + q.bottom - a) / 2, l, a)
+        };
+        let _ = SetWindowPos(h, None, x, y, l, a, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+fn misura(h: HWND) -> f32 {
+    unsafe {
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mut m);
+        let q = m.rcWork;
+        (GetDpiForWindow(h) as f32 / 96.).min((q.bottom - q.top) as f32 * 0.96 / ALTA).min((q.right - q.left) as f32 * 0.96 / LARGA)
+    }
+}
+
+unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let rifai = || { con(|t| t.disegna()); LRESULT(0) };
+    match m {
+        WM_MOUSEMOVE => {
+            let cambia = con(|t| {
+                if !std::mem::replace(&mut t.segue, true) {
+                    let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
+                }
+                let q = t.sotto(l);
+                let c = q != t.sopra;
+                (t.sopra, t.scelto) = (q, if c { None } else { t.scelto });
+                c
+            });
+            if cambia == Some(true) { rifai() } else { LRESULT(0) }
+        }
+        WM_MOUSELEAVE => {
+            con(|t| (t.segue, t.sopra) = (false, None));
+            rifai()
+        }
+        WM_LBUTTONDOWN => {
+            let q = con(|t| { t.premuto = t.sotto(l); (t.premuto, t.k, t.grande) });
+            // la testata sposta la finestra
+            if let Some((None, k, false)) = q {
+                if ((l.0 >> 16 & 0xffff) as i16 as f32) < 76. * k {
+                    let _ = ReleaseCapture();
+                    SendMessageW(h, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), None);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            con(|t| if let (Some(a), Some(b)) = (t.premuto.take(), t.sotto(l)) { if a == b { t.premi(a) } });
+            rifai()
+        }
+        WM_MOUSEWHEEL => {
+            con(|t| t.sposta(((w.0 >> 16) as i16) < 0));
+            rifai()
+        }
+        WM_KEYDOWN => {
+            let giu = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+            con(|t| match VIRTUAL_KEY(w.0 as u16) {
+                VK_TAB => t.sposta(!giu(VK_SHIFT)),
+                VK_LEFT => t.vai(-1, 0),
+                VK_RIGHT => t.vai(1, 0),
+                VK_UP => t.vai(0, -1),
+                VK_DOWN => t.vai(0, 1),
+                // tenuto premuto non deve premere due volte
+                VK_RETURN | VK_SPACE if l.0 >> 30 & 1 == 0 => match t.scelto { Some(q) => t.premi(q), None => t.scelto = Some(Cosa::Gioca) },
+                _ => {}
+            });
+            rifai()
+        }
+        WM_TIMER => if con(|t| t.controller()) == Some(true) { rifai() } else { LRESULT(0) },
+        SVEGLIA => {
+            if con(|t| t.leggi()) == Some(true) {
+                let _ = DestroyWindow(h);
+                return LRESULT(0);
+            }
+            rifai()
+        }
+        WM_DPICHANGED => {
+            let k = misura(h);
+            con(|t| t.k = k);
+            sistema(h, k, con(|t| t.grande).unwrap_or(false));
+            rifai()
+        }
+        WM_SIZE | WM_DISPLAYCHANGE => { let r = DefWindowProcW(h, m, w, l); rifai(); r }
+        WM_CLOSE => {
+            // a meta' di una preparazione ci si ferma e si puliscono i file, poi si esce
+            let aspetta = con(|t| { let b = t.lavoro == Some(Lavoro::Boss); if b { t.voce.2.store(true, SeqCst) } b });
+            if aspetta == Some(true) {
+                let _ = ShowWindow(h, SW_HIDE);
+                while con(|t| { t.leggi(); t.lavoro.is_some() }) == Some(true) {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+            let _ = DestroyWindow(h);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+
+pub fn apri(d: &Path) -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // gia' aperto: si porta avanti quello
+        if let Ok(h) = FindWindowW(w!("ColourfulAscensionLauncher"), PCWSTR::null()) {
+            let _ = ShowWindow(h, SW_RESTORE);
+            let _ = SetForegroundWindow(h);
+            return Ok(());
+        }
+        let disegno = Disegno::nuovo()?;
+        let io: HINSTANCE = GetModuleHandleW(None)?.into();
+        let icona = LoadIconW(Some(io), PCWSTR(1 as _)).unwrap_or_default();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(riceve), hInstance: io, lpszClassName: w!("ColourfulAscensionLauncher"), hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: icona, ..Default::default() });
+        let h = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, w!("ColourfulAscensionLauncher"), w!("Colourful Ascension"), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, 0, 0, 10, 10, None, None, Some(io), None)?;
+        let (k, (da, note)) = (misura(h), channel());
+        let voce = Voce(da, h.0 as isize, Arc::default());
+        let v = voce.clone();
+        sistema(h, k, false);
+        T.with(|t| *t.borrow_mut() = Some(Tutto { d: d.into(), disegno, k, grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: "Pronto".into(), fatto: None, nuova: None, voce, note, tasti: !0, segue: false }));
+        con(|t| t.disegna());
+        let _ = ShowWindow(h, SW_SHOW);
+        let _ = SetForegroundWindow(h);
+        SetTimer(Some(h), 1, 50, None);
+        std::thread::spawn(move || {
+            novita::pulisci_scaricato();
+            if let Ok(Some(n)) = novita::piu_nuova() {
+                v.manda(Nota::Nuova(n));
+            }
+        });
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+            DispatchMessageW(&m);
+        }
+        // le cose di Direct2D si lasciano qui, non mentre il programma si sta gia' chiudendo
+        drop(T.take());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    /// CA_FOTO: cartella dove lasciare le immagini della finestra, per guardarle. Non apre niente.
+    #[test]
+    #[ignore]
+    fn foto() {
+        let d = PathBuf::from(std::env::var("CA_FOTO").unwrap());
+        let mut q = Disegno::nuovo().unwrap();
+        let v = |b: (Icona, &str), stato: &str, fatto| Vista { grande: false, sopra: None, scelto: None, aggiorna: (Icona::Aggiorna, "Aggiorna".into()), boss: (b.0, b.1.into()), gioca: "Gioca".into(), spenti: [fatto != None, fatto != None, false], stato: stato.into(), fatto, versione: format!("Versione {}", novita::QUESTA) };
+        let mut grande = v((Icona::Si, "Boss e armi: sì"), "Questa copia di Daybreak e' diversa da quella che serve: 2.1.9 Hotfix-1. Il primo file diverso e' material/allmaterial.matbinbnd.dcx. Riprova con un'altra cartella, o scaricala di nuovo dal sito di chi la fa.", None);
+        (grande.grande, grande.scelto, grande.sopra, grande.aggiorna) = (true, Some(Cosa::Boss), Some(Cosa::Gioca), (Icona::Scarica, "Scarica / Installa".into()));
+        for (n, l, a, k, v) in [("1", 1080, 760, 1., v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None)), ("2", 1620, 1140, 1.5, v((Icona::Ferma, "Ferma"), "Preparo boss e armi… 42%", Some(0.42))), ("3", 2560, 1392, 1., grande)] {
+            tela(l, a, |dc, p| {
+                q.fai(dc, l, a, k, &v)?;
+                let b = unsafe { std::slice::from_raw_parts(p, (l * a * 4) as usize) };
+                fs::write(d.join(format!("{n}_{l}x{a}.bgra")), b).unwrap();
+                // gli angoli sono trasparenti, tranne a tutto schermo
+                assert_eq!(b[3] == 0, !v.grande);
+                Ok(())
+            }).unwrap();
+        }
+    }
+    #[test]
+    fn si_arriva_dappertutto() {
+        let (da, note) = channel();
+        let mut t = Tutto { d: "manca".into(), disegno: Disegno::nuovo().unwrap(), k: 1., grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: String::new(), fatto: None, nuova: None, voce: Voce(da, 0, Arc::default()), note, tasti: 0, segue: false };
+        for q in TUTTI {
+            t.sposta(true);
+            assert_eq!(t.scelto, Some(q));
+        }
+        let mut visti = vec![];
+        for (x, y) in [(0, 1), (1, 0), (-1, 0), (0, -1), (0, -1), (-1, 0), (-1, 0), (1, 0), (0, 1)] {
+            t.vai(x, y);
+            visti.push(t.scelto.unwrap());
+        }
+        use Cosa::*;
+        assert_eq!(visti, [Gioca, Gioca, Gioca, Chiudi, Chiudi, Ingrandisci, Riduci, Ingrandisci, Gioca]);
+        t.vai(0, 1);
+        t.vai(1, 0);
+        assert_eq!(t.scelto, Some(Boss));
+        t.vai(0, 1);
+        assert_eq!(t.scelto, Some(Log));
+        t.vai(0, -1);
+        assert_eq!(t.scelto, Some(Boss));
+        // mentre si prepara si puo' solo fermare
+        t.lavoro = Some(Lavoro::Boss);
+        assert!(!t.libero(Gioca) && !t.libero(Aggiorna) && t.libero(Boss) && t.libero(Chiudi));
+        t.premi(Gioca);
+        assert!(!t.voce.fermo());
+        t.premi(Boss);
+        assert!(t.voce.fermo());
+        t.voce.0.send(Nota::Fine(Lavoro::Boss, Err("a\nb".into()), false)).unwrap();
+        assert!(!t.leggi() && t.lavoro.is_none() && t.stato == "a b");
+    }
+}

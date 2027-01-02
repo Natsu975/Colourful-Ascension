@@ -19,7 +19,7 @@ STRATI += [(f'V{i}', 'vena', 1) for i in range(520)]        # l'impulso che scor
 STRATI += [('Scritta', 'scrittan', 0), ('ScrittaG', 'scrittag', 0), ('Anello', 'anello', 1)]
 STRATI += [(f'S{i}', 'scintilla', 1) for i in range(64)] + [(f'P{i}', 'sasso', 0) for i in range(24)]
 STRATI += [('NebB0', 'nebbia', 0), ('NebB1', 'nebbia', 0), ('NebB2', 'nebbia', 0)]
-STRATI += [('Velo', 'nero', 0)]      # nero e acceso da subito: copre il titolo del gioco finche' le nostre immagini non ci sono
+STRATI += [('Velo', 'nero', 0)]      # nero, acceso da subito e gia' in mezzo allo schermo: lo copre tutto finche' le nostre immagini non ci sono
 
 class Bit:
     def __init__(s): s.v = []
@@ -48,9 +48,9 @@ def rettangolo(i, x, y):
     for verticale, v in ((0, 2 * x), (1, 2 * y), (0, -2 * x), (1, -2 * y)): f.u(0b11, 2).u(m - 2, 4).u(0, 1).u(verticale, 1).i(v, m)
     return tag(2, struct.pack('<H', i) + b + f.u(0, 6).fine(), True)
 def posa_img(prof, char, m, rgb=None): return tag(70, bytes([2 | 4 | (8 if rgb else 0), 16]) + struct.pack('<HH', prof, char) + m + (colori(256, rgb) if rgb else b''))
-def posa(prof, char, nome, somma=0, alfa=0):
+def posa(prof, char, nome, somma=0, alfa=0, x=0, y=0):
     """uno strato col suo nome, trasparente finche' la mod non lo accende; `somma`: fusione "aggiungi" """
-    return tag(70, bytes([2 | 4 | 8 | 32, 2 if somma else 0]) + struct.pack('<HH', prof, char) + matrice(0, 0) + colori(alfa) + nome.encode() + b'\0' + (b'\x08' if somma else b''))
+    return tag(70, bytes([2 | 4 | 8 | 32, 2 if somma else 0]) + struct.pack('<HH', prof, char) + matrice(x, y) + colori(alfa) + nome.encode() + b'\0' + (b'\x08' if somma else b''))
 
 def leggi(nome): b = open(f'{da}/{nome}', 'rb').read(); return b, 8 + (5 + 4 * (b[8] >> 3) + 7) // 8 + 4
 def etichette(b, p, fine):
@@ -60,17 +60,22 @@ def etichette(b, p, fine):
         d = b[p:p + l]; p += l; yield c, d, b[i0:p]
 def scrivi(nome, b, q, out): g = b[:q] + b''.join(out); g = g[:4] + struct.pack('<I', len(g)) + g[8:]; open(f'{a}/{nome}', 'wb').write(g); return g
 
-# la versione della mod: una riga come quelle del gioco, sotto l'ultima. Il numero lo riscrive la mod (titolo.rs)
+# la versione della mod, sopra quelle del gioco. Il numero lo riscrive la mod (titolo.rs)
 versione = next(r.split('"')[1] for r in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../installatore/Cargo.toml'), encoding='utf-8') if r.startswith('version'))
 b, q = leggi('05_000_title.gfx'); out, fatto = [], 0
 for c, d, intero in etichette(b, q, len(b)):
     i = struct.unpack_from('<H', d)[0] if c in (37, 39) else 0
-    if (c, i) == (37, 58): riga = d; assert d.endswith(b'ONLINEEE\0')
+    if (c, i) == (37, 58): riga = d; assert d.endswith(b'ONLINEEE\0') and d[11:13] == b'\xec\xa1' and d[25:31] == b'\x40\x01\xff\xff\xff\xff'
+    if (c, i) == (39, 51):        # via le due sfumature nere sopra e sotto il menu: sulla pietra si vedono. L'elenco ha gia' la sua maschera
+        dentro = list(etichette(d, 4, len(d))); tenuti = [t for c2, d2, t in dentro if d2 != b'\x06\x06\x00\x2e\x00\x00']; assert len(tenuti) == len(dentro) - 1
+        out.append(tag(39, d[:4] + b''.join(tenuti), True)); continue
     if (c, i) == (39, 62):
-        out.append(tag(37, struct.pack('<H', 900) + riga[2:-9] + f'Colorfull Ascension Ver. {versione}'.encode() + b'\0', True))
+        # sopra le righe del gioco, piu' grande (24 punti invece di 16) e dorata
+        posto = Bit().u(15, 5).i(-40, 15).i(467 * 20, 15).i(-40, 15).i(36 * 20, 15).fine()
+        out.append(tag(37, struct.pack('<H', 900) + posto + riga[11:25] + struct.pack('<H', 24 * 20) + b'\xf0\xd2\x96\xff' + riga[31:-9] + f'Colourfull Ascension Ver. {versione}'.encode() + b'\0', True))
         corpo, messa = [], 0
         for c2, _, intero2 in etichette(d, 4, len(d)):
-            if c2 == 1 and not messa: corpo.append(tag(26, bytes([2 | 4 | 32]) + struct.pack('<HH', 5, 900) + matrice(-232, 85.75) + b'ModVersion\0')); messa = 1
+            if c2 == 1 and not messa: corpo.append(tag(26, bytes([2 | 4 | 32]) + struct.pack('<HH', 5, 900) + matrice(-232, -46) + b'ModVersion\0')); messa = 1
             corpo.append(intero2)
         out.append(tag(39, d[:4] + b''.join(corpo), True)); fatto += messa
     else: out.append(intero)
@@ -82,6 +87,10 @@ for c, d, intero in etichette(b, q, len(b)):
     quadro += c == 1
     # il gioco fa entrare il logo in dissolvenza in due secondi, col titolo vecchio sotto: il nostro c'e' tutto dal primo fotogramma
     if c == 26 and quadro < 60 and struct.unpack_from('<H', d, 1)[0] == 5: continue
+    # il filmato del gioco resta al suo posto ma sempre trasparente: nella dissolvenza d'uscita si vedeva sotto al nostro
+    if c == 26 and struct.unpack_from('<H', d, 1)[0] == 3:
+        if d[0] & 2: assert d.endswith(b'Movie\0'); film = struct.unpack_from('<H', d, 3)[0]; out.append(tag(26, bytes([2 | 4 | 8 | 32]) + struct.pack('<HH', 3, film) + matrice(0, 0) + colori(0) + b'Movie\0')); fatto += 1
+        continue
     if c == 70 and struct.unpack_from('<HH', d, 2) == (5, 1):        # il logo del gioco: al suo posto il contenitore coi nostri strati
         ids = {}; n = 100
         for nome, (_, _, w, h_) in POSTI.items():
@@ -97,10 +106,10 @@ for c, d, intero in etichette(b, q, len(b)):
             w, h_ = POSTI[img][2:]; out.append(sprite(n, posa_img(1, ids['_' + img], matrice(-h_ / 2, w / 2, coricata=True) if img == 'runa' else matrice(-w / 2, -h_ / 2), rgb))); ids[nome] = n; n += 1
         out.append(rettangolo(n, 1000, 580)); out.append(sprite(n + 1, tag(26, bytes([2 | 4]) + struct.pack('<HH', 1, n) + matrice(0, 0)))); ids['nero'] = n + 1; n += 2
         out.append(sprite(n, posa_img(1, 1, d[6:])))                 # il logo di prima, se i nostri non arrivano
-        corpo = posa(1, n, 'Logo', alfa=256) + b''.join(posa(2 + k, ids[img], nome, s, 256 if nome == 'Velo' else 0) for k, (nome, img, s) in enumerate(STRATI))
+        corpo = posa(1, n, 'Logo', alfa=256) + b''.join(posa(2 + k, ids[img], nome, s, *((256, 960, 540) if nome == 'Velo' else ())) for k, (nome, img, s) in enumerate(STRATI))
         out.append(sprite(n + 1, corpo)); out.append(tag(26, bytes([2 | 4 | 32]) + struct.pack('<HH', 5, n + 1) + matrice(0, 0) + b'Intro\0')); fatto += 1
     else: out.append(intero)
-assert fatto == 1, 'logo non trovato'
+assert fatto == 2, 'logo o filmato non trovato'
 g = scrivi('05_001_title_logo.gfx', b, q, out)
 for v, k in (('h', 1), ('l', 2)):
     f = f'01_common_{v}.sblytbnd.dcx'; x, capo = nr.undcx(open(f'{da}/{f}', 'rb').read()); voci = nr.bnd(x); n = 0

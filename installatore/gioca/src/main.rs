@@ -1,8 +1,16 @@
 //! Avvia Elden Ring Nightreign con la mod. Nessun altro programma serve: niente me3.
-//! Senza niente: normale. `--boss`: col pacchetto di boss e armi. `--seamless`: la riserva. `--collegamento`: fa i collegamenti.
+//! Senza niente: la finestra. `--gioca`: parte subito. `--boss`: col pacchetto di boss e armi. `--seamless`: la riserva. `--log`: la console. `--collegamento`: fa i collegamenti.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod archivi;
+mod boss;
+mod disegno;
+mod finestra;
+mod registro;
 mod gioco;
 mod collegamento;
+#[path = "../../src/novita.rs"]
+#[allow(dead_code)]
+mod novita;
 use std::{fs, path::{Path, PathBuf}};
 use windows::{core::{w, HSTRING}, Win32::UI::WindowsAndMessaging::*};
 
@@ -51,12 +59,39 @@ fn messaggio(t: &str, stile: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     unsafe { MessageBoxW(None, &HSTRING::from(t), w!("Colourful Ascension"), stile | MB_SETFOREGROUND) }
 }
 
-fn gioca(d: &Path, modo: Modo) -> Result<(), String> {
+/// Come si parla con chi gioca: con la finestra, o con i messaggi di Windows quando si parte da un collegamento diretto.
+trait Parla {
+    /// Steam e' chiuso. `false`: lascia stare.
+    fn aspetta_steam(&self) -> bool;
+    fn manca_gioco(&self);
+}
+impl Parla for () {
+    fn aspetta_steam(&self) -> bool {
+        messaggio("Steam e' chiuso: lo sto aprendo.\n\nQuando sei entrato premi OK.", MB_OKCANCEL | MB_ICONINFORMATION) == IDOK
+    }
+    fn manca_gioco(&self) {
+        messaggio("Non trovo Elden Ring Nightreign.\n\nPremi OK e indicami il file nightreign.exe: di solito e' nella cartella Game del gioco.", MB_ICONINFORMATION);
+    }
+}
+impl Parla for finestra::Voce {
+    fn aspetta_steam(&self) -> bool {
+        self.stato("Steam è chiuso: lo sto aprendo. Il gioco parte appena sei entrato.");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        !self.fermo()
+    }
+    fn manca_gioco(&self) {
+        self.stato("Non trovo il gioco: indicami nightreign.exe, di solito nella cartella Game.");
+    }
+}
+
+/// `false`: chi gioca ha lasciato stare.
+fn gioca(d: &Path, modo: Modo, parla: &dyn Parla) -> Result<bool, String> {
+    let _ = fs::remove_file(d.join("avvio.log"));
     let exe = match gioco::trova(d) {
         Some(x) => x,
         None => {
-            messaggio("Non trovo Elden Ring Nightreign.\n\nPremi OK e indicami il file nightreign.exe: di solito e' nella cartella Game del gioco.", MB_ICONINFORMATION);
-            let Some(x) = gioco::chiedi() else { return Ok(()) };
+            parla.manca_gioco();
+            let Some(x) = gioco::chiedi() else { return Ok(false) };
             let _ = fs::write(d.join("gioco.txt"), x.display().to_string());
             x
         }
@@ -68,12 +103,12 @@ fn gioca(d: &Path, modo: Modo) -> Result<(), String> {
     if !gioco::steam_pronto() {
         gioco::apri_steam();
         while !gioco::steam_pronto() {
-            if messaggio("Steam e' chiuso: lo sto aprendo.\n\nQuando sei entrato premi OK.", MB_OKCANCEL | MB_ICONINFORMATION) != IDOK {
-                return Ok(());
+            if !parla.aspetta_steam() {
+                return Ok(false);
             }
         }
     }
-    gioco::avvia(&exe, &d.join("skin/dll/avvio.dll"), &testo).map_err(|e| match fs::read_to_string(d.join("avvio.log")).ok().and_then(|t| Some(t.lines().rfind(|r| r.contains("non parte"))?.to_string())) {
+    gioco::avvia(&exe, &d.join("skin/dll/avvio.dll"), &testo).map(|_| true).map_err(|e| match fs::read_to_string(d.join("avvio.log")).ok().and_then(|t| Some(t.lines().rfind(|r| r.contains("non parte"))?.to_string())) {
         Some(r) => format!("{e}\n\n{}", r.trim()),
         None => e,
     })
@@ -83,12 +118,17 @@ fn main() {
     let d: PathBuf = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
     let modo = match std::env::args().nth(1).as_deref() {
         Some("--collegamento") => std::process::exit(!collegamento::fai(&d) as i32),
+        Some("--log") => return registro::mostra(&d),
         Some("--boss") => Modo::Boss,
         Some("--seamless") => Modo::Seamless,
-        _ => Modo::Normale,
+        Some("--gioca") => Modo::Normale,
+        // se la finestra non si apre si gioca lo stesso
+        _ => match finestra::apri(&d) {
+            Ok(()) => return,
+            Err(_) => Modo::Normale,
+        },
     };
-    let _ = fs::remove_file(d.join("avvio.log"));
-    if let Err(e) = gioca(&d, modo) {
+    if let Err(e) = gioca(&d, modo, &()) {
         messaggio(&e, MB_ICONERROR);
         std::process::exit(1);
     }
@@ -97,6 +137,12 @@ fn main() {
 #[cfg(test)]
 mod prove {
     use super::*;
+
+    #[test]
+    fn stessa_versione_dell_installatore() {
+        let v = |p: &str| fs::read_to_string(p).unwrap().lines().find(|r| r.starts_with("version")).unwrap().to_string();
+        assert_eq!(v("Cargo.toml"), v("../Cargo.toml"));
+    }
 
     fn cartella(nome: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("prova-gioca-{nome}-{}", std::process::id()));

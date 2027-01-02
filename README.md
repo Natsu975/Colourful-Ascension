@@ -2,7 +2,7 @@
 
 Mod per **Elden Ring Nightreign**, sul gioco originale. Tutto si usa dentro il gioco. *(Prima si chiamava Daybreak-Qol.)*
 
-Dalla **2.0.0** non serve più Daybreak: boss, armi, effetti e reliquie sono quelli del gioco. Chi vuole restare con Daybreak tenga la 1.17.0. *(La 2.0.2 è stata provata in gioco da soli; la schermata del titolo della 2.0.3 ancora no, e in gruppo nessuna delle due.)*
+Dalla **2.0.0** non serve più Daybreak: boss, armi, effetti e reliquie sono quelli del gioco, e chi vuole può aggiungere quelli di Elden Ring. Chi vuole restare con Daybreak tenga la 1.17.0. *(Provata in gioco da soli; in gruppo ancora no.)*
 
 ![Cinque personaggi con le skin ricolorate](immagini/personaggi.jpg)
 
@@ -27,8 +27,8 @@ Con il selettore aperto:
 ![Selettore di colore aperto](immagini/selettore-colore.jpg)
 
 ### Schermata del titolo
-- **COLORFULL ASCENSION** incisa nella pietra, con la runa che pulsa: parte in bianco e nero e prende colore quando premi un tasto
-- In basso a destra, sotto le versioni del gioco, c'è quella della mod
+- **COLOURFULL ASCENSION** incisa nella pietra, con la runa che pulsa: parte in bianco e nero e prende colore quando premi un tasto
+- In basso a destra, sopra le versioni del gioco, ci sono nome e versione della mod
 
 ### Tavola Rotonda
 - **Statua del drago** nel campo di prova: da lì si parte per una spedizione, come dal tavolo
@@ -89,6 +89,12 @@ Dal menu di pausa, premi **4**.
 
 ![Finestra per modificare una reliquia](immagini/reliquie.jpg)
 
+### Launcher
+- **Gioca**, **Aggiorna** e **Log**: una console che mostra in diretta cosa succede, senza i tuoi dati
+- **Aggiungi boss e armi** *(facoltativo)*: 23 boss e 85 armi di Elden Ring. I file non sono nella mod: il launcher li prepara dalla tua copia di Daybreak 2.1.9 Hotfix-1, una volta sola e in circa un minuto. Dopo Daybreak si può cancellare. Servono 2,5 GB liberi; poi lo stesso pulsante li accende e li spegne
+- Per giocare insieme con quei boss e quelle armi li devono avere accesi tutti
+- Si usa con mouse, rotella, tastiera e controller
+
 ### Altro
 - Installatore da doppio clic, che si aggiorna da solo
 - Salvataggio a parte: quello del gioco non viene toccato
@@ -97,11 +103,11 @@ Dal menu di pausa, premi **4**.
 
 Serve solo il gioco su Steam.
 
-1. Scarica `Colourful.Ascension.zip` dalla pagina **Releases** ed estrai il file.
+1. Scarica `Colourfull.Ascension.zip` dalla pagina **Releases** ed estrai il file.
 2. Chiudi il gioco e fai doppio clic su `Colourful Ascension.exe`.
-3. Gioca dal collegamento **Colourful Ascension** sul desktop.
+3. Apri il collegamento **Colourful Ascension** sul desktop e premi **Gioca**.
 
-La mod va in una cartella `Colourful Ascension` accanto a quella di Daybreak, se ce l'hai, oppure in quella del tuo utente; per metterla altrove trascina una cartella sopra il programma. Il file non è firmato, quindi Windows può mostrare un avviso. Anche l'antivirus può insospettirsi: la mod entra nel gioco mentre si apre. Se non parte, il motivo è scritto in `avvio.log`.
+La mod va in una cartella `Colourful Ascension` accanto a quella di Daybreak, se ce l'hai, oppure in quella del tuo utente; per metterla altrove trascina una cartella sopra il programma. Il file non è firmato, quindi Windows può mostrare un avviso. Anche l'antivirus può insospettirsi: la mod entra nel gioco mentre si apre. Se non parte, premi **Log**: c'è scritto il motivo.
 
 **Per giocare con gli altri** si usa il server di Church Guard. Il suo file non è nostro e non è incluso: scarica [`cl_server_redirector.dll` da Nexus](https://www.nexusmods.com/eldenringnightreign/mods/505) e trascinalo nella finestra dell'installatore quando lo chiede. Se hai già Daybreak lo copia da lì. Senza quel file si gioca da soli. Ci si incontra fra chi ha questa mod.
 
@@ -111,7 +117,7 @@ La mod va in una cartella `Colourful Ascension` accanto a quella di Daybreak, se
 
 **Se vieni da Daybreak:** colori, preset, skin aggiunte e punti dell'arena si copiano da soli. La cartella di Daybreak e la versione vecchia della mod restano come sono.
 
-**Per aggiornare** basta riaprire lo stesso programma a gioco chiuso: se qui c'è una versione nuova la scarica, controlla che il file sia integro, prende il suo posto e la installa.
+**Per aggiornare** premi **Aggiorna** nel launcher, oppure riapri l'installatore a gioco chiuso: se qui c'è una versione nuova la scarica, controlla che il file sia integro, prende il suo posto e la installa.
 
 ## Per toglierla
 
@@ -125,7 +131,7 @@ Il codice è in questo archivio: [COMPILARE.md](COMPILARE.md) spiega come compil
 
 - Se due giocatori usano la stessa skin, i colori possono coincidere
 - Alcune parti possono avere un nome poco preciso o restare del colore originale
-- La 2.0.2 è stata provata in gioco da soli, non ancora in gruppo; la schermata del titolo della 2.0.3 non è ancora stata provata
+- È stata provata in gioco da soli, non ancora in gruppo; il launcher, la schermata del titolo e i boss di Elden Ring sono nuovi e ancora da provare in gioco
 - Non va usata insieme a Daybreak
 - Al Colosseo dell'Arena compare un mostro solo: dei boss in coppia o in gruppo se ne vede uno
 

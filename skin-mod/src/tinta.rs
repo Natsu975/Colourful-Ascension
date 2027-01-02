@@ -757,6 +757,45 @@ mod prove {
             libera();
         }
     }
+    /// Con tutte le palette dell'interfaccia cio' che e' trasparente resta tale, e i bagliori appena visibili non cambiano forza: sugli
+    /// sfondi quasi neri dei caricamenti anche 1 su 255 in piu' disegnava un riquadro attorno all'aquila.
+    #[test]
+    fn vuoto_resta_vuoto() {
+        unsafe {
+            const M: [u32; 2] = [128, 128];
+            let mut dev: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut dev).unwrap();
+            let dev = dev.unwrap();
+            let tex = texture(&dev, M, DXGI_FORMAT_BC7_UNORM);
+            let r = tex.as_raw() as usize;
+            let blocchi: Vec<u8> = (0..M[0] * M[1] / 16).flat_map(|i| {
+                // tre tipi: tutto vuoto, appena visibile, sfumato dal vuoto; azzurri, blu e grigi sempre diversi
+                let (da, a) = [(0, 0), (1 + i / 3 % 4, 1 + i / 3 % 4), (0, 20)][i as usize % 3];
+                let (mut b, mut p) = (64u128, 7);
+                for x in [i * 7 % 60, i * 7 % 60, 20 + i * 11 % 70, 20 + i * 11 % 70, 40 + i * 13 % 88, 40 + i * 13 % 88, da, a] {
+                    b |= (x as u128) << p;
+                    p += 7;
+                }
+                // i 16 passi della sfumatura
+                b |= (0..16u128).fold(0, |v, k| v | k << if k == 0 { 65 } else { 64 + 4 * k });
+                b.to_le_bytes()
+            }).collect();
+            let _tolti = metti_pezzi(r, M, &[[0, 0]], M[0], &[&blocchi]).unwrap();
+            let g = crea_gpu(dev).unwrap();
+            for (nome, a, b) in crate::ui::VARIANTI {
+                for t in [a, b] {
+                    lavora(r, &Lavoro::Interfaccia(Some(t), Ferme::default(), [None; 3], Zone::default())).unwrap();
+                    for (i, (b, prima)) in rileggi(&g, &tex).chunks(16).zip(blocchi.chunks(16)).enumerate() {
+                        let [dopo, prima] = [b, prima].map(|b| leggi_blocco(u128::from_le_bytes(b.try_into().unwrap())));
+                        let scarto = dopo.iter().zip(&prima).map(|(d, p)| d[3].abs_diff(p[3])).max().unwrap();
+                        assert!(scarto <= if i % 3 == 2 { 2 } else { 0 }, "{nome} {t:?}, blocco {i}: {prima:?} -> {dopo:?}");
+                    }
+                }
+            }
+            drop(tex);
+            libera();
+        }
+    }
     /// Gli emblemi stanno nel foglio solo finche' servono: il resto non cambia, e dopo torna tutto com'era.
     #[test]
     fn pezzi_messi_e_tolti() {
@@ -894,6 +933,8 @@ mod prove {
         let Ok(dir) = std::env::var("FOGLI") else { return };
         // SKIN: colori veri con la trasparenza, ricolorati a zone come nel gioco
         let skin = std::env::var("SKIN").is_ok();
+        // VERA: anche i fogli dell'interfaccia con la loro trasparenza, invece che su un fondo grigio
+        let vera = skin || std::env::var("VERA").is_ok();
         let t = crate::colore::da_hex(&std::env::var("TINTA").unwrap_or("#C82020".into())).unwrap();
         const DECODIFICA: &str = "Texture2D<float4> o : register(t0); RWByteAddressBuffer u : register(u0); cbuffer D : register(b0) { uint l, a, vera; };
             [numthreads(8, 8, 1)] void main(uint3 i : SV_DispatchThreadID) { uint2 n = uint2(l, a) / 4; if (i.x >= n.x || i.y >= n.y) return;
@@ -963,7 +1004,7 @@ mod prove {
                         c.SetPipelineState(&pso);
                         c.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
                         c.SetComputeRootUnorderedAccessView(2, buf.GetGPUVirtualAddress());
-                        c.SetComputeRoot32BitConstants(0, 3, [l, a, skin as u32].as_ptr() as _, 0);
+                        c.SetComputeRoot32BitConstants(0, 3, [l, a, vera as u32].as_ptr() as _, 0);
                         c.Dispatch((l / 4).div_ceil(8), (a / 4).div_ceil(8), 1);
                         passa(c, &buf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
                         c.CopyResource(&giu, &buf);

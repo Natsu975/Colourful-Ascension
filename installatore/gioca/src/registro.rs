@@ -126,8 +126,8 @@ pub fn mostra(d: &Path) {
         }
     }
 }
-/// Dal launcher: la apre, o porta avanti quella gia' aperta.
-pub fn apri() -> Result<(), String> {
+/// Dal launcher: la apre con `exe`, o porta avanti quella gia' aperta.
+pub fn apri(exe: &Path) -> Result<(), String> {
     unsafe {
         if let Ok(h) = FindWindowW(PCWSTR::null(), TITOLO) {
             if IsIconic(h).as_bool() {
@@ -137,7 +137,7 @@ pub fn apri() -> Result<(), String> {
             return Ok(());
         }
     }
-    std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--log").spawn()).map(|_| ()).map_err(|e| format!("La console non si apre: {e}"))
+    std::process::Command::new(exe).arg("--log").spawn().map(|_| ()).map_err(|e| format!("La console non si apre: {e}"))
 }
 pub fn chiudi() {
     unsafe {

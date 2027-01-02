@@ -1,8 +1,9 @@
-//! Installatore da doppio clic: mette la mod in una cartella sua, accanto a quella di Daybreak se c'e', col programma che la avvia.
-//! Non tocca il gioco ne' altre mod, e non serve installare altro.
+//! L'exe che si scarica: e' il launcher (gioca/) con la mod dentro. Il suo pulsante «Installa» la mette in una cartella sua, accanto a
+//! quella di Daybreak se c'e', e poi diventa «Gioca». Non tocca il gioco ne' altre mod, e non serve installare altro.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 mod apri;
-mod novita;
-use std::{collections::BTreeSet, fs, io::{self, Write}, path::{Path, PathBuf}};
+use gioca::{novita, Domanda, Icona, Pacchetto, Voce};
+use std::{collections::BTreeSet, fs, io, path::{Path, PathBuf}};
 
 /// (dove, dati, si sostituisce se c'e' gia'). Le .dll, il .dat, il .bin e l'.exe sono compressi da build.rs.
 const FILE: [(&str, &[u8], bool); 13] = [
@@ -78,7 +79,10 @@ const SALTO: [(&str, &[u8]); 43] = [
     ("skin/mod/event/m12_00_00_00.emevd.dcx", include_bytes!("../dati/salto/m12_00_00_00.emevd.dcx")),
 ];
 /// Server di Church Guard (https://www.nexusmods.com/eldenringnightreign/mods/505): il suo file non e' nostro, quindi non e' qui dentro.
-const GIOCA: &str = "Colourful Ascension.exe";
+const GIOCA: &str = gioca::PROGRAMMA;
+/// Di che versione e' la mod installata.
+const VERSIONE: &str = "skin/dll/versione.txt";
+const LIBRERIA: &str = "skin/dll/skin_personalizzate.dll";
 /// Il nome fino alla 2.0.2.
 const GIOCA_PRIMA: &str = "Gioca.exe";
 const SERVER: &str = "server/cl_server_redirector.dll";
@@ -99,7 +103,7 @@ Si apre il launcher: Gioca, Aggiorna, Aggiungi boss e armi, Log. Si usa con mous
 Avvia con Seamless.bat e' la riserva, se il server va giu': serve Seamless Co-op, con la cartella SeamlessCoop dentro \"seamless\".
 
 - Serve solo il gioco su Steam.
-- Per giocare con gli altri serve il file di Church Guard, cl_server_redirector.dll, in \"server\":
+- Per giocare con gli altri serve il file di Church Guard, cl_server_redirector.dll. Lo chiede \"Installa\"; per metterlo dopo, copialo in \"server\":
   https://www.nexusmods.com/eldenringnightreign/mods/505
   Senza, si gioca da soli.
 - \"Aggiungi boss e armi\" mette i boss e le armi di Elden Ring. I file li prende dalla tua copia di Daybreak 2.1.9 Hotfix-1,
@@ -157,10 +161,10 @@ fn dai_collegamenti() -> BTreeSet<PathBuf> {
     }
     r
 }
-fn nei_dischi() -> BTreeSet<PathBuf> {
+fn nei_dischi(basta: &dyn Fn() -> bool) -> BTreeSet<PathBuf> {
     let mut da: Vec<(PathBuf, u32)> = ('C'..='Z').map(|c| (PathBuf::from(format!("{c}:\\")), 0)).collect();
     let mut r = BTreeSet::new();
-    while let Some((d, n)) = da.pop() {
+    while let Some((d, n)) = da.pop().filter(|_| !basta()) {
         if e_daybreak(&d) {
             r.insert(d);
             continue;
@@ -198,7 +202,7 @@ fn porta(da: &Path, a: &Path) -> io::Result<usize> {
     }
     Ok(n)
 }
-/// L'installatore ha lo stesso nome del programma: se e' stato messo proprio nella cartella della mod, si sposta e gli lascia il posto.
+/// Questo exe ha lo stesso nome del programma: se e' stato messo proprio nella cartella della mod, si sposta e gli lascia il posto.
 fn fatti_da_parte(p: &Path) {
     let vero = |x: &Path| x.canonicalize().ok();
     if let (Some(io), Some(li)) = (std::env::current_exe().ok().as_deref().and_then(vero), vero(p)) {
@@ -216,19 +220,27 @@ fn via_dal_posto(p: &Path) {
         let _ = fs::remove_file(&prima);
     }
 }
-/// Mette tutto nella cartella. `true`: c'e' anche il server.
-fn installa(d: &Path) -> Result<bool, String> {
-    let male = |p: &Path, e: io::Error| format!("non riesco a scrivere {}: {e}", p.display());
+/// Mette tutto nella cartella. `true`: c'e' anche il server. `avanti`: quanto e' fatto, da 0 a 1.
+fn installa(d: &Path, avanti: &mut dyn FnMut(f32)) -> Result<bool, String> {
+    let male = |p: &Path, e: io::Error| format!("Non riesco a scrivere {}: {e}. Se il gioco è aperto chiudilo e riprova.", p.display());
     let metti = |dove: &str, dati: &[u8]| {
         let p = d.join(dove);
         scrivi(&p, dati).map_err(|e| male(&p, e))
     };
     fatti_da_parte(&d.join(GIOCA));
+    // finche' non e' tutto al suo posto la mod non e' di nessuna versione
+    let _ = fs::remove_file(d.join(VERSIONE));
+    let tutto: usize = FILE.iter().map(|x| x.1.len()).chain(SALTO.iter().map(|x| x.1.len())).sum();
+    let mut messi = 0;
+    let mut passo = |n: usize| {
+        messi += n;
+        avanti(messi as f32 / tutto as f32);
+    };
     // prima la libreria: se il gioco e' aperto ci si ferma qui
     for (dove, dati, sopra) in FILE {
         if sopra || !d.join(dove).exists() {
             if [".dll", ".dat", ".bin"].iter().any(|x| dove.ends_with(x)) || dove == GIOCA {
-                let dati = apri::apri(dati).ok_or("questo installatore e' rovinato: riscaricalo")?;
+                let dati = apri::apri(dati).ok_or("Questo file è rovinato: riscaricalo.")?;
                 if dove == GIOCA {
                     via_dal_posto(&d.join(dove));
                 }
@@ -237,9 +249,11 @@ fn installa(d: &Path) -> Result<bool, String> {
                 metti(dove, dati)?;
             }
         }
+        passo(dati.len());
     }
     for (dove, dati) in SALTO {
         metti(dove, dati)?;
+        passo(dati.len());
     }
     let server = d.join(SERVER).is_file();
     let testo = |t: &str| t.replace('\n', "\r\n").into_bytes();
@@ -252,6 +266,7 @@ fn installa(d: &Path) -> Result<bool, String> {
     }
     togli_vecchi(d);
     let _ = fs::remove_file(d.join(GIOCA_PRIMA));
+    metti(VERSIONE, novita::QUESTA.as_bytes())?;
     Ok(server)
 }
 /// Cartelle dei salvataggi del gioco, una per account, dove il nostro non c'e' ancora e quello del gioco si'.
@@ -262,16 +277,6 @@ fn senza_salvataggio(nightreign: &Path) -> Vec<PathBuf> {
 fn collegamento(d: &Path) -> bool {
     std::process::Command::new(d.join(GIOCA)).arg("--collegamento").status().is_ok_and(|r| r.success())
 }
-fn chiedi(t: &str) -> String {
-    print!("{t}");
-    let _ = io::stdout().flush();
-    let mut s = String::new();
-    let _ = io::stdin().read_line(&mut s);
-    s.trim().trim_matches('"').to_string()
-}
-fn si(t: &str) -> bool {
-    !chiedi(t).to_lowercase().starts_with('n')
-}
 /// Dove si ricorda l'ultima installazione, per aggiornarla al suo posto.
 fn ricordo() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Colourful Ascension/cartella.txt")
@@ -279,100 +284,129 @@ fn ricordo() -> PathBuf {
 /// Quella data; se no quella di prima (`note`); se no accanto a Daybreak; se no nella cartella dell'utente, che e' l'ultima di `note`.
 fn dove(arg: Option<&Path>, note: &[PathBuf], daybreak: Option<&Path>) -> PathBuf {
     arg.filter(|p| p.is_dir() && !e_daybreak(p)).map(Path::to_path_buf)
-        .or_else(|| note.iter().find(|p| p.join("skin/dll/skin_personalizzate.dll").is_file()).cloned())
+        .or_else(|| note.iter().find(|p| p.join(LIBRERIA).is_file()).cloned())
         .or_else(|| daybreak.and_then(Path::parent).map(|p| p.join("Colourful Ascension")))
         .unwrap_or_else(|| note.last().cloned().unwrap_or_default())
 }
 /// Le cartelle di Daybreak, quella usata per ultima davanti: dai collegamenti, o guardando nei dischi.
-fn cerca_daybreak(arg: Option<&Path>) -> Vec<PathBuf> {
-    println!("Cerco la cartella di Daybreak: la mod va li' accanto, e da li' prendo il file del server e i tuoi colori...");
-    let mut v: Vec<PathBuf> = arg.filter(|p| e_daybreak(p)).map(Path::to_path_buf).into_iter().chain(dai_collegamenti()).collect();
-    if v.is_empty() {
-        println!("Non e' nei collegamenti: guardo nei dischi, puo' volerci un minuto...");
-        v = nei_dischi().into_iter().collect();
+fn cerca_daybreak(arg: Option<&Path>, v: &Voce) -> Vec<PathBuf> {
+    v.stato("Cerco se hai già Daybreak, per tenere i tuoi colori…");
+    let mut r: Vec<PathBuf> = arg.filter(|p| e_daybreak(p)).map(Path::to_path_buf).into_iter().chain(dai_collegamenti()).collect();
+    if r.is_empty() {
+        v.stato("Cerco nei dischi se hai già Daybreak: può volerci un minuto…");
+        r = nei_dischi(&|| v.fermo()).into_iter().collect();
     }
     let usata = |p: &PathBuf| fs::metadata(p.join("Italiano e reliquie/skin/dll/skin_colori.txt")).and_then(|m| m.modified()).ok();
-    v.sort_by_key(|p| std::cmp::Reverse(usata(p)));
-    v
+    r.sort_by_key(|p| std::cmp::Reverse(usata(p)));
+    r
 }
-/// La prima volta: il file del server e le cose di prima si prendono da Daybreak, se c'e'; se no il file lo si chiede.
-fn prima_volta(d: &Path, v: &[PathBuf]) {
-    if let Some(da) = v.first() {
-        println!("Trovata la cartella di Daybreak (non la cambio): {}", da.display());
-        match porta(da, d) {
-            Ok(n) => println!("Portati {n} file tuoi: colori, preset, skin aggiunte e punti dell'arena."),
-            Err(e) => println!("Non ho potuto portare tutti i tuoi colori: {e}"),
+const NEXUS: &str = "https://www.nexusmods.com/eldenringnightreign/mods/505";
+/// Il file del server dentro quello che uno ha scelto: lui, o l'archivio in cui lo si scarica.
+fn server_da(p: &Path) -> Option<Vec<u8>> {
+    let giusto = |p: &Path| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("cl_server_redirector.dll"));
+    if giusto(p) {
+        return fs::read(p).ok();
+    }
+    let d = std::env::temp_dir().join(format!("colourful-ascension-server-{}", std::process::id()));
+    fs::create_dir_all(&d).ok()?;
+    let _ = novita::di_windows("tar.exe").arg("-xf").arg(p).arg("-C").arg(&d).status();
+    let (mut da, mut r) = (vec![d.clone()], None);
+    while let Some(x) = da.pop() {
+        for x in fs::read_dir(x).into_iter().flatten().flatten() {
+            match x.file_type() {
+                Ok(t) if t.is_dir() => da.push(x.path()),
+                Ok(t) if t.is_file() && giusto(&x.path()) => r = fs::read(x.path()).ok(),
+                _ => {}
+            }
         }
     }
-    let mut da = v.first().map(|p| p.join("dll/ServerRedirector/cl_server_redirector.dll"));
-    if da.is_none() {
-        println!("\nPer giocare con gli altri serve il file cl_server_redirector.dll di Church Guard:\nhttps://www.nexusmods.com/eldenringnightreign/mods/505");
-        let t = chiedi("Trascinalo qui e premi Invio, oppure solo Invio per giocare da soli: ");
-        da = Some(PathBuf::from(t)).filter(|p| p.is_file() && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("cl_server_redirector.dll")));
-    }
-    if let Some(Err(e)) = da.map(|p| fs::read(p).and_then(|t| scrivi(&d.join(SERVER), &t))) {
-        println!("Non ho potuto copiare il file del server: {e}");
+    let _ = fs::remove_dir_all(d);
+    r
+}
+/// Il file del server e' di un altro autore: chi vuole giocare con gli altri lo scarica e lo sceglie qui.
+fn chiedi_server(v: &Voce) -> Option<Vec<u8>> {
+    let mut testo = "Serve il file del server di Church Guard, che non è nella mod: scaricalo dalla sua pagina su Nexus e sceglilo qui. Va bene anche lo zip così com'è.\n\nSenza si gioca da soli, e si può aggiungere dopo.";
+    loop {
+        v.stato("Rispondi alla domanda per continuare.");
+        let d = Domanda { titolo: "Vuoi giocare con gli altri?", testo, scelte: vec![(Icona::Piu, "Scegli il file"), (Icona::Scarica, "Apri la pagina"), (Icona::Gioca, "Gioco da solo")] };
+        match v.chiedi(d)? {
+            0 => if let Some(p) = v.scegli_file("Il file del server di Church Guard", "*.dll;*.zip;*.7z;*.rar") {
+                if let Some(t) = server_da(&p) {
+                    return Some(t);
+                }
+                testo = "In quel file non c'è cl_server_redirector.dll.\n\nScarica quello di Church Guard dalla sua pagina su Nexus e sceglilo qui, oppure gioca da solo: si può aggiungere dopo.";
+            },
+            1 => gioca::apri_pagina(NEXUS),
+            _ => return None,
+        }
     }
 }
-fn salvataggi() {
-    let v = senza_salvataggio(&PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Nightreign"));
-    if v.is_empty() || !si("\nLa mod usa un salvataggio a parte. Vuoi partire da una copia di quello del gioco originale?\nInvio per si', N per cominciare da zero: ") {
-        return;
+fn nightreign() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Nightreign")
+}
+/// La mod dentro questo exe. `arg`: la cartella data da chi lo avvia, di solito il launcher che si aggiorna.
+struct Mod {
+    arg: Option<PathBuf>,
+}
+impl Mod {
+    fn note() -> Vec<PathBuf> {
+        let casa = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into())).join("Colourful Ascension");
+        fs::read_to_string(ricordo()).ok().map(|t| PathBuf::from(t.trim())).into_iter().chain([casa]).collect()
     }
-    for p in v {
-        // si copia e basta: l'originale resta dov'e'
-        match fs::read(p.join("NR0000.sl2")).and_then(|t| scrivi(&p.join(SALVATAGGIO), &t)) {
-            Ok(()) => println!("Copiato."),
-            Err(e) => println!("Non ci sono riuscito: {e}"),
+}
+impl Pacchetto for Mod {
+    fn cartella(&self) -> PathBuf {
+        dove(self.arg.as_deref(), &Self::note(), None)
+    }
+    fn pronta(&self, d: &Path) -> bool {
+        fs::read_to_string(d.join(VERSIONE)).is_ok_and(|t| t.trim() == novita::QUESTA) && FILE.iter().map(|x| x.0).chain(SALTO.iter().map(|x| x.0)).all(|f| d.join(f).is_file())
+    }
+    fn installa(&self, v: &Voce, subito: bool) -> Result<(PathBuf, String), String> {
+        let (arg, note) = (self.arg.as_deref(), Self::note());
+        let gia = dove(arg, &note, None);
+        // chi aggiorna ha gia' risposto la prima volta; col server al suo posto non serve cercare niente
+        let chiede = !(subito && gia.join(LIBRERIA).is_file());
+        let day = if gia.join(SERVER).is_file() || !chiede { vec![] } else { cerca_daybreak(arg, v) };
+        let d = dove(arg, &note, day.first().map(PathBuf::as_path));
+        let (mut copia, mut resto) = (vec![], "");
+        if chiede && !d.join(SERVER).is_file() {
+            if day.first().is_some_and(|da| porta(da, &d).is_err()) {
+                resto = " Non ho potuto portare tutti i tuoi colori.";
+            }
+            let t = match day.first() {
+                Some(da) => fs::read(da.join("dll/ServerRedirector/cl_server_redirector.dll")).ok(),
+                None => chiedi_server(v),
+            };
+            if let Some(t) = t {
+                scrivi(&d.join(SERVER), &t).map_err(|e| format!("Non riesco a scrivere il file del server: {e}"))?;
+            }
         }
+        if chiede && !v.fermo() {
+            copia = senza_salvataggio(&nightreign());
+            let d = Domanda { titolo: "Da dove vuoi partire?", testo: "La mod usa un salvataggio a parte: quello del gioco originale non viene toccato.\n\nPuoi partire da una copia dei tuoi progressi, o ricominciare da zero.", scelte: vec![(Icona::Si, "Copia i miei progressi"), (Icona::Aggiorna, "Comincio da zero")] };
+            if !copia.is_empty() && v.chiedi(d) != Some(0) {
+                copia.clear();
+            }
+        }
+        if v.fermo() {
+            return Err("Fermata: non ho installato niente.".into());
+        }
+        let server = installa(&d, &mut v.percento("Installo…"))?;
+        let _ = scrivi(&ricordo(), d.to_string_lossy().as_bytes());
+        for p in copia {
+            // si copia e basta: l'originale resta dov'e'
+            if fs::read(p.join("NR0000.sl2")).and_then(|t| scrivi(&p.join(SALVATAGGIO), &t)).is_err() {
+                resto = " Non ho potuto copiare i tuoi progressi.";
+            }
+        }
+        let icona = if collegamento(&d) { "Fatto: premi «Gioca». C'è anche l'icona sul desktop.".into() } else { format!("Fatto: premi «Gioca». L'icona sul desktop non riesco a farla: la mod è in {}.", d.display()) };
+        Ok((d, icona + if server { "" } else { " Senza il file del server si gioca da soli." } + resto))
     }
 }
 fn main() {
-    println!("COLOURFUL ASCENSION {}\nSkin, reliquie e arena per Elden Ring Nightreign\n{}\n", novita::QUESTA, novita::SITO);
-    let (fatto, arg): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|a| a == novita::FATTO);
-    let arg = arg.into_iter().next();
-    novita::pulisci();
-    if fatto.is_empty() && novita::cerca(arg.as_deref()) {
-        return;
-    }
-    let arg = arg.as_deref().map(Path::new);
-    let casa = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into())).join("Colourful Ascension");
-    let note: Vec<PathBuf> = fs::read_to_string(ricordo()).ok().map(|t| PathBuf::from(t.trim())).into_iter().chain([casa]).collect();
-    // se si sa gia' dove va e il server c'e', non si cerca niente
-    let gia = dove(arg, &note, None);
-    let v = if gia.join(SERVER).is_file() { vec![] } else { cerca_daybreak(arg) };
-    let d = dove(arg, &note, v.first().map(PathBuf::as_path));
-    println!("Cartella: {}", d.display());
-    if !d.join(SERVER).is_file() {
-        prima_volta(&d, &v);
-    }
-    loop {
-        match installa(&d) {
-            Ok(server) => {
-                let _ = scrivi(&ricordo(), d.to_string_lossy().as_bytes());
-                // prima delle domande: chi chiude la finestra qui ha gia' tutto
-                if collegamento(&d) {
-                    println!("\nFATTO. Per giocare: il collegamento \"Colourful Ascension\" sul desktop.");
-                } else {
-                    println!("\nFATTO, ma Windows non mi fa creare il collegamento. Ti apro la cartella: per giocare c'e' Colourful Ascension.exe.");
-                    let _ = std::process::Command::new("explorer").arg(&d).spawn();
-                }
-                if !server {
-                    println!("Senza il file del server si gioca da soli. Come metterlo e' scritto in LEGGIMI.txt.");
-                }
-                println!("\nNel gioco: specchio > Cambia aspetto > 2 per i colori, F6 (RT con il controller) nel menu delle reliquie per modificarle.");
-                salvataggi();
-                break;
-            }
-            Err(e) => {
-                println!("\nNon ci sono riuscito: {e}");
-                if !chiedi("Se il gioco e' aperto chiudilo. Invio per riprovare, N per uscire: ").is_empty() {
-                    break;
-                }
-            }
-        }
-    }
-    chiedi("\nPremi Invio per chiudere.");
+    let (fatto, arg): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
+    let m = Mod { arg: arg.into_iter().next().map(PathBuf::from) };
+    gioca::pacchetto(Box::leak(Box::new(m)), fatto.iter().any(|a| a == novita::FATTO));
 }
 
 #[cfg(test)]
@@ -399,8 +433,16 @@ mod prove {
     #[test]
     fn installazione() {
         let (d, day) = (cartella("nuova"), cartella("daybreak"));
-        // senza server si resta da soli
-        assert!(!installa(&d).unwrap());
+        // senza server si resta da soli, e si sa sempre a che punto e'
+        let (m, mut visti) = (Mod { arg: None }, vec![]);
+        assert!(!m.pronta(&d) && !installa(&d, &mut |q| visti.push(q)).unwrap() && m.pronta(&d));
+        assert!(visti.len() == FILE.len() + SALTO.len() && visti.windows(2).all(|x| x[0] <= x[1]) && visti.last() == Some(&1.));
+        // se manca un pezzo, o e' di un'altra versione, si installa di nuovo
+        fs::rename(d.join(LIBRERIA), d.join("via")).unwrap();
+        assert!(!m.pronta(&d));
+        fs::rename(d.join("via"), d.join(LIBRERIA)).unwrap();
+        fs::write(d.join(VERSIONE), "2.0.3").unwrap();
+        assert!(!m.pronta(&d));
         for (dove, _, _) in FILE {
             let vero = Path::new("dati").join(if dove == GIOCA { "gioca.exe".as_ref() } else { Path::new(dove).file_name().unwrap() });
             assert!(fs::read(d.join(dove)).unwrap() == [vero.clone(), Path::new("dati/intro").join(vero.file_name().unwrap()), Path::new("../arena").join(vero.file_name().unwrap())].iter().find_map(|p| fs::read(p).ok()).unwrap(), "{dove}");
@@ -410,11 +452,11 @@ mod prove {
         let mut aperto = std::process::Command::new(d.join(GIOCA)).args(["aspetta_un_po", "--ignored"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(400));
         assert!(fs::write(d.join(GIOCA), b"x").is_err() && aperto.try_wait().unwrap().is_none());
-        installa(&d).unwrap();
+        installa(&d, &mut |_| ()).unwrap();
         assert!(fs::read(d.join(GIOCA)).unwrap() == fs::read("dati/gioca.exe").unwrap());
         aperto.kill().unwrap();
         aperto.wait().unwrap();
-        installa(&d).unwrap();
+        installa(&d, &mut |_| ()).unwrap();
         assert!(!d.join("Colourful Ascension.prima").exists());
         assert!(SALTO.iter().all(|(dove, dati)| fs::read(d.join(dove)).unwrap() == *dati));
         // le cose fatte con la versione di prima arrivano, e quelle che ci sono gia' restano
@@ -431,7 +473,7 @@ mod prove {
             scrivi(&d.join(f), x.as_bytes()).unwrap();
         }
         scrivi(&d.join(GIOCA_PRIMA), b"vecchio").unwrap();
-        assert!(installa(&d).unwrap());
+        assert!(installa(&d, &mut |_| ()).unwrap());
         assert!(!d.join(GIOCA_PRIMA).exists() && d.join(GIOCA).is_file());
         assert!(!d.join("Colourful Ascension.me3").exists() && !d.join("Avvia.bat").exists() && d.join("Colourful Ascension + Seamless.me3").exists());
         assert!(fs::read(d.join("server/cl_server_redirector.ini")).unwrap() == b"mio" && fs::read(d.join("skin/dll/skin_colori.txt")).unwrap() == b"colori");
@@ -447,6 +489,18 @@ mod prove {
         // si propone solo a chi ha quello del gioco e non ha ancora il nostro
         assert_eq!(senza_salvataggio(&d), [d.join("1")]);
         assert!(senza_salvataggio(&d.join("non c'e'")).is_empty());
+        fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn file_del_server() {
+        let d = cartella("server");
+        scrivi(&d.join("dentro/mod/CL_server_redirector.dll"), b"vero").unwrap();
+        scrivi(&d.join("dentro/altro.dll"), b"no").unwrap();
+        let zip = d.join("scaricato è.zip");
+        assert!(novita::di_windows("tar.exe").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(d.join("dentro")).arg(".").status().unwrap().success());
+        assert_eq!(server_da(&zip).unwrap(), b"vero");
+        assert_eq!(server_da(&d.join("dentro/mod/CL_server_redirector.dll")).unwrap(), b"vero");
+        assert!(server_da(&d.join("dentro/altro.dll")).is_none() && server_da(&d.join("manca.zip")).is_none());
         fs::remove_dir_all(d).unwrap();
     }
     #[test]

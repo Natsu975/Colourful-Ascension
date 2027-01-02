@@ -19,6 +19,8 @@ pub enum Cosa {
     /// i passaggi per aggiungere boss e armi, e il pulsante che li chiude
     Aiuto,
     Capito,
+    /// una risposta a una domanda: quale, e quante sono
+    Scelta(u8, u8),
 }
 use Cosa::*;
 pub const TUTTI: [Cosa; 8] = [Gioca, Aggiorna, Boss, Aiuto, Log, Riduci, Ingrandisci, Chiudi];
@@ -52,7 +54,7 @@ pub struct Vista {
     pub scelto: Option<Cosa>,
     pub aggiorna: (Icona, String),
     pub boss: (Icona, String),
-    pub gioca: String,
+    pub gioca: (Icona, String),
     pub spenti: [bool; 3],
     pub stato: String,
     pub fatto: Option<f32>,
@@ -60,6 +62,14 @@ pub struct Vista {
     /// i passaggi per aggiungere boss e armi sono aperti
     pub aiuto: bool,
     pub liquido: Option<Liquido>,
+    pub domanda: Option<std::sync::Arc<Domanda>>,
+}
+/// Una domanda a chi gioca: compare sopra a tutto e aspetta la risposta.
+pub struct Domanda {
+    pub titolo: &'static str,
+    pub testo: &'static str,
+    /// la prima e' quella consigliata
+    pub scelte: Vec<(Icona, &'static str)>,
 }
 
 pub fn r(x: f32, y: f32, l: f32, a: f32) -> D2D_RECT_F {
@@ -81,6 +91,10 @@ pub fn posto(q: Cosa, l: f32, a: f32) -> D2D_RECT_F {
         Chiudi => r(l - 36. - 44., 15.5, 44., 44.),
         Log => r(l - 36. - 76., a - 48., 76., 34.),
         Aiuto => r(l / 2. - 128., y + 148., 256., 38.),
+        Scelta(i, n) => {
+            let (p, largo) = (foglio_domanda(l, a), (520. - 14. * (n as f32 - 1.)) / n as f32);
+            r(p.left + 40. + (largo + 14.) * i as f32, p.bottom - 74., largo, 46.)
+        }
         Capito => { let p = foglio(l, a); r(l / 2. - 90., p.bottom - 72., 180., 46.) }
     }
 }
@@ -95,6 +109,10 @@ fn cima(l: f32, a: f32) -> (f32, D2D_RECT_F, f32, f32) {
     let tutto = 250. + 14. + alto + 18. + 20. + 34. + 186.;
     let y = 76. + ((a - 76. - 61.) - tutto) / 2.;
     (y, r((l - largo) / 2., y + 264., largo, alto), y + 264. + alto + 18., y + tutto - 186.)
+}
+
+pub fn foglio_domanda(l: f32, a: f32) -> D2D_RECT_F {
+    r(l / 2. - 300., (a - 300.) / 2., 600., 300.)
 }
 
 enum P {
@@ -169,6 +187,7 @@ struct Stile {
     spazio: f32,
     titoli: bool,
 }
+const NORMALE: Stile = Stile { grande: 14.5, peso: DWRITE_FONT_WEIGHT_NORMAL, spazio: 0., titoli: false };
 impl Quadro<'_> {
     fn pieno(&self, col: u32) -> Result<ID2D1SolidColorBrush> {
         unsafe { self.t.CreateSolidColorBrush(&c(col), None) }
@@ -310,7 +329,7 @@ impl Quadro<'_> {
     }
     fn pulsante(&self, q: Cosa, i: Icona, t: &str, spento: bool) -> Result<()> {
         let p = posto(q, self.l, self.a);
-        let (oro, su) = (matches!(q, Gioca | Capito), self.v.sopra == Some(q) && !spento);
+        let (oro, su) = (matches!(q, Gioca | Capito | Scelta(0, _)), self.v.sopra == Some(q) && !spento);
         for (k, a) in [(3., 0x0000_0018), (2., 0x0000_0022), (1., 0x0000_0026)] {
             unsafe { self.t.FillRoundedRectangle(&Self::tondo(D2D_RECT_F { top: p.top + 4., bottom: p.bottom + 4., ..p }, -2. * k, 10. + 2. * k), &self.pieno(a)?) };
         }
@@ -332,16 +351,23 @@ impl Quadro<'_> {
         let (l, lt, at) = self.testo(t, Stile { grande: if oro { 16. } else { 13.5 }, peso: DWRITE_FONT_WEIGHT_BOLD, spazio: 0.2, titoli: false }, 400.)?;
         let x = (p.left + p.right - lt - 30.) / 2.;
         let y = (p.top + p.bottom) / 2.;
-        self.icona(i, x, y - 10., col)?;
-        self.scrivi(&l, x + 30., y - at / 2., col)?;
+        // sull'oro la scritta e' scura, e chiara dove arriva il liquido
+        let pelo = pieno.filter(|x| oro && x.forte > 0.5).map_or(p.bottom, |x| p.bottom - (p.bottom - p.top) * x.quanto);
+        for (da, a, col) in [(p.top, pelo, col), (pelo, p.bottom, 0xf7eacbff)] {
+            if a > da {
+                unsafe { self.t.PushAxisAlignedClip(&D2D_RECT_F { top: da, bottom: a, ..p }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+                let fatto = self.icona(i, x, y - 10., col).and_then(|_| self.scrivi(&l, x + 30., y - at / 2., col));
+                unsafe { self.t.PopAxisAlignedClip() };
+                fatto?;
+            }
+        }
         if self.v.scelto == Some(q) {
             self.bordo(p, -5., 15., 2., 0xfff0ceff)?;
         }
         Ok(())
     }
-    /// Boss e armi non viaggiano con la mod: qui c'e' scritto cosa deve fare chi li vuole.
-    fn passi(&self, raggio: f32) -> Result<()> {
-        let p = foglio(self.l, self.a);
+    /// Un riquadro sopra a tutto, col suo titolo. Torna da dove si scrive e quanto e' largo.
+    fn riquadro(&self, p: D2D_RECT_F, raggio: f32, titolo: &str) -> Result<(f32, f32)> {
         let (x, largo) = (p.left + 40., p.right - p.left - 80.);
         unsafe {
             self.t.FillRoundedRectangle(&Self::tondo(r(0., 0., self.l, self.a), 0., raggio), &self.pieno(0x0a0806b8)?);
@@ -349,9 +375,26 @@ impl Quadro<'_> {
         }
         self.bordo(p, 0.5, 15.5, 1., 0xa58956ff)?;
         self.bordo(p, 6.5, 10., 1., 0xd1b47b30)?;
-        let normale = Stile { grande: 14.5, peso: DWRITE_FONT_WEIGHT_NORMAL, spazio: 0., titoli: false };
-        let (s, ..) = self.testo("Boss e armi di Elden Ring", Stile { grande: 22., peso: DWRITE_FONT_WEIGHT_SEMI_BOLD, spazio: 0.4, titoli: true }, largo)?;
+        let (s, ..) = self.testo(titolo, Stile { grande: 22., peso: DWRITE_FONT_WEIGHT_SEMI_BOLD, spazio: 0.4, titoli: true }, largo)?;
         self.scrivi(&s, x, p.top + 28., 0xf3e3c1ff)?;
+        Ok((x, largo))
+    }
+    fn chiede(&self, raggio: f32, d: &Domanda) -> Result<()> {
+        let p = foglio_domanda(self.l, self.a);
+        let (x, largo) = self.riquadro(p, raggio, d.titolo)?;
+        let (s, ..) = self.testo(d.testo, NORMALE, largo)?;
+        self.scrivi(&s, x, p.top + 76., 0xf0e1c3ff)?;
+        self.linea(x, p.bottom - 100., largo, &self.pieno(0xd1b47b38)?.cast()?);
+        for (i, (icona, t)) in d.scelte.iter().enumerate() {
+            self.pulsante(Scelta(i as u8, d.scelte.len() as u8), *icona, t, false)?;
+        }
+        Ok(())
+    }
+    /// Boss e armi non viaggiano con la mod: qui c'e' scritto cosa deve fare chi li vuole.
+    fn passi(&self, raggio: f32) -> Result<()> {
+        let p = foglio(self.l, self.a);
+        let (x, largo) = self.riquadro(p, raggio, "Boss e armi di Elden Ring")?;
+        let normale = NORMALE;
         let (s, ..) = self.testo("Non sono dentro la mod: li aggiungi tu, una volta sola.", normale, largo)?;
         self.scrivi(&s, x, p.top + 62., 0xebcf99ff)?;
         let riga: ID2D1Brush = self.pieno(0xd1b47b38)?.cast()?;
@@ -427,7 +470,7 @@ impl Quadro<'_> {
         self.linea(sx - 72., scritta + 10., 72., &self.sfuma((sx - 72., 0.), (sx, 0.), &[(0., 0xbc9b6200), (1., 0xbc9b62ff)])?.cast()?);
         self.linea(dx, scritta + 10., 72., &self.sfuma((dx, 0.), (dx + 72., 0.), &[(0., 0xbc9b62ff), (1., 0xbc9b6200)])?.cast()?);
         let [g, n, m] = self.v.spenti;
-        self.pulsante(Gioca, Icona::Gioca, &self.v.gioca, g)?;
+        self.pulsante(Gioca, self.v.gioca.0, &self.v.gioca.1, g)?;
         self.pulsante(Aggiorna, self.v.aggiorna.0, &self.v.aggiorna.1, n)?;
         self.pulsante(Boss, self.v.boss.0, &self.v.boss.1, m)?;
         let (p, su) = (posto(Aiuto, l, a), self.v.sopra == Some(Aiuto));
@@ -477,6 +520,10 @@ impl Quadro<'_> {
             t.SetTransform(&Matrix3x2 { M11: k, M12: 0., M21: 0., M22: k, M31: 0., M32: 0. });
         }
         self.scrivi(&s.0, 52., a - 31. - s.2 / 2., 0xf0e1c3ff)?;
-        if self.v.aiuto { self.passi(raggio) } else { Ok(()) }
+        match &self.v.domanda {
+            Some(d) => self.chiede(raggio, d),
+            None if self.v.aiuto => self.passi(raggio),
+            None => Ok(()),
+        }
     }
 }

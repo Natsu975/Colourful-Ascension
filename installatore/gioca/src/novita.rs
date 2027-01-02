@@ -1,14 +1,14 @@
-//! Aggiornamento da solo: guarda l'ultima versione su GitHub e, se e' piu' nuova di questa, la scarica,
-//! le lascia il posto di questo exe e la avvia. Alla fine non restano zip ne' file vecchi.
+//! Aggiornamento: guarda l'ultima versione su GitHub e, se e' piu' nuova di questa, la scarica per il launcher, che la avvia.
+//! Alla volta dopo non restano zip ne' file vecchi.
 //!
 //! Per funzionare con le versioni future, a ogni release su GitHub servono: l'etichetta uguale alla versione
-//! in `installatore/Cargo.toml` (es. v1.8.0) e uno zip con dentro l'exe dell'installatore.
+//! in `installatore/Cargo.toml` (es. v1.8.0) e uno zip con dentro l'exe che si scarica.
 use std::{env, ffi::c_void, fs, path::{Path, PathBuf}, process::{Child, Command}, time::Duration, os::windows::process::CommandExt};
 
 pub const SITO: &str = "https://github.com/Natsu975/Colourful-Ascension";
 const ULTIMA: &str = "https://api.github.com/repos/Natsu975/Colourful-Ascension/releases/latest";
 pub const QUESTA: &str = env!("CARGO_PKG_VERSION");
-/// Lo riceve la versione appena scaricata: non ricontrolla, o un numero sbagliato su GitHub girerebbe all'infinito.
+/// Lo riceve la versione appena scaricata: si installa subito, senza aspettare che si prema il pulsante.
 pub const FATTO: &str = "--aggiornato";
 
 #[derive(Debug, PartialEq)]
@@ -78,7 +78,7 @@ fn ultima() -> Option<Nuova> {
 fn appoggio() -> PathBuf {
     env::temp_dir().join("installa-skin-nightreign")
 }
-/// Dove finisce questo exe mentre quello nuovo prende il suo nome.
+/// Fino alla 2.0.3 l'exe che si aggiornava da solo si spostava qui, e la versione nuova prendeva il suo nome.
 fn vecchio(io: &Path) -> PathBuf {
     io.with_extension("vecchio")
 }
@@ -110,8 +110,9 @@ fn segui(mut p: Child, f: &Path, grande: u64, avanti: &mut dyn FnMut(f32)) -> bo
 }
 /// Scarica lo zip, controlla che sia quello di GitHub e ne tira fuori l'exe. `avanti`: quanto ne e' arrivato, da 0 a 1.
 fn scarica(n: &Nuova, avanti: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
-    let d = appoggio();
-    let _ = fs::remove_dir_all(&d);
+    // una cartella a testa: questo stesso exe puo' stare in quella di prima
+    let _ = fs::remove_dir_all(appoggio());
+    let d = appoggio().join(std::process::id().to_string());
     fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let zip = d.join("nuova.zip");
     let ok = curl().args(["-#", "--retry", "2", "--speed-limit", "1000", "--speed-time", "30", "-o"]).arg(&zip).arg(&n.zip).spawn().is_ok_and(|p| segui(p, &zip, n.grande, avanti));
@@ -125,91 +126,23 @@ fn scarica(n: &Nuova, avanti: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
         return Err("non riesco ad aprire lo zip".into());
     }
     let _ = fs::remove_file(&zip);
-    fs::read_dir(&d).into_iter().flatten().flatten().map(|x| x.path()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).ok_or("nello zip non c'e' l'installatore".into())
+    fs::read_dir(&d).into_iter().flatten().flatten().map(|x| x.path()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).ok_or("nello zip non c'e' il programma".into())
 }
 /// Per il launcher: il numero della versione nuova, se c'e'. `Err`: GitHub non risponde.
-#[allow(dead_code)]
 pub fn piu_nuova() -> Result<Option<String>, ()> {
     let n = ultima().ok_or(())?;
     Ok((numeri(&n.versione) > numeri(QUESTA)).then(|| n.versione.trim_start_matches(['v', 'V']).to_string()))
 }
 /// Per il launcher: scarica l'ultima e dice dov'e' l'installatore.
-#[allow(dead_code)]
 pub fn prendi(avanti: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
     scarica(&ultima().ok_or("Impossibile leggere la release. Riprova.")?, avanti).map_err(|e| {
         let _ = fs::remove_dir_all(appoggio());
         format!("Non ci sono riuscito: {e}.")
     })
 }
-#[allow(dead_code)]
 pub fn pulisci_scaricato() {
     let _ = fs::remove_dir_all(appoggio());
 }
-/// Mette `nuovo` al posto di `io`, che e' in uso: un exe aperto si puo' rinominare, non sovrascrivere.
-fn scambia(io: &Path, nuovo: &Path) -> bool {
-    let via = vecchio(io);
-    if fs::rename(io, &via).is_err() {
-        return false;
-    }
-    let fatto = fs::copy(nuovo, io).is_ok();
-    if !fatto {
-        rimetti(io);
-    }
-    fatto
-}
-fn rimetti(io: &Path) {
-    let _ = fs::remove_file(io);
-    let _ = fs::rename(vecchio(io), io);
-}
-/// La finestra nera e' solo nostra (doppio clic), o c'e' un terminale che aspetta?
-fn doppio_clic() -> bool {
-    let mut chi = [0u32; 4];
-    unsafe { GetConsoleProcessList(chi.as_mut_ptr(), 4) == 1 }
-}
-/// Se c'e' una versione piu' nuova fa tutto lei, nella stessa finestra. `true`: qui non resta niente da fare.
-pub fn cerca(cartella: Option<&str>) -> bool {
-    println!("Guardo se c'e' una versione nuova...");
-    let Some(n) = ultima() else {
-        println!("Non riesco a guardare su GitHub: installo questa, la {QUESTA}.\n");
-        return false;
-    };
-    if numeri(&n.versione) <= numeri(QUESTA) {
-        println!("Questa e' l'ultima.\n");
-        return false;
-    }
-    println!("C'e' la {}: la scarico.", n.versione);
-    let (io, nuovo) = match env::current_exe().map_err(|e| e.to_string()).and_then(|io| Ok((io, scarica(&n, &mut |_| ())?))) {
-        Ok(x) => x,
-        Err(e) => {
-            let _ = fs::remove_dir_all(appoggio());
-            println!("Non ci sono riuscito: {e}.\nInstallo questa, la {QUESTA}. L'ultima e' qui: {SITO}/releases/latest\n");
-            return false;
-        }
-    };
-    // se la cartella non si puo' scrivere la nuova parte da dov'e'
-    let al_posto = scambia(&io, &nuovo);
-    let parte = if al_posto { &io } else { &nuovo };
-    let conta = doppio_clic();
-    match Command::new(parte).args(cartella).arg(FATTO).spawn() {
-        Ok(mut figlio) => {
-            // chiudendosi subito lascia cancellare il proprio file; altrimenti si aspetta, per non litigarsi la tastiera
-            if !al_posto || !conta {
-                let _ = figlio.wait();
-                let _ = fs::remove_dir_all(appoggio());
-            }
-            true
-        }
-        Err(e) => {
-            if al_posto {
-                rimetti(&io);
-            }
-            let _ = fs::remove_dir_all(appoggio());
-            println!("La versione nuova non parte: {e}.\nInstallo questa, la {QUESTA}. L'ultima e' qui: {SITO}/releases/latest\n");
-            false
-        }
-    }
-}
-
 #[cfg(test)]
 mod prove {
     use super::*;
@@ -257,18 +190,5 @@ mod prove {
     #[test]
     fn impronta_giusta() {
         assert_eq!(sha256(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    }
-    #[test]
-    fn scambio_e_ritorno() {
-        let d = env::temp_dir().join(format!("prova-scambio-{}", std::process::id()));
-        fs::create_dir_all(&d).unwrap();
-        let (io, nuovo) = (d.join("Colourful Ascension.exe"), d.join("nuovo.exe"));
-        fs::write(&io, "prima").unwrap();
-        assert!(!scambia(&io, &nuovo) && fs::read(&io).unwrap() == b"prima" && !vecchio(&io).exists());
-        fs::write(&nuovo, "dopo").unwrap();
-        assert!(scambia(&io, &nuovo) && fs::read(&io).unwrap() == b"dopo" && vecchio(&io).exists());
-        rimetti(&io);
-        assert!(fs::read(&io).unwrap() == b"prima" && !vecchio(&io).exists());
-        fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -7,6 +7,8 @@ extern "system" {
     fn Compress(h: *mut c_void, d: *const u8, n: usize, esce: *mut u8, spazio: usize, scritti: *mut usize) -> i32;
 }
 fn main() {
+    println!("cargo::rerun-if-changed=gioca/grafica/icona.res");
+    println!("cargo::rustc-link-arg-bins={}/gioca/grafica/icona.res", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=stretta.rs");
     let fuori = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());

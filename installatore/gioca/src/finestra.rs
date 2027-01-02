@@ -1,5 +1,5 @@
 //! La finestra del launcher: mouse, tastiera, rotella e controller. I lavori lunghi girano a parte e mandano qui il loro stato.
-use crate::{boss, disegno::{foglio, posto, Cosa, Disegno, Icona, Liquido, Vista, ALTA, COI_PASSI, LARGA, TUTTI}, novita, Modo};
+use crate::{boss, disegno::{foglio, posto, Cosa, Disegno, Domanda, Icona, Liquido, Vista, ALTA, COI_PASSI, LARGA, TUTTI}, novita, registro, Modo, Pacchetto, PROGRAMMA};
 use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc::{channel, Receiver, Sender}, Arc}, time::Instant};
 use windows::{core::{w, Result, HSTRING, PCWSTR}, Win32::{Foundation::*, Graphics::Gdi::*, System::{Com::*, LibraryLoader::GetModuleHandleW}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, XboxController::*}, Shell::*, WindowsAndMessaging::*}}};
 
@@ -17,12 +17,16 @@ enum Nota {
     /// finito; `true`: il launcher si chiude
     Fine(Lavoro, std::result::Result<String, String>, bool),
     Nuova(String),
+    /// la mod adesso e' qui
+    Installata(PathBuf),
+    Domanda(Arc<Domanda>, Sender<usize>),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Lavoro {
     Gioca,
     Aggiorna,
     Boss,
+    Installa,
 }
 /// Come un lavoro parla con la finestra.
 #[derive(Clone)]
@@ -31,6 +35,32 @@ impl Voce {
     fn manda(&self, n: Nota) {
         let _ = self.0.send(n);
         let _ = unsafe { PostMessageW(Some(HWND(self.1 as _)), SVEGLIA, WPARAM(0), LPARAM(0)) };
+    }
+    /// Senza finestra: nessuno ascolta, e alle domande nessuno risponde.
+    pub fn muta() -> Self {
+        Voce(channel().0, 0, Arc::default())
+    }
+    /// Quanto e' fatto, da 0 a 1: lo scrive dopo `t` e riempie il pulsante.
+    pub fn percento<'a>(&'a self, t: &'a str) -> impl FnMut(f32) + 'a {
+        let mut prima = -1;
+        move |q| {
+            let ora = (q * 100.) as i32;
+            if ora != prima {
+                prima = ora;
+                self.manda(Nota::Fatto(q));
+                self.stato(&format!("{t} {ora}%"));
+            }
+        }
+    }
+    /// Aspetta la risposta: il numero della scelta, o `None` se non c'e' chi risponda.
+    pub fn chiedi(&self, d: Domanda) -> Option<usize> {
+        let (da, a) = channel();
+        self.manda(Nota::Domanda(Arc::new(d), da));
+        a.recv().ok()
+    }
+    /// La finestra di Windows per scegliere un file, fra i tipi dati ("*.dll;*.zip").
+    pub fn scegli_file(&self, titolo: &str, tipi: &str) -> Option<PathBuf> {
+        scegli(self.1, titolo, Some(tipi))
     }
     pub fn stato(&self, t: &str) {
         self.manda(Nota::Stato(t.into()));
@@ -62,6 +92,11 @@ struct Tutto {
     /// quando il lavoro e' finito: `true` il liquido arriva all'orlo e svanisce, `false` si svuota
     riuscito: Option<bool>,
     prima: Instant,
+    /// c'e' nell'exe che si scarica
+    pacco: Option<&'static dyn Pacchetto>,
+    /// la mod manca o e' di un'altra versione: il pulsante grande la installa
+    serve: bool,
+    domanda: Option<(Arc<Domanda>, Sender<usize>)>,
 }
 thread_local!(static T: RefCell<Option<Tutto>> = const { RefCell::new(None) });
 fn con<R>(f: impl FnOnce(&mut Tutto) -> R) -> Option<R> {
@@ -72,13 +107,22 @@ fn acceso(d: &Path) -> bool {
     boss::pronto(d) && !d.join(SPENTO).exists()
 }
 impl Tutto {
+    fn nuovo(d: &Path, disegno: Disegno, voce: Voce, note: Receiver<Nota>, pacco: Option<&'static dyn Pacchetto>) -> Self {
+        let serve = pacco.is_some_and(|p| !p.pronta(d));
+        let stato = match (serve, d.join("skin/dll/skin_personalizzate.dll").is_file()) {
+            (true, false) => "Premi «Installa»: fa tutto da solo.",
+            (true, true) => "Hai una versione diversa: «Installa» la aggiorna e tiene le tue cose.",
+            _ => "Pronto",
+        };
+        Self { d: d.into(), disegno, k: 1., grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: stato.into(), fatto: None, nuova: None, voce, note, tasti: !0, segue: false, aiuto: false, liquido: None, riuscito: None, prima: Instant::now(), pacco, serve, domanda: None }
+    }
     fn vista(&self) -> Vista {
         let fa = |l| self.lavoro == Some(l);
         Vista {
             grande: self.grande,
             sopra: self.sopra,
             scelto: self.scelto,
-            gioca: if fa(Lavoro::Gioca) { "Annulla" } else { "Gioca" }.into(),
+            gioca: if fa(Lavoro::Installa) { (Icona::Scarica, "Installo…".into()) } else if fa(Lavoro::Gioca) { (Icona::Ferma, "Annulla".into()) } else if self.serve { (Icona::Scarica, "Installa".into()) } else { (Icona::Gioca, "Gioca".into()) },
             aggiorna: if fa(Lavoro::Aggiorna) { (Icona::Aggiorna, "Un momento…".into()) } else if self.nuova.is_some() { (Icona::Scarica, "Scarica / Installa".into()) } else { (Icona::Aggiorna, "Aggiorna".into()) },
             boss: if fa(Lavoro::Boss) { (Icona::Ferma, "Ferma".into()) } else if !boss::pronto(&self.d) { (Icona::Piu, "Aggiungi boss e armi".into()) } else if acceso(&self.d) { (Icona::Si, "Boss e armi: sì".into()) } else { (Icona::Piu, "Boss e armi: no".into()) },
             spenti: [!self.libero(Cosa::Gioca), !self.libero(Cosa::Aggiorna), !self.libero(Cosa::Boss)],
@@ -87,6 +131,7 @@ impl Tutto {
             versione: format!("Versione {}", novita::QUESTA),
             aiuto: self.aiuto,
             liquido: self.liquido,
+            domanda: self.domanda.as_ref().map(|x| x.0.clone()),
         }
     }
     /// Il liquido comincia a muoversi in un pulsante.
@@ -123,8 +168,28 @@ impl Tutto {
         self.liquido.is_some()
     }
     /// I pulsanti che adesso si possono raggiungere.
-    fn attivi(&self) -> &'static [Cosa] {
-        if self.aiuto { &COI_PASSI } else { &TUTTI }
+    fn attivi(&self) -> Vec<Cosa> {
+        match &self.domanda {
+            Some((d, _)) => {
+                let n = d.scelte.len() as u8;
+                (0..n).map(|i| Cosa::Scelta(i, n)).chain(COI_PASSI.into_iter().filter(|q| *q != Cosa::Capito)).collect()
+            }
+            None if self.aiuto => COI_PASSI.into(),
+            None => TUTTI.into(),
+        }
+    }
+    fn installa(&mut self, subito: bool) {
+        let Some(p) = self.pacco else { return };
+        self.versa(Cosa::Gioca, 0., None);
+        self.lavora(Lavoro::Installa, move |v| {
+            if crate::gioco::gia_aperto() {
+                return Err("Prima chiudi il gioco, poi premi di nuovo «Installa».".into());
+            }
+            registro::chiudi();
+            let (d, t) = p.installa(v, subito)?;
+            v.manda(Nota::Installata(d));
+            Ok((t, false))
+        });
     }
     /// Apre o chiude i passaggi. Chi usa tastiera o controller ritrova il segno dov'era.
     fn passi(&mut self, si: bool) {
@@ -136,6 +201,7 @@ impl Tutto {
     fn conferma(&mut self) {
         match self.scelto {
             Some(q) => self.premi(q),
+            None if self.domanda.is_some() => self.scelto = Some(self.attivi()[0]),
             None if self.aiuto => self.passi(false),
             None => self.scelto = Some(Cosa::Gioca),
         }
@@ -143,7 +209,9 @@ impl Tutto {
     /// Con un lavoro in corso si puo' solo fermare quello.
     fn libero(&self, q: Cosa) -> bool {
         match (self.lavoro, q) {
-            (None, _) | (_, Cosa::Riduci | Cosa::Ingrandisci | Cosa::Chiudi | Cosa::Log | Cosa::Aiuto | Cosa::Capito) => true,
+            // prima la mod, poi boss e armi
+            (None, Cosa::Boss) => !self.serve,
+            (None, _) | (_, Cosa::Riduci | Cosa::Ingrandisci | Cosa::Chiudi | Cosa::Log | Cosa::Aiuto | Cosa::Capito | Cosa::Scelta(..)) => true,
             (Some(Lavoro::Gioca), Cosa::Gioca) | (Some(Lavoro::Boss), Cosa::Boss) => true,
             _ => false,
         }
@@ -154,7 +222,7 @@ impl Tutto {
         (q.right - q.left, q.bottom - q.top)
     }
     fn sotto(&self, p: LPARAM) -> Option<Cosa> {
-        self.attivi().iter().copied().find(|q| self.dentro(p, |l, a| posto(*q, l, a)))
+        self.attivi().into_iter().find(|q| self.dentro(p, |l, a| posto(*q, l, a)))
     }
     fn dentro(&self, p: LPARAM, dove: impl Fn(f32, f32) -> windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F) -> bool {
         let (l, a) = self.misura();
@@ -198,13 +266,25 @@ impl Tutto {
                 sistema(h, self.k, self.grande);
             }
             Cosa::Chiudi => { let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }; }
-            Cosa::Log => if let Err(e) = crate::registro::apri() { self.stato = e },
+            Cosa::Log if self.serve => self.stato = "Non c'è ancora niente da mostrare: prima premi «Installa».".into(),
+            Cosa::Log => {
+                let exe = if self.pacco.is_some() { Ok(self.d.join(PROGRAMMA)) } else { std::env::current_exe() };
+                if let Err(e) = exe.map_err(|e| e.to_string()).and_then(|e| registro::apri(&e)) {
+                    self.stato = e;
+                }
+            }
+            Cosa::Scelta(i, _) => if let Some((_, da)) = self.domanda.take() {
+                self.sopra = None;
+                self.scelto = self.scelto.map(|_| Cosa::Gioca);
+                let _ = da.send(i as usize);
+            },
             Cosa::Aiuto => self.passi(true),
             Cosa::Capito => self.passi(false),
             _ if self.lavoro.is_some() => {
                 self.voce.2.store(true, SeqCst);
                 self.stato = "Mi fermo…".into();
             }
+            Cosa::Gioca if self.serve => self.installa(false),
             Cosa::Gioca => {
                 let d = self.d.clone();
                 let modo = if acceso(&d) { Modo::Boss } else { Modo::Normale };
@@ -243,6 +323,19 @@ impl Tutto {
     /// Frecce e croce: i pulsanti sono uno sopra, due sotto e i passaggi al centro, poi il log in basso e i comandi della finestra in alto.
     fn vai(&mut self, x: i32, y: i32) {
         use Cosa::*;
+        if let Some((d, _)) = &self.domanda {
+            let n = d.scelte.len() as u8;
+            self.scelto = match (self.scelto, y) {
+                (Some(Scelta(i, _)), 0) => Some(Scelta((i as i32 + x).clamp(0, n as i32 - 1) as u8, n)),
+                (Some(Scelta(..)), -1) => Some(Chiudi),
+                (Some(Riduci | Ingrandisci | Chiudi), 0 | -1) => self.scelto,
+                (Some(Scelta(..)), _) => self.scelto,
+                _ => Some(Scelta(0, n)),
+            };
+            if matches!(self.scelto, Some(Scelta(..))) || y != 0 {
+                return;
+            }
+        }
         self.scelto = Some(match (self.scelto, x, y) {
             (None | Some(Riduci | Ingrandisci | Chiudi), _, 1) | (None, ..) if self.aiuto => Capito,
             (Some(Capito), _, -1) => Chiudi,
@@ -287,7 +380,7 @@ impl Tutto {
         if c(XINPUT_GAMEPAD_A) {
             self.conferma();
         } else if c(XINPUT_GAMEPAD_B) {
-            if self.aiuto {
+            if self.aiuto && self.domanda.is_none() {
                 self.passi(false);
             }
         } else {
@@ -308,6 +401,14 @@ impl Tutto {
                         self.stato = format!("C'è la versione {v}: premi «Scarica / Installa».");
                     }
                     self.nuova = Some(v);
+                }
+                Nota::Installata(d) => (self.d, self.serve) = (d, false),
+                // ci si sta chiudendo: senza risposta il lavoro si ferma
+                Nota::Domanda(..) if self.voce.fermo() => {}
+                Nota::Domanda(d, da) => {
+                    (self.aiuto, self.sopra) = (false, None);
+                    self.scelto = self.scelto.map(|_| Cosa::Scelta(0, d.scelte.len() as u8));
+                    self.domanda = Some((d, da));
                 }
                 Nota::Fine(l, r, via) => {
                     self.lavoro = None;
@@ -342,18 +443,10 @@ fn aggiorna(d: &Path, prendi: bool, v: &Voce) -> std::result::Result<(String, bo
     }
     v.stato("Scarico la versione nuova…");
     v.manda(Nota::Fatto(0.));
-    let mut prima = -1;
-    let exe = novita::prendi(&mut |q| {
-        let ora = (q * 100.) as i32;
-        if ora != prima {
-            prima = ora;
-            v.manda(Nota::Fatto(q));
-            v.stato(&format!("Scarico la versione nuova… {ora}%"));
-        }
-    })?;
-    crate::registro::chiudi();
-    std::process::Command::new(&exe).arg(d).arg(novita::FATTO).spawn().map_err(|e| format!("L'installatore non parte: {e}"))?;
-    Ok(("Continua l'installatore.".into(), true))
+    let exe = novita::prendi(&mut v.percento("Scarico la versione nuova…"))?;
+    registro::chiudi();
+    std::process::Command::new(&exe).arg(d).arg(novita::FATTO).spawn().map_err(|e| format!("La versione nuova non parte: {e}"))?;
+    Ok(("Continua la versione nuova.".into(), true))
 }
 
 fn aggiungi(d: &Path, v: &Voce) -> std::result::Result<(String, bool), String> {
@@ -362,27 +455,26 @@ fn aggiungi(d: &Path, v: &Voce) -> std::result::Result<(String, bool), String> {
         Some(x) => x,
         None => {
             v.stato(&format!("Indicami la cartella di Daybreak {}.", boss::VERSIONE_DAYBREAK));
-            let Some(p) = scegli(v.1) else { return Ok(("Pronto".into(), false)) };
+            let Some(p) = scegli(v.1, &format!("Dov'è la cartella di Daybreak {}?", boss::VERSIONE_DAYBREAK), None) else { return Ok(("Pronto".into(), false)) };
             boss::daybreak(&p).ok_or(format!("Lì non c'è Daybreak. Serve la {}: la si legge solo adesso, poi si può cancellare.", boss::VERSIONE_DAYBREAK))?
         }
     };
-    let mut prima = -1;
+    let mut percento = v.percento("Preparo boss e armi…");
     boss::prepara(d, &gioco, &da, &mut |q, _| {
-        let ora = (q * 100.) as i32;
-        if ora != prima {
-            prima = ora;
-            v.manda(Nota::Fatto(q));
-            v.stato(&format!("Preparo boss e armi… {ora}%"));
-        }
+        percento(q);
         !v.fermo()
     })?;
     Ok(("Boss e armi pronti. Daybreak non serve più: puoi anche cancellarlo.".into(), false))
 }
-fn scegli(h: isize) -> Option<PathBuf> {
+/// La finestra di Windows per scegliere una cartella, o un file dei tipi dati.
+fn scegli(h: isize, titolo: &str, tipi: Option<&str>) -> Option<PathBuf> {
     unsafe {
         let f: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        f.SetOptions(f.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
-        f.SetTitle(&HSTRING::from(format!("Dov'è la cartella di Daybreak {}?", boss::VERSIONE_DAYBREAK))).ok()?;
+        f.SetOptions(f.GetOptions().ok()? | FOS_FORCEFILESYSTEM | if tipi.is_none() { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }).ok()?;
+        f.SetTitle(&HSTRING::from(titolo)).ok()?;
+        if let Some(t) = tipi.map(HSTRING::from) {
+            f.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(t.as_ptr()), pszSpec: PCWSTR(t.as_ptr()) }]).ok()?;
+        }
         f.Show(Some(HWND(h as _))).ok()?;
         let p = f.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let r = PathBuf::from(p.to_string().ok()?);
@@ -465,7 +557,7 @@ unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             con(|t| match (t.premuto.take(), t.sotto(l)) {
                 (Some(a), Some(b)) if a == b => t.premi(a),
                 // un clic fuori dal riquadro lo chiude
-                (None, None) if t.aiuto && !t.dentro(l, foglio) => t.passi(false),
+                (None, None) if t.aiuto && t.domanda.is_none() && !t.dentro(l, foglio) => t.passi(false),
                 _ => {}
             });
             rifai()
@@ -484,7 +576,7 @@ unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 VK_DOWN => t.vai(0, 1),
                 // tenuto premuto non deve premere due volte
                 VK_RETURN | VK_SPACE if l.0 >> 30 & 1 == 0 => t.conferma(),
-                VK_ESCAPE if t.aiuto => t.passi(false),
+                VK_ESCAPE if t.aiuto && t.domanda.is_none() => t.passi(false),
                 _ => {}
             });
             rifai()
@@ -516,7 +608,7 @@ unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_SIZE | WM_DISPLAYCHANGE => { let r = DefWindowProcW(h, m, w, l); rifai(); r }
         WM_CLOSE => {
             // a meta' di una preparazione ci si ferma e si puliscono i file, poi si esce
-            let aspetta = con(|t| { let b = t.lavoro == Some(Lavoro::Boss); if b { t.voce.2.store(true, SeqCst) } b });
+            let aspetta = con(|t| { let b = matches!(t.lavoro, Some(Lavoro::Boss | Lavoro::Installa)); if b { t.voce.2.store(true, SeqCst); t.domanda = None } b });
             if aspetta == Some(true) {
                 let _ = ShowWindow(h, SW_HIDE);
                 while con(|t| { t.leggi(); t.lavoro.is_some() }) == Some(true) {
@@ -534,31 +626,45 @@ unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
     }
 }
 
-pub fn apri(d: &Path) -> Result<()> {
+/// `pacco`: la mod da installare, se questo e' l'exe che si scarica. `subito`: la si installa senza aspettare.
+pub fn apri(d: &Path, pacco: Option<&'static dyn Pacchetto>, subito: bool) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        // gia' aperto: si porta avanti quello
-        if let Ok(h) = FindWindowW(w!("ColourfulAscensionLauncher"), PCWSTR::null()) {
-            let _ = ShowWindow(h, SW_RESTORE);
-            let _ = SetForegroundWindow(h);
-            return Ok(());
+        let titolo = HSTRING::from(format!("Colourful Ascension {}", novita::QUESTA));
+        // gia' aperto: si porta avanti quello. Ma a uno di un'altra versione chi installa prende il posto
+        for _ in 0..50 {
+            let Ok(h) = FindWindowW(w!("ColourfulAscensionLauncher"), PCWSTR::null()) else { break };
+            let mut t = [0; 64];
+            let n = GetWindowTextW(h, &mut t) as usize;
+            if !subito && (pacco.is_none() || t[..n] == *titolo) {
+                let _ = ShowWindow(h, SW_RESTORE);
+                let _ = SetForegroundWindow(h);
+                return Ok(());
+            }
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let disegno = Disegno::nuovo()?;
         let io: HINSTANCE = GetModuleHandleW(None)?.into();
         let icona = LoadIconW(Some(io), PCWSTR(1 as _)).unwrap_or_default();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(riceve), hInstance: io, lpszClassName: w!("ColourfulAscensionLauncher"), hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: icona, ..Default::default() });
-        let h = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, w!("ColourfulAscensionLauncher"), w!("Colourful Ascension"), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, 0, 0, 10, 10, None, None, Some(io), None)?;
+        let h = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, w!("ColourfulAscensionLauncher"), &titolo, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, 0, 0, 10, 10, None, None, Some(io), None)?;
         let (k, (da, note)) = (misura(h), channel());
         let voce = Voce(da, h.0 as isize, Arc::default());
         let v = voce.clone();
         sistema(h, k, false);
-        T.with(|t| *t.borrow_mut() = Some(Tutto { d: d.into(), disegno, k, grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: "Pronto".into(), fatto: None, nuova: None, voce, note, tasti: !0, segue: false, aiuto: false, liquido: None, riuscito: None, prima: Instant::now() }));
-        con(|t| t.disegna());
+        T.with(|t| *t.borrow_mut() = Some(Tutto { k, ..Tutto::nuovo(d, disegno, voce, note, pacco) }));
+        con(|t| {
+            if subito {
+                t.installa(true);
+            }
+            t.disegna()
+        });
         let _ = ShowWindow(h, SW_SHOW);
         let _ = SetForegroundWindow(h);
         SetTimer(Some(h), OROLOGIO, 50, None);
         std::thread::spawn(move || {
-            novita::pulisci_scaricato();
+            if pacco.is_some() { novita::pulisci() } else { novita::pulisci_scaricato() }
             if let Ok(Some(n)) = novita::piu_nuova() {
                 v.manda(Nota::Nuova(n));
             }
@@ -582,7 +688,7 @@ mod prove {
     fn foto() {
         let d = PathBuf::from(std::env::var("CA_FOTO").unwrap());
         let mut q = Disegno::nuovo().unwrap();
-        let v = |b: (Icona, &str), stato: &str, fatto| Vista { grande: false, sopra: None, scelto: None, aggiorna: (Icona::Aggiorna, "Aggiorna".into()), boss: (b.0, b.1.into()), gioca: "Gioca".into(), spenti: [fatto != None, fatto != None, false], stato: stato.into(), fatto, versione: format!("Versione {}", novita::QUESTA), aiuto: false, liquido: None };
+        let v = |b: (Icona, &str), stato: &str, fatto| Vista { grande: false, sopra: None, scelto: None, aggiorna: (Icona::Aggiorna, "Aggiorna".into()), boss: (b.0, b.1.into()), gioca: (Icona::Gioca, "Gioca".into()), spenti: [fatto != None, fatto != None, false], stato: stato.into(), fatto, versione: format!("Versione {}", novita::QUESTA), aiuto: false, liquido: None, domanda: None };
         let mut grande = v((Icona::Si, "Boss e armi: sì"), "Questa copia di Daybreak e' diversa da quella che serve: 2.1.9 Hotfix-1. Il primo file diverso e' material/allmaterial.matbinbnd.dcx. Riprova con un'altra cartella, o scaricala di nuovo dal sito di chi la fa.", None);
         (grande.grande, grande.scelto, grande.sopra, grande.aggiorna) = (true, Some(Cosa::Boss), Some(Cosa::Gioca), (Icona::Scarica, "Scarica / Installa".into()));
         let mut passi = v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None);
@@ -592,7 +698,14 @@ mod prove {
         meta.liquido = versa(Cosa::Boss, 0.42, 3.);
         let mut quasi = v((Icona::Piu, "Aggiungi boss e armi"), "Scarico la versione nuova… 80%", Some(0.8));
         (quasi.liquido, quasi.aggiorna.1, quasi.spenti) = (versa(Cosa::Aggiorna, 0.8, 5.), "Un momento…".into(), [true; 3]);
-        for (n, l, a, k, v) in [("5", 1080, 760, 1., quasi), ("1", 1080, 760, 1., v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None)), ("2", 1620, 1140, 1.5, meta), ("3", 2560, 1392, 1., grande), ("4", 1080, 760, 1., passi)] {
+        // l'exe che si scarica: da installare, a meta', e con una domanda
+        let installa = |t: &str, stato: &str, fatto| { let mut x = v((Icona::Piu, "Aggiungi boss e armi"), stato, fatto); (x.gioca, x.spenti) = ((Icona::Scarica, t.into()), [fatto != None, fatto != None, true]); x };
+        let mut meta_mod = installa("Installo…", "Installo… 62%", Some(0.62));
+        meta_mod.liquido = versa(Cosa::Gioca, 0.62, 4.);
+        let mut chiede = installa("Installo…", "Ci sono delle domande.", None);
+        (chiede.liquido, chiede.scelto, chiede.spenti) = (versa(Cosa::Gioca, 0.16, 2.), Some(Cosa::Scelta(0, 3)), [true; 3]);
+        chiede.domanda = Some(Arc::new(Domanda { titolo: "Vuoi giocare con gli altri?", testo: "Testo di prova su più righe: serve il file di un altro autore, che non è nella mod. Scaricalo dalla sua pagina e poi sceglilo qui: va bene anche lo zip così com'è.\n\nSenza si gioca da soli, e si può aggiungere dopo.", scelte: vec![(Icona::Piu, "Scegli il file"), (Icona::Scarica, "Apri la pagina"), (Icona::Gioca, "Gioco da solo")] }));
+        for (n, l, a, k, v) in [("6", 1080, 760, 1., installa("Installa", "Premi «Installa»: fa tutto da solo.", None)), ("7", 1080, 760, 1., meta_mod), ("8", 1080, 760, 1., chiede), ("5", 1080, 760, 1., quasi), ("1", 1080, 760, 1., v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None)), ("2", 1620, 1140, 1.5, meta), ("3", 2560, 1392, 1., grande), ("4", 1080, 760, 1., passi)] {
             tela(l, a, |dc, p| {
                 q.fai(dc, l, a, k, &v)?;
                 let da = Instant::now();
@@ -611,7 +724,7 @@ mod prove {
     #[test]
     fn si_arriva_dappertutto() {
         let (da, note) = channel();
-        let mut t = Tutto { d: "manca".into(), disegno: Disegno::nuovo().unwrap(), k: 1., grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: String::new(), fatto: None, nuova: None, voce: Voce(da, 0, Arc::default()), note, tasti: 0, segue: false, aiuto: false, liquido: None, riuscito: None, prima: Instant::now() };
+        let mut t = Tutto::nuovo("manca".as_ref(), Disegno::nuovo().unwrap(), Voce(da, 0, Arc::default()), note, None);
         for q in TUTTI {
             t.sposta(true);
             assert_eq!(t.scelto, Some(q));
@@ -677,5 +790,76 @@ mod prove {
         t.riuscito = Some(true);
         let n = passi(&mut t);
         assert!((15..40).contains(&n) && t.liquido.is_none(), "{n}");
+    }
+    struct Finto(PathBuf);
+    impl Pacchetto for Finto {
+        fn cartella(&self) -> PathBuf {
+            self.0.clone()
+        }
+        fn pronta(&self, _: &Path) -> bool {
+            false
+        }
+        fn installa(&self, v: &Voce, _: bool) -> std::result::Result<(PathBuf, String), String> {
+            let r = v.chiedi(Domanda { titolo: "?", testo: "", scelte: vec![(Icona::Si, "a"), (Icona::Si, "b"), (Icona::Si, "c")] });
+            if v.fermo() {
+                return Err("fermato".into());
+            }
+            v.percento("Installo…")(0.5);
+            Ok((self.0.join("qui"), format!("{r:?}")))
+        }
+    }
+    fn aspetta(t: &mut Tutto, f: impl Fn(&Tutto) -> bool) {
+        for _ in 0..200 {
+            assert!(!t.leggi());
+            if f(t) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("non arriva: {}", t.stato);
+    }
+    #[test]
+    fn installa_dalla_finestra() {
+        use Cosa::*;
+        if crate::gioco::gia_aperto() {
+            return println!("il gioco e' aperto: qui non si puo' provare");
+        }
+        let p: &'static Finto = Box::leak(Box::new(Finto("manca".into())));
+        let nuovo = || { let (da, note) = channel(); Tutto::nuovo("manca".as_ref(), Disegno::nuovo().unwrap(), Voce(da, 0, Arc::default()), note, Some(p)) };
+        let mut t = nuovo();
+        // prima c'e' solo da installare
+        assert!(t.vista().gioca.1 == "Installa" && !t.libero(Boss) && t.libero(Aggiorna));
+        t.premi(Log);
+        assert!(t.stato.contains("prima premi") && t.lavoro.is_none());
+        t.scelto = Some(Gioca);
+        t.conferma();
+        assert!(t.vista().gioca.1 == "Installo…" && !t.libero(Gioca) && !t.libero(Aggiorna));
+        // la domanda passa davanti ai passaggi, e si raggiunge tutta
+        t.premi(Aiuto);
+        aspetta(&mut t, |t| t.domanda.is_some());
+        assert!(!t.aiuto && t.scelto == Some(Scelta(0, 3)));
+        for q in [Scelta(1, 3), Scelta(2, 3), Riduci, Ingrandisci, Chiudi, Scelta(0, 3)] {
+            t.sposta(true);
+            assert_eq!(t.scelto, Some(q));
+        }
+        for (x, y, q) in [(-1, 0, Scelta(0, 3)), (0, -1, Chiudi), (-1, 0, Ingrandisci), (0, 1, Scelta(0, 3)), (1, 0, Scelta(1, 3)), (0, 1, Scelta(1, 3)), (1, 0, Scelta(2, 3)), (1, 0, Scelta(2, 3)), (-1, 0, Scelta(1, 3))] {
+            t.vai(x, y);
+            assert_eq!(t.scelto, Some(q));
+        }
+        t.conferma();
+        assert!(t.domanda.is_none() && t.scelto == Some(Gioca));
+        aspetta(&mut t, |t| t.lavoro.is_none());
+        // finito: lo stesso pulsante fa giocare, dalla cartella giusta
+        assert!(t.stato == "Some(1)" && t.d == Path::new("manca/qui") && t.vista().gioca.1 == "Gioca" && t.libero(Boss));
+        // chiudere a meta' di una domanda non lascia niente appeso
+        let mut t = nuovo();
+        t.installa(false);
+        aspetta(&mut t, |t| t.domanda.is_some());
+        t.voce.2.store(true, SeqCst);
+        t.domanda = None;
+        aspetta(&mut t, |t| t.lavoro.is_none());
+        assert!(t.stato == "fermato" && t.serve);
+        // senza finestra si va avanti da soli
+        assert_eq!(p.installa(&Voce::muta(), false).unwrap().1, "None");
     }
 }

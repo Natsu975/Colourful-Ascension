@@ -2,6 +2,10 @@
 name = "colourful-ascension"
 version = "2.0.4"
 edition = "2021"
+
+[dependencies]
+gioca = { path = "gioca" }
+
 [profile.release]
 opt-level = "z"
 lto = true

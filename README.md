@@ -91,7 +91,7 @@ Dal menu di pausa, premi **4**.
 
 ### Launcher
 - **Gioca**, **Aggiorna** e **Log**: una console che mostra in diretta cosa succede, senza i tuoi dati
-- **Aggiungi boss e armi** *(facoltativo)*: 23 boss e 85 armi di Elden Ring. I file non sono nella mod: il launcher li prepara dalla tua copia di Daybreak 2.1.9 Hotfix-1, una volta sola e in circa un minuto. Dopo Daybreak si può cancellare. Servono 2,5 GB liberi; poi lo stesso pulsante li accende e li spegne
+- **Aggiungi boss e armi** *(facoltativo)*: 23 boss e 85 armi di Elden Ring. I file non sono nella mod: il launcher li prepara dalla tua copia di Daybreak 2.1.9 Hotfix-1, una volta sola e in circa un minuto. Dopo Daybreak si può cancellare. Servono 2,5 GB liberi; poi lo stesso pulsante li accende e li spegne. I passaggi sono scritti nel tasto **?** lì accanto
 - Per giocare insieme con quei boss e quelle armi li devono avere accesi tutti
 - Si usa con mouse, rotella, tastiera e controller
 

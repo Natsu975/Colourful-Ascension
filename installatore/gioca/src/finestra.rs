@@ -1,5 +1,5 @@
 //! La finestra del launcher: mouse, tastiera, rotella e controller. I lavori lunghi girano a parte e mandano qui il loro stato.
-use crate::{boss, disegno::{posto, Cosa, Disegno, Icona, Vista, ALTA, LARGA, TUTTI}, novita, Modo};
+use crate::{boss, disegno::{foglio, posto, Cosa, Disegno, Icona, Vista, ALTA, COI_PASSI, LARGA, TUTTI}, novita, Modo};
 use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc::{channel, Receiver, Sender}, Arc}};
 use windows::{core::{w, Result, HSTRING, PCWSTR}, Win32::{Foundation::*, Graphics::Gdi::*, System::{Com::*, LibraryLoader::GetModuleHandleW}, UI::{HiDpi::*, Input::{KeyboardAndMouse::*, XboxController::*}, Shell::*, WindowsAndMessaging::*}}};
 
@@ -53,6 +53,8 @@ struct Tutto {
     note: Receiver<Nota>,
     tasti: u16,
     segue: bool,
+    /// i passaggi per aggiungere boss e armi sono aperti
+    aiuto: bool,
 }
 thread_local!(static T: RefCell<Option<Tutto>> = const { RefCell::new(None) });
 fn con<R>(f: impl FnOnce(&mut Tutto) -> R) -> Option<R> {
@@ -76,12 +78,31 @@ impl Tutto {
             stato: self.stato.clone(),
             fatto: self.fatto,
             versione: format!("Versione {}", novita::QUESTA),
+            aiuto: self.aiuto,
+        }
+    }
+    /// I pulsanti che adesso si possono raggiungere.
+    fn attivi(&self) -> &'static [Cosa] {
+        if self.aiuto { &COI_PASSI } else { &TUTTI }
+    }
+    /// Apre o chiude i passaggi. Chi usa tastiera o controller ritrova il segno dov'era.
+    fn passi(&mut self, si: bool) {
+        let col_segno = self.scelto.is_some();
+        self.aiuto = si;
+        self.sopra = None;
+        self.scelto = col_segno.then_some(if si { Cosa::Capito } else { Cosa::Aiuto });
+    }
+    fn conferma(&mut self) {
+        match self.scelto {
+            Some(q) => self.premi(q),
+            None if self.aiuto => self.passi(false),
+            None => self.scelto = Some(Cosa::Gioca),
         }
     }
     /// Con un lavoro in corso si puo' solo fermare quello.
     fn libero(&self, q: Cosa) -> bool {
         match (self.lavoro, q) {
-            (None, _) | (_, Cosa::Riduci | Cosa::Ingrandisci | Cosa::Chiudi | Cosa::Log) => true,
+            (None, _) | (_, Cosa::Riduci | Cosa::Ingrandisci | Cosa::Chiudi | Cosa::Log | Cosa::Aiuto | Cosa::Capito) => true,
             (Some(Lavoro::Gioca), Cosa::Gioca) | (Some(Lavoro::Boss), Cosa::Boss) => true,
             _ => false,
         }
@@ -92,9 +113,13 @@ impl Tutto {
         (q.right - q.left, q.bottom - q.top)
     }
     fn sotto(&self, p: LPARAM) -> Option<Cosa> {
+        self.attivi().iter().copied().find(|q| self.dentro(p, |l, a| posto(*q, l, a)))
+    }
+    fn dentro(&self, p: LPARAM, dove: impl Fn(f32, f32) -> windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F) -> bool {
         let (l, a) = self.misura();
         let (x, y) = ((p.0 & 0xffff) as i16 as f32 / self.k, (p.0 >> 16 & 0xffff) as i16 as f32 / self.k);
-        TUTTI.into_iter().find(|q| { let r = posto(*q, l as f32 / self.k, a as f32 / self.k); x >= r.left && x < r.right && y >= r.top && y < r.bottom })
+        let r = dove(l as f32 / self.k, a as f32 / self.k);
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom
     }
     fn disegna(&mut self) {
         // ridotta a icona ha un'altra misura, e disegnarla gliela lascerebbe
@@ -133,6 +158,8 @@ impl Tutto {
             }
             Cosa::Chiudi => { let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }; }
             Cosa::Log => if let Err(e) = crate::registro::apri() { self.stato = e },
+            Cosa::Aiuto => self.passi(true),
+            Cosa::Capito => self.passi(false),
             _ if self.lavoro.is_some() => {
                 self.voce.2.store(true, SeqCst);
                 self.stato = "Mi fermo…".into();
@@ -163,21 +190,26 @@ impl Tutto {
         }
     }
     fn sposta(&mut self, avanti: bool) {
-        let i = self.scelto.and_then(|q| TUTTI.iter().position(|x| *x == q));
-        self.scelto = Some(TUTTI[i.map_or(0, |i| (i + if avanti { 1 } else { TUTTI.len() - 1 }) % TUTTI.len())]);
+        let v = self.attivi();
+        let i = self.scelto.and_then(|q| v.iter().position(|x| *x == q));
+        self.scelto = Some(v[i.map_or(0, |i| (i + if avanti { 1 } else { v.len() - 1 }) % v.len())]);
     }
     /// Frecce e croce: i pulsanti sono uno sopra e due sotto, poi il log in basso e i comandi della finestra in alto.
     fn vai(&mut self, x: i32, y: i32) {
         use Cosa::*;
         self.scelto = Some(match (self.scelto, x, y) {
+            (None | Some(Riduci | Ingrandisci | Chiudi), _, 1) | (None, ..) if self.aiuto => Capito,
+            (Some(Capito), _, -1) => Chiudi,
             (None, ..) => Gioca,
             (Some(Gioca), _, 1) => Aggiorna,
             (Some(Gioca), _, -1) => Chiudi,
-            (Some(Aggiorna | Boss), _, 1) => Log,
+            (Some(Aggiorna | Boss | Aiuto), _, 1) => Log,
             (Some(Log), _, -1) => Boss,
             (Some(Aggiorna), 1, _) => Boss,
             (Some(Boss), -1, _) => Aggiorna,
-            (Some(Aggiorna | Boss), _, -1) => Gioca,
+            (Some(Boss), 1, _) => Aiuto,
+            (Some(Aiuto), -1, _) => Boss,
+            (Some(Aggiorna | Boss | Aiuto), _, -1) => Gioca,
             (Some(Riduci | Ingrandisci | Chiudi), _, 1) => Gioca,
             (Some(Riduci), 1, _) => Ingrandisci,
             (Some(Ingrandisci), 1, _) => Chiudi,
@@ -207,7 +239,11 @@ impl Tutto {
         }
         let c = |t: XINPUT_GAMEPAD_BUTTON_FLAGS| nuovi & t.0 != 0;
         if c(XINPUT_GAMEPAD_A) {
-            match self.scelto { Some(q) => self.premi(q), None => self.scelto = Some(Cosa::Gioca) }
+            self.conferma();
+        } else if c(XINPUT_GAMEPAD_B) {
+            if self.aiuto {
+                self.passi(false);
+            }
         } else {
             self.vai(c(XINPUT_GAMEPAD_DPAD_RIGHT) as i32 - c(XINPUT_GAMEPAD_DPAD_LEFT) as i32, c(XINPUT_GAMEPAD_DPAD_DOWN) as i32 - c(XINPUT_GAMEPAD_DPAD_UP) as i32);
         }
@@ -370,7 +406,12 @@ unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            con(|t| if let (Some(a), Some(b)) = (t.premuto.take(), t.sotto(l)) { if a == b { t.premi(a) } });
+            con(|t| match (t.premuto.take(), t.sotto(l)) {
+                (Some(a), Some(b)) if a == b => t.premi(a),
+                // un clic fuori dal riquadro lo chiude
+                (None, None) if t.aiuto && !t.dentro(l, foglio) => t.passi(false),
+                _ => {}
+            });
             rifai()
         }
         WM_MOUSEWHEEL => {
@@ -386,7 +427,8 @@ unsafe extern "system" fn riceve(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 VK_UP => t.vai(0, -1),
                 VK_DOWN => t.vai(0, 1),
                 // tenuto premuto non deve premere due volte
-                VK_RETURN | VK_SPACE if l.0 >> 30 & 1 == 0 => match t.scelto { Some(q) => t.premi(q), None => t.scelto = Some(Cosa::Gioca) },
+                VK_RETURN | VK_SPACE if l.0 >> 30 & 1 == 0 => t.conferma(),
+                VK_ESCAPE if t.aiuto => t.passi(false),
                 _ => {}
             });
             rifai()
@@ -444,7 +486,7 @@ pub fn apri(d: &Path) -> Result<()> {
         let voce = Voce(da, h.0 as isize, Arc::default());
         let v = voce.clone();
         sistema(h, k, false);
-        T.with(|t| *t.borrow_mut() = Some(Tutto { d: d.into(), disegno, k, grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: "Pronto".into(), fatto: None, nuova: None, voce, note, tasti: !0, segue: false }));
+        T.with(|t| *t.borrow_mut() = Some(Tutto { d: d.into(), disegno, k, grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: "Pronto".into(), fatto: None, nuova: None, voce, note, tasti: !0, segue: false, aiuto: false }));
         con(|t| t.disegna());
         let _ = ShowWindow(h, SW_SHOW);
         let _ = SetForegroundWindow(h);
@@ -474,10 +516,12 @@ mod prove {
     fn foto() {
         let d = PathBuf::from(std::env::var("CA_FOTO").unwrap());
         let mut q = Disegno::nuovo().unwrap();
-        let v = |b: (Icona, &str), stato: &str, fatto| Vista { grande: false, sopra: None, scelto: None, aggiorna: (Icona::Aggiorna, "Aggiorna".into()), boss: (b.0, b.1.into()), gioca: "Gioca".into(), spenti: [fatto != None, fatto != None, false], stato: stato.into(), fatto, versione: format!("Versione {}", novita::QUESTA) };
+        let v = |b: (Icona, &str), stato: &str, fatto| Vista { grande: false, sopra: None, scelto: None, aggiorna: (Icona::Aggiorna, "Aggiorna".into()), boss: (b.0, b.1.into()), gioca: "Gioca".into(), spenti: [fatto != None, fatto != None, false], stato: stato.into(), fatto, versione: format!("Versione {}", novita::QUESTA), aiuto: false };
         let mut grande = v((Icona::Si, "Boss e armi: sì"), "Questa copia di Daybreak e' diversa da quella che serve: 2.1.9 Hotfix-1. Il primo file diverso e' material/allmaterial.matbinbnd.dcx. Riprova con un'altra cartella, o scaricala di nuovo dal sito di chi la fa.", None);
         (grande.grande, grande.scelto, grande.sopra, grande.aggiorna) = (true, Some(Cosa::Boss), Some(Cosa::Gioca), (Icona::Scarica, "Scarica / Installa".into()));
-        for (n, l, a, k, v) in [("1", 1080, 760, 1., v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None)), ("2", 1620, 1140, 1.5, v((Icona::Ferma, "Ferma"), "Preparo boss e armi… 42%", Some(0.42))), ("3", 2560, 1392, 1., grande)] {
+        let mut passi = v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None);
+        (passi.aiuto, passi.scelto) = (true, Some(Cosa::Capito));
+        for (n, l, a, k, v) in [("1", 1080, 760, 1., v((Icona::Piu, "Aggiungi boss e armi"), "Pronto", None)), ("2", 1620, 1140, 1.5, v((Icona::Ferma, "Ferma"), "Preparo boss e armi… 42%", Some(0.42))), ("3", 2560, 1392, 1., grande), ("4", 1080, 760, 1., passi)] {
             tela(l, a, |dc, p| {
                 q.fai(dc, l, a, k, &v)?;
                 let b = unsafe { std::slice::from_raw_parts(p, (l * a * 4) as usize) };
@@ -491,7 +535,7 @@ mod prove {
     #[test]
     fn si_arriva_dappertutto() {
         let (da, note) = channel();
-        let mut t = Tutto { d: "manca".into(), disegno: Disegno::nuovo().unwrap(), k: 1., grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: String::new(), fatto: None, nuova: None, voce: Voce(da, 0, Arc::default()), note, tasti: 0, segue: false };
+        let mut t = Tutto { d: "manca".into(), disegno: Disegno::nuovo().unwrap(), k: 1., grande: false, sopra: None, scelto: None, premuto: None, lavoro: None, stato: String::new(), fatto: None, nuova: None, voce: Voce(da, 0, Arc::default()), note, tasti: 0, segue: false, aiuto: false };
         for q in TUTTI {
             t.sposta(true);
             assert_eq!(t.scelto, Some(q));
@@ -509,6 +553,30 @@ mod prove {
         t.vai(0, 1);
         assert_eq!(t.scelto, Some(Log));
         t.vai(0, -1);
+        assert_eq!(t.scelto, Some(Boss));
+        // i passaggi: si aprono, si resta dentro, si chiudono e il segno torna sul «?»
+        t.vai(1, 0);
+        assert_eq!(t.scelto, Some(Aiuto));
+        t.conferma();
+        assert!(t.aiuto && t.scelto == Some(Capito));
+        for q in [Riduci, Ingrandisci, Chiudi, Capito] {
+            t.sposta(true);
+            assert_eq!(t.scelto, Some(q));
+        }
+        for (x, y, q) in [(1, 0, Capito), (0, 1, Capito), (0, -1, Chiudi), (-1, 0, Ingrandisci), (0, 1, Capito)] {
+            t.vai(x, y);
+            assert_eq!(t.scelto, Some(q));
+        }
+        t.conferma();
+        assert!(!t.aiuto && t.scelto == Some(Aiuto));
+        // col mouse non c'e' nessun segno: invio li chiude lo stesso
+        t.scelto = None;
+        t.premi(Aiuto);
+        assert!(t.aiuto && t.scelto.is_none());
+        t.conferma();
+        assert!(!t.aiuto && t.scelto.is_none());
+        t.scelto = Some(Aiuto);
+        t.vai(-1, 0);
         assert_eq!(t.scelto, Some(Boss));
         // mentre si prepara si puo' solo fermare
         t.lavoro = Some(Lavoro::Boss);

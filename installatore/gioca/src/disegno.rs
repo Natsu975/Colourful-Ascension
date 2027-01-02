@@ -16,9 +16,14 @@ pub enum Cosa {
     Ingrandisci,
     Chiudi,
     Log,
+    /// il «?» coi passaggi per aggiungere boss e armi, e il pulsante che li chiude
+    Aiuto,
+    Capito,
 }
 use Cosa::*;
-pub const TUTTI: [Cosa; 7] = [Gioca, Aggiorna, Boss, Log, Riduci, Ingrandisci, Chiudi];
+pub const TUTTI: [Cosa; 8] = [Gioca, Aggiorna, Boss, Aiuto, Log, Riduci, Ingrandisci, Chiudi];
+/// Quelli che si possono usare coi passaggi aperti.
+pub const COI_PASSI: [Cosa; 4] = [Capito, Riduci, Ingrandisci, Chiudi];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icona {
@@ -42,6 +47,8 @@ pub struct Vista {
     pub stato: String,
     pub fatto: Option<f32>,
     pub versione: String,
+    /// i passaggi per aggiungere boss e armi sono aperti
+    pub aiuto: bool,
 }
 
 pub fn r(x: f32, y: f32, l: f32, a: f32) -> D2D_RECT_F {
@@ -62,7 +69,13 @@ pub fn posto(q: Cosa, l: f32, a: f32) -> D2D_RECT_F {
         Ingrandisci => r(l - 36. - 88., 15.5, 44., 44.),
         Chiudi => r(l - 36. - 44., 15.5, 44., 44.),
         Log => r(l - 36. - 76., a - 48., 76., 34.),
+        Aiuto => r(x + 438., y + 79., 44., 44.),
+        Capito => { let p = foglio(l, a); r(l / 2. - 90., p.bottom - 72., 180., 46.) }
     }
+}
+/// Il riquadro dei passaggi.
+pub fn foglio(l: f32, a: f32) -> D2D_RECT_F {
+    r(l / 2. - 300., (a - 452.) / 2., 600., 452.)
 }
 /// Emblema, titolo, scritta e pulsanti: una colonna al centro fra testata e piede.
 fn cima(l: f32, a: f32) -> (f32, D2D_RECT_F, f32, f32) {
@@ -235,7 +248,7 @@ impl Quadro<'_> {
     }
     fn pulsante(&self, q: Cosa, i: Icona, t: &str, spento: bool) -> Result<()> {
         let p = posto(q, self.l, self.a);
-        let (oro, su) = (q == Gioca, self.v.sopra == Some(q) && !spento);
+        let (oro, su) = (matches!(q, Gioca | Capito), self.v.sopra == Some(q) && !spento);
         for (k, a) in [(3., 0x0000_0018), (2., 0x0000_0022), (1., 0x0000_0026)] {
             unsafe { self.t.FillRoundedRectangle(&Self::tondo(D2D_RECT_F { top: p.top + 4., bottom: p.bottom + 4., ..p }, -2. * k, 10. + 2. * k), &self.pieno(a)?) };
         }
@@ -259,6 +272,41 @@ impl Quadro<'_> {
             self.bordo(p, -5., 15., 2., 0xfff0ceff)?;
         }
         Ok(())
+    }
+    /// Boss e armi non viaggiano con la mod: qui c'e' scritto cosa deve fare chi li vuole.
+    fn passi(&self, raggio: f32) -> Result<()> {
+        let p = foglio(self.l, self.a);
+        let (x, largo) = (p.left + 40., p.right - p.left - 80.);
+        unsafe {
+            self.t.FillRoundedRectangle(&Self::tondo(r(0., 0., self.l, self.a), 0., raggio), &self.pieno(0x0a0806b8)?);
+            self.t.FillRoundedRectangle(&Self::tondo(p, 0., 16.), &self.pieno(0x1b1711fa)?);
+        }
+        self.bordo(p, 0.5, 15.5, 1., 0xa58956ff)?;
+        self.bordo(p, 6.5, 10., 1., 0xd1b47b30)?;
+        let normale = Stile { grande: 14.5, peso: DWRITE_FONT_WEIGHT_NORMAL, spazio: 0., titoli: false };
+        let (s, ..) = self.testo("Boss e armi di Elden Ring", Stile { grande: 22., peso: DWRITE_FONT_WEIGHT_SEMI_BOLD, spazio: 0.4, titoli: true }, largo)?;
+        self.scrivi(&s, x, p.top + 28., 0xf3e3c1ff)?;
+        let (s, ..) = self.testo("Non sono dentro la mod: li aggiungi tu, una volta sola.", normale, largo)?;
+        self.scrivi(&s, x, p.top + 62., 0xebcf99ff)?;
+        let riga: ID2D1Brush = self.pieno(0xd1b47b38)?.cast()?;
+        self.linea(x, p.top + 98., largo, &riga);
+        let daybreak = format!("Scarica Daybreak {} dalla pagina di chi lo fa ed estrailo in una cartella.", crate::boss::VERSIONE_DAYBREAK);
+        for (i, t) in [daybreak.as_str(), "Premi «Aggiungi boss e armi». Se te la chiede, indica quella cartella.", "Aspetta circa un minuto: fa tutto il launcher. Servono 2,5 GB liberi.", "Fatto, premi «Gioca». Daybreak non serve più: puoi cancellarlo."].iter().enumerate() {
+            let y = p.top + 132. + 46. * i as f32;
+            unsafe {
+                let e = D2D1_ELLIPSE { point: Vector2 { X: x + 15., Y: y }, radiusX: 14.5, radiusY: 14.5 };
+                self.t.FillEllipse(&e, &self.pieno(0x2b2419ff)?);
+                self.t.DrawEllipse(&e, &self.pieno(0xa88d58ff)?, 1., None);
+            }
+            let (s, l, a) = self.testo(&(i + 1).to_string(), Stile { peso: DWRITE_FONT_WEIGHT_BOLD, ..normale }, 30.)?;
+            self.scrivi(&s, x + 15. - l / 2., y - a / 2., 0xe9ce98ff)?;
+            let (s, _, a) = self.testo(t, normale, largo - 46.)?;
+            self.scrivi(&s, x + 46., y - a / 2., 0xf0e1c3ff)?;
+        }
+        self.linea(x, p.top + 302., largo, &riga);
+        let (s, _, a) = self.testo("Per giocare insieme con quei boss e quelle armi li devono avere accesi tutti.", Stile { grande: 13., ..normale }, largo)?;
+        self.scrivi(&s, x, p.top + 332. - a / 2., 0xdcc397ff)?;
+        self.pulsante(Capito, Icona::Si, "Ho capito", false)
     }
     fn tutto(&self, b: &[ID2D1Bitmap; 3]) -> Result<()> {
         let (l, a, t) = (self.l, self.a, self.t);
@@ -316,6 +364,14 @@ impl Quadro<'_> {
         self.pulsante(Gioca, Icona::Gioca, &self.v.gioca, g)?;
         self.pulsante(Aggiorna, self.v.aggiorna.0, &self.v.aggiorna.1, n)?;
         self.pulsante(Boss, self.v.boss.0, &self.v.boss.1, m)?;
+        let (p, su) = (posto(Aiuto, l, a), self.v.sopra == Some(Aiuto));
+        unsafe { t.FillRoundedRectangle(&Self::tondo(p, 0., 22.), &self.pieno(if su { 0x3e3020ff } else { 0x211c14ed })?) };
+        self.bordo(p, 0.5, 21.5, 1., 0xa58956ff)?;
+        let (s, lt, h) = self.testo("?", Stile { grande: 19., peso: DWRITE_FONT_WEIGHT_BOLD, spazio: 0., titoli: true }, 40.)?;
+        self.scrivi(&s, (p.left + p.right - lt) / 2., (p.top + p.bottom - h) / 2., 0xf2dfb8ff)?;
+        if self.v.scelto == Some(Aiuto) {
+            self.bordo(p, -5., 27., 2., 0xfff0ceff)?;
+        }
 
         // piede
         self.linea(36., a - 61., l - 72., &bordo);
@@ -349,6 +405,7 @@ impl Quadro<'_> {
             let k = { let mut m = Matrix3x2::default(); t.GetTransform(&mut m); m.M11 } * std::f32::consts::SQRT_2;
             t.SetTransform(&Matrix3x2 { M11: k, M12: 0., M21: 0., M22: k, M31: 0., M32: 0. });
         }
-        self.scrivi(&s.0, 52., a - 31. - s.2 / 2., 0xf0e1c3ff)
+        self.scrivi(&s.0, 52., a - 31. - s.2 / 2., 0xf0e1c3ff)?;
+        if self.v.aiuto { self.passi(raggio) } else { Ok(()) }
     }
 }
